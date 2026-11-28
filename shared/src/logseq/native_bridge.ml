@@ -427,6 +427,7 @@ let encode_effect ?(model : Model.logseq_model option) (eff : Model.logseq_effec
     let fields = match reason with
       | Bot_store.Account -> []
       | Bot_store.Foreground route -> ["route", `String route; "follow", `Bool true]
+      | Bot_store.Agents route -> ["route", `String route; "agents", `Bool true]
       | Bot_store.Changed (bot, thread) ->
         ["botId", `String bot; "sessionId", Option.fold ~none:`Null ~some:(fun id -> `String id) thread]
       | Bot_store.History (route, cursor) -> ["route", `String route; "before", Bot_store.seq_json cursor] in

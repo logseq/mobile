@@ -3112,12 +3112,16 @@ let rec update (current : logseq_model) action =
              else `Null in
            let route = Bot_chat.route saved.bots.page in
            let reports = Bot_store.list "reports" result in
+           let reports = match reason, reports with
+             | Bot_store.Agents target, [] -> [`Assoc ["route", `String target;
+                 "agentRefreshError", `String "Could not refresh agents."]]
+             | _ -> reports in
            let bots = List.fold_left (fun bots report -> Bot_chat.receive bots report) saved.bots reports in
            let saved = {saved with bots} in
            let saved =
              if saved.destination <> BotsDestination then saved else
              match reason with
-             | Bot_store.Foreground _ -> saved
+             | Bot_store.Foreground _ | Bot_store.Agents _ -> saved
              | Bot_store.History (target, cursor) when target = route ->
                update saved (BotsAction (Bot_chat.Reload (Some cursor)))
              | _ -> update saved (BotsAction (Bot_chat.Reload None)) in
@@ -3457,13 +3461,14 @@ let rec update (current : logseq_model) action =
     (match active with
     | None -> enqueue_effect current (BotsSyncEffect (current.next_effect_id, reason))
     | Some _ when (match reason with Bot_store.Foreground _ -> true | _ -> false) -> current
-    | Some (Bot_store.History _ as job) when job = reason -> current
+    | Some ((Bot_store.History _ | Bot_store.Agents _) as job) when job = reason -> current
     | Some _ ->
       let queue = current.bots.sync_queue in
       let queue =
         if List.mem reason queue then queue
         else match reason with
           | Bot_store.History _ -> reason :: queue
+          | Bot_store.Agents _ -> reason :: queue
           | Bot_store.Account ->
             List.filter (function Bot_store.Changed (_, None) -> false | _ -> true) queue @ [reason]
           | Bot_store.Changed (_, None) when List.mem Bot_store.Account queue -> queue

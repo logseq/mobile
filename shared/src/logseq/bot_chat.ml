@@ -20,6 +20,7 @@ type attachment =
 type t =
   { page : page
   ; view : J.t
+  ; covered_views : (string * J.t) list
   ; sync_queue : Data.sync list
   ; drafts : (string * string) list
   ; optimistic : (string * J.t list) list
@@ -49,7 +50,7 @@ type action =
   | Save_bot | Edit_automation of J.t | Rule_field of string * J.t
   | Save_automation | Toggle_automation of string * bool
 
-let empty = {page = Index; view = `Null; sync_queue = []; drafts = []; optimistic = []; last_send = None; bot_references = []; graph_ids = []; graph_id = None; shareable_graphs = []; shared_graph = None; attachments = []; active_mention = None; focus_request = false;
+let empty = {page = Index; view = `Null; covered_views = []; sync_queue = []; drafts = []; optimistic = []; last_send = None; bot_references = []; graph_ids = []; graph_id = None; shareable_graphs = []; shared_graph = None; attachments = []; active_mention = None; focus_request = false;
   name = ""; repository = ""; graph_target = ""; default_agent = ""; proposal = `Null;
   thread_origin = None}
 
@@ -312,14 +313,23 @@ let receive state json =
 let update ?selected_graph state action =
   let stay state = state, None in
   let open_page page =
-    let same = route state.page = route page in
+    let previous_route = route state.page and next_route = route page in
+    let same = previous_route = next_route in
     let thread_origin = match page, state.page with
       | Thread (id, _), Thread (previous, _) when id = previous -> state.thread_origin
       | Thread _, Thread _ -> None
       | Thread _, origin -> Some origin
       | _ -> None in
-    let updated = {state with page; view = (if same then state.view else `Null); thread_origin;
-      active_mention = None; focus_request = false} in
+    let updated = {state with page; thread_origin; active_mention = None; focus_request = false} in
+    let updated = if same then updated else
+      let views = if state.view = `Null then state.covered_views
+        else (previous_route, state.view) :: List.remove_assoc previous_route state.covered_views in
+      let view = Option.value ~default:`Null (List.assoc_opt next_route views) in
+      (* Keep only the views still behind this page. Returning seeds the local refresh
+         with the rows already loaded, including any earlier message pages. *)
+      let ancestors = route Index :: List.map route (navigation_path updated) in
+      let covered_views = List.filter (fun (key, _) -> key <> next_route && List.mem key ancestors) views in
+      {updated with view; covered_views} in
     if same && page <> Index && state.view <> `Null then stay updated else updated, request updated in
   let select_mention state token =
     match state.active_mention with

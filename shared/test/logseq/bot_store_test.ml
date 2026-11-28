@@ -146,6 +146,28 @@ let navigation_uses_only_local_effects () =
   let _, request = Bot_chat.update main (Bot_chat.Open (Bot_chat.Sessions (bot_id, false))) in
   check_eq None request
 
+let refresh_agents_preserves_the_bot_and_its_settings_draft () =
+  let send request =
+    check_eq (config.base_url ^ route ^ "?before=0") request.Api.url;
+    check_eq "GET" request.method_;
+    reply ["agents", agents] in
+  with_store (fun store -> with_db store (fun db ->
+    let main = open_bot () in
+    let main = Bot_chat.receive main (`Assoc ["route", `String route; "bot", bot;
+      "canManage", `Bool true]) in
+    let settings = fst (Bot_chat.update main (Bot_chat.Open (Bot_chat.Settings bot_id))) in
+    let settings = fst (Bot_chat.update settings (Bot_chat.Default_agent "devin")) in
+    let result = sync db config (Bot_store.Agents route) send in
+    let reports = Bot_store.list "reports" result in
+    let updated = List.fold_left Bot_chat.receive settings reports in
+    check_eq ["devin"; "codex"] (Bot_chat.configured_agents updated);
+    check_eq "devin" updated.default_agent;
+    check_eq bot (Bot_chat.selected_bot updated);
+    let failed = sync db config (Bot_store.Agents route) (fun _ -> None) in
+    let updated = List.fold_left Bot_chat.receive updated (Bot_store.list "reports" failed) in
+    check_eq ["devin"; "codex"] (Bot_chat.configured_agents updated);
+    check_eq "Could not refresh agents." (Bot_store.string "agentRefreshError" updated.view)))
+
 let dispatch_requires_an_explicit_agent () =
   let send state draft =
     let drafted, _ = Bot_chat.update state (Bot_chat.Draft draft) in
@@ -261,6 +283,30 @@ let sessions_filter_by_title_within_scope () =
   check_eq [] (matches ~needs:true "[qa] 導");
   check_eq ["pending"; "other"] (matches ~needs:true " \t ")
 
+let returning_reuses_the_loaded_bot_pages () =
+  let open Bot_chat in
+  let apply state action = fst (update state action) in
+  let index = apply empty (Receive (`Assoc ["route", `String "/bots"; "bots", `List [bot]])) in
+  let browse bot_page = apply index (Open bot_page) in
+  let message seq = `Assoc ["id", `String (string_of_int seq); "seq", `Int seq] in
+  let older = message 1 and latest = message 2 in
+  let receive state messages = apply state (Receive (`Assoc [
+    "route", `String (route (Main bot_id)); "bot", bot; "messages", `List messages; "more", `Bool false])) in
+  let main = receive (browse (Main bot_id)) [older; latest] in
+  let sessions = apply main (Open (Sessions (bot_id, false))) in
+  let thread = apply sessions (Open (Thread (bot_id, message_id))) in
+  let restored, refresh = update thread Back in
+  check_eq sessions.page restored.page;
+  check_eq sessions.view restored.view;
+  check (refresh <> None);
+  let refreshed = receive restored [latest] in
+  check_eq [older; latest] (messages refreshed);
+  let index_after_back = apply thread (Back_steps 3) in
+  check_eq index.view index_after_back.view;
+  check_eq [] index_after_back.covered_views;
+  let reopened = apply index_after_back (Open (Thread (bot_id, message_id))) in
+  check_eq `Null reopened.view
+
 let bot_creation_uses_the_current_graph () =
   let open Bot_chat in
   let graph = "28934400-6a74-7d92-8b2d-06508fff7207" in
@@ -309,10 +355,12 @@ let cases =
   [case "offline send replays the same ID after reopening SQLite" offline_send_survives_reopen;
    case "account sync fills unopened routes and keeps earlier messages in SQLite" account_sync_populates_unopened_routes;
    case "Bot, Session and thread navigation uses local data" navigation_uses_only_local_effects;
+   case "manual Agent refresh reads one Bot without changing its settings draft" refresh_agents_preserves_the_bot_and_its_settings_draft;
    case "foreground sync follows only the open Devin thread" foreground_sync_only_follows_the_open_devin_thread;
    case "dispatch uses an explicit Agent and thread replies use their session" dispatch_requires_an_explicit_agent;
    case "selecting an inline Agent replaces the query and preserves the rest of the draft" mentions_complete_inside_the_draft;
    case "handoffs and late attachment results stay in their own draft" bot_handoff_and_attachment_are_bound_to_the_draft;
    case "outgoing messages render immediately and reconcile with a stable ID" sending_is_visible_before_acknowledgement;
    case "session title search preserves the selected scope" sessions_filter_by_title_within_scope;
+   case "Back preserves the loaded Bot views and earlier message rows" returning_reuses_the_loaded_bot_pages;
    case "creating a Bot binds it to the current Graph" bot_creation_uses_the_current_graph]

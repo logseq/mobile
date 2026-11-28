@@ -6555,6 +6555,8 @@ let capture_dictionaries = [
     ("Jump to latest", "回到最新消息");
     ("Waiting for reply…", "正在等待回复…");
     ("No configured agents", "暂无已配置的 Agent");
+    ("Refresh agents", "刷新 Agent");
+    ("Could not refresh agents.", "无法刷新 Agent，请重试。");
     ("Mention a Bot or Agent", "提及 Bot 或 Agent");
     ("No matches", "没有匹配项");
     ("Search by title", "按标题搜索");

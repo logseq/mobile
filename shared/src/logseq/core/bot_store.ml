@@ -105,6 +105,7 @@ let pending db scope =
       Sqlite3.column_text stmt 2, Sqlite3.column_text stmt 3)
 
 type sync = Account | Changed of string * string option | History of string * int64 | Foreground of string
+  | Agents of string
 
 type route = Index | Main of string | Thread of string * string
 
@@ -453,6 +454,20 @@ let sync db ~(config : Api.api_config) scope reason ~changed =
     summaries [] bots in
   let work =
     match reason with
+    | Agents route ->
+      (* Message sequences start above zero. Read the Bot's current capabilities
+         without downloading chat history or flushing its outbox. *)
+      fetch "GET" (route ^ "?before=0") None None (fun reply ->
+        (match response reply with
+         | Ok view when (match field "agents" view with `List _ -> true | _ -> false) ->
+           let agents = "agents", field "agents" view in
+           Sqlite.transaction db (fun () ->
+             save_config db scope route (agents :: List.remove_assoc "agents" (route_config db scope route)));
+           reports := `Assoc ["route", `String route; agents; "agentRefreshError", `Null] :: !reports
+         | _ ->
+           reports := `Assoc ["route", `String route;
+             "agentRefreshError", `String "Could not refresh agents."] :: !reports);
+        Done ())
     | Foreground route ->
       let* _ = refresh ~follow:true route in
       Done ()
@@ -475,7 +490,7 @@ let sync db ~(config : Api.api_config) scope reason ~changed =
                if id <> bot && (Hashtbl.mem dirty id || coverage db scope (bot_path id) = None)
                then Some (id, None) else None) in
              refresh_bots (if List.mem bot bots then (bot, thread) :: other_bots else other_bots)
-           | History _ | Foreground _ -> assert false)
+           | History _ | Foreground _ | Agents _ -> assert false)
         | _ -> Done ()) in
   let* () = work in
   let reports = Hashtbl.fold (fun route () reports ->

@@ -140,7 +140,8 @@ let paged_keyed ~identifier ~item_extent ~count ~offset ~on_visible_range ~sourc
       [Lui_elements.keyed ~source:(reactive (fun offset rows viewport -> snd (window offset rows viewport))
         offset source (Signal.value viewport)) ~key ~cmp ~mount]))
 
-let windowed_keyed ?scroll_target ?scroll_revision ?native_scroll_anchor ?first_section ?reset_key
+let windowed_keyed ?scroll_target ?scroll_revision ?native_scroll_anchor ?scroll_animated ?on_scroll_completed ?first_section ?reset_key
+    ?active
     ?(window_size = 32) ?(identifier = "outliner.window") ?(item_extent = 32) ?style
     ?(on_visible_range = fun _ _ -> ()) ?(on_window = fun _ -> ())
     ?(on_prefetch = fun _ -> ()) ?(is_pinned = fun _ -> false)
@@ -238,8 +239,9 @@ let windowed_keyed ?scroll_target ?scroll_revision ?native_scroll_anchor ?first_
         (Lui_elements.list ?style ~accessibility_identifier:identifier
           ~data_attrs_signal:metadata ~track_visible_range:true
           ?scroll_anchor:native_scroll_anchor ?scroll_target_signal ?scroll_token_signal
+          ?scroll_animated ?on_scroll_completed
           ~on_visible_range:(function
-            | Lui_elements.Range { first; last } ->
+            | Lui_elements.Range { first; last } when Option.fold ~none:true ~some:Signal.sample active ->
               let items, start, length = Signal.sample window in
               let first, last =
                 if native_scroll_anchor <> None && Lui_ui.host context = Lui_protocol.SwiftUIHost

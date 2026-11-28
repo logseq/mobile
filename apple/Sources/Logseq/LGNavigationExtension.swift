@@ -1104,8 +1104,12 @@ private struct LGNavigationContent: View {
             LGInteractionDiagnostics.event("navigation.appear", "node=\(context.nodeID) path=\(path) desired=\(desiredPath)")
         }
         .animation(.default, value: desiredPath)
-        .onChange(of: desiredPath) {
-            let newPath = desiredPath
+        .onChange(of: desiredPath) { previousPath, newPath in
+            #if os(iOS)
+            if showsContentHeader && !previousPath.isEmpty && nativePop == nil {
+                transitions.dismissKeyboard()
+            }
+            #endif
             LGInteractionDiagnostics.event("navigation.change", "node=\(context.nodeID) path=\(path) desired=\(newPath) revision=\(context.revision)")
             if let nativePop, !nativePop.awaitsAcknowledgement(newPath) {
                 self.nativePop = nil
@@ -1546,6 +1550,9 @@ private struct LGNavigationContent: View {
                 LGInteractionDiagnostics.event("navigation.binding", "node=\(context.nodeID) path=\(path) new=\(newPath) desired=\(desiredPath)")
                 let removedCount = max(0, path.count - newPath.count)
                 if removedCount > 0 {
+                    #if os(iOS)
+                    if showsContentHeader { transitions.dismissKeyboard() }
+                    #endif
                     if composerDismissalEnabled { emitDismissComposer() }
                     nativePop = LGNativeNavigationPop(original: nativePop?.original ?? desiredPath, target: newPath)
                     #if os(iOS)
@@ -1702,6 +1709,10 @@ private struct LGNativeSearchControllerBridge: UIViewControllerRepresentable {
 @MainActor
 private final class LGNavigationTransitions {
     weak var controller: UINavigationController?
+
+    func dismissKeyboard() {
+        controller?.viewIfLoaded?.endEditing(true)
+    }
 
     func afterSearchDismissal(_ completion: @escaping @MainActor () -> Void) {
         let search = controller?.topViewController?.navigationItem.searchController

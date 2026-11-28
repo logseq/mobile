@@ -26,8 +26,10 @@ val windowed_keyed :
   ?scroll_target:string option Signal.signal ->
   ?scroll_revision:int Signal.signal ->
   ?native_scroll_anchor:Lui_elements.scroll_anchor ->
+  ?scroll_animated:bool -> ?on_scroll_completed:(Lui_elements.scroll_completed -> unit) ->
   ?first_section:int Signal.signal ->
-  ?reset_key:string Signal.signal -> ?window_size:int -> ?identifier:string -> ?item_extent:int ->
+  ?reset_key:string Signal.signal -> ?active:bool Signal.signal ->
+  ?window_size:int -> ?identifier:string -> ?item_extent:int ->
   ?style:Lui_elements.list_style ->
   ?on_visible_range:(int -> int -> unit) -> ?on_window:('a list -> unit) ->
   ?on_prefetch:('a list -> unit) -> ?is_pinned:('a -> bool) ->

@@ -74,6 +74,7 @@ let update current action =
       pending_effects = List.rev_append (List.rev updated.pending_effects) (List.rev reports) }
 
 let ui_silent_resolved_effect = function
+  | Model.BotsSyncEffect (_, Bot_store.Agents _) -> false
   | Model.SyncPendingEffect _ | Model.PersistUISessionEffect _
   | Model.HydrateOutlinerRowsEffect _ | Model.MoveOutlinerCaretEffect _
   | Model.SaveOutlinerEditingEffect _ | Model.MaintainSearchIndexEffect _ | Model.BotsSyncEffect _ -> true
