@@ -962,8 +962,11 @@ private struct LGNavigationContent: View {
     }
 
     private var navigationStack: some View {
+        // During a native Bot pop, the root becomes visible before the
+        // model restores its dock. Mount the chrome from the settled route.
+        let rootChromeActive = path.isEmpty && (!showsContentHeader || depth == 0)
         // Keep returning content mounted while UISearchController animates its toolbar.
-        NavigationStack(path: pathBinding) {
+        return NavigationStack(path: pathBinding) {
             navigationSurface(Group {
                 if toolbarStartIndex != nil {
                     rootNavigationSurface.navigationTitle(verticalToolbar ? "" : contextualTitle)
@@ -976,7 +979,7 @@ private struct LGNavigationContent: View {
                     maxHeight: .infinity,
                     alignment: .topLeading
                 )
-                .background(routeBackground), active: path.isEmpty)
+                .background(routeBackground), active: rootChromeActive)
                 .navigationDestination(for: Int.self) { childID in
                     let searchPage = searchRoutes.contains(childID)
                     let destinationSearch = searchPage ? nil : search
