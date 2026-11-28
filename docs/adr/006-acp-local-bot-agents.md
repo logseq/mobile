@@ -63,11 +63,11 @@ The paired device continues to enforce account, repository and workspace access.
 Resolve the working directory on that device and apply an execution policy that
 enforces the workspace boundary for the chosen Agent. Use the Codex
 workspace-write profile and require the Pi launcher to provide equivalent
-local isolation. In the first release the runner cancels turns that ask for
-interactive permissions and surfaces **Needs you** so the user can review the
-task on the paired device. Store Agent credentials and local paths on that
-host. Only share text and status
-intended for the Bot thread. [ACP security considerations](https://agentclientprotocol.com/protocol/v1/security)
+local isolation. The Bot owner can allow a request once or deny it from the
+thread. Access to the Bot and a matching live runner lease are required. A
+request expires after 60 seconds. When the adapter lacks a one-time approval
+option or the request times out, the runner cancels the turn and surfaces
+**Needs you**. Store Agent credentials and local paths on the paired device. [ACP security considerations](https://agentclientprotocol.com/protocol/v1/security)
 
 Devin and Cursor remain on their vendor Cloud APIs and use the same Logseq
 threads and workflow scheduler. Evaluate a cloud ACP adapter separately when a
@@ -81,11 +81,11 @@ provider exposes a usable, documented ACP endpoint. [Devin API](https://docs.dev
   WebSocket and read updates into SQLite with the existing cursor. Reconnect
   recovery reads the durable result. The phone shares its Graph and Bots
   connection as in ADR 005.
-- The ACP client can receive text chunks and tool updates before completion.
-  First validate delivery of the final reply and meaningful status changes.
-  Then add bounded, coalesced previews of assistant text for active turns.
-  Store the final reply as one ordered message and replace the preview using
-  the same run ID. Keep tool logs and replayed history local. [ACP v1 prompt turns](https://agentclientprotocol.com/protocol/v1/prompt-turn)
+- Publish bounded, coalesced previews of assistant text and coarse tool status
+  directly on the account WebSocket. They live in memory, require no alarm, and
+  are discarded when the thread closes or the final reply arrives. PostgreSQL
+  and SQLite store complete messages. Use the run ID to replace its preview
+  with the final reply. Keep tool logs and replayed history local. [ACP v1 prompt turns](https://agentclientprotocol.com/protocol/v1/prompt-turn)
 - Wake paired runners through the existing account WebSocket as described in
   ADR 005. Measure queue to claim, claim to start, start to first text,
   completion to server commit, and commit to mobile visibility separately.

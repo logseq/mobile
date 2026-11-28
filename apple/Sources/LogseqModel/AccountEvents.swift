@@ -51,7 +51,7 @@ public final class LogseqAccountEvents {
     public func run(
         baseURL: String,
         accessToken: () async -> String?,
-        refreshBots: (String) -> Void
+        botEvent: (String, String) -> Void
     ) async {
         guard var url = URLComponents(string: baseURL), let scheme = url.scheme,
               scheme == "http" || scheme == "https" else { return }
@@ -99,7 +99,7 @@ public final class LogseqAccountEvents {
                 connection.maximumMessageSize = 64 * 1024 * 1024
                 socket = connection
                 connection.resume()
-                receivedReady = await listen(connection, refreshBots: refreshBots)
+                receivedReady = await listen(connection, botEvent: botEvent)
                 connection.cancel(with: .goingAway, reason: nil)
                 guard generation == current, !Task.isCancelled else { return }
                 if let status = (connection.response as? HTTPURLResponse)?.statusCode {
@@ -114,7 +114,7 @@ public final class LogseqAccountEvents {
             if !receivedReady, ContinuousClock.now >= nextFallbackRefresh, await accessToken() != nil,
                generation == current, !Task.isCancelled {
                 nextFallbackRefresh = ContinuousClock.now + .seconds(30)
-                refreshBots("null")
+                botEvent("bots-changed", "null")
             }
             let waitSeconds = unsupported ? 30 : retrySeconds
             do { try await Task.sleep(for: .seconds(waitSeconds)) } catch { return }
@@ -137,7 +137,7 @@ public final class LogseqAccountEvents {
         }
     }
 
-    private func listen(_ connection: URLSessionWebSocketTask, refreshBots: (String) -> Void) async -> Bool {
+    private func listen(_ connection: URLSessionWebSocketTask, botEvent: (String, String) -> Void) async -> Bool {
         var receivedReady = false
         return await withTaskCancellationHandler {
             var expiration: Task<Void, Never>? = Task {
@@ -161,7 +161,7 @@ public final class LogseqAccountEvents {
                         guard !receivedReady else { continue }
                         receivedReady = true
                         ready = true
-                        refreshBots("null")
+                        botEvent("bots-changed", "null")
                         expiration?.cancel()
                         if let expiresAt = message.expiresAt {
                             let seconds = max(0, expiresAt / 1000 - Date().timeIntervalSince1970)
@@ -170,8 +170,9 @@ public final class LogseqAccountEvents {
                                 connection.cancel(with: .goingAway, reason: nil)
                             }
                         }
-                    case "bots.changed":
-                        refreshBots(String(decoding: data, as: UTF8.self))
+                    case "bots.changed", "bots.preview":
+                        let kind = message.type == "bots.preview" ? "bots-preview" : "bots-changed"
+                        botEvent(kind, String(decoding: data, as: UTF8.self))
                     case "graph.frame":
                         if let graph, graph.id == message.subscription, let frame = message.frame {
                             graph.continuation.yield(frame)

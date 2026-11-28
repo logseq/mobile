@@ -22,6 +22,7 @@ type attachment =
 type t =
   { page : page
   ; view : J.t
+  ; preview : J.t
   ; covered_views : (string * J.t) list
   ; sync_queue : Data.sync list
   ; drafts : (string * draft) list
@@ -50,9 +51,10 @@ type action =
   | Stage_attachment of string * attachment | Remove_attachment of string
   | Send | Name of string | Repository of string | Graph_target of string | Default_agent of string
   | Save_bot | Edit_automation of J.t | Rule_field of string * J.t
-  | Save_automation | Toggle_automation of string * bool
+  | Save_automation | Toggle_automation of string * bool | Reuse_automation of string * bool
+  | Run_automation of string | Decide_permission of string * bool | Preview of J.t
 
-let empty = {page = Index; view = `Null; covered_views = []; sync_queue = []; drafts = []; optimistic = []; last_send = None; bot_references = []; graph_ids = []; graph_id = None; shareable_graphs = []; shared_graph = None; attachments = []; active_mention = None; focus_request = false;
+let empty = {page = Index; view = `Null; preview = `Null; covered_views = []; sync_queue = []; drafts = []; optimistic = []; last_send = None; bot_references = []; graph_ids = []; graph_id = None; shareable_graphs = []; shared_graph = None; attachments = []; active_mention = None; focus_request = false;
   name = ""; repository = ""; graph_target = ""; default_agent = ""; proposal = `Null;
   thread_origin = None}
 
@@ -109,6 +111,24 @@ let labels = ["devin", "Devin"; "circle", "Circle"; "cursor", "Cursor"; "codex",
 let label agent = Option.value ~default:agent (List.assoc_opt agent labels)
 let selected_bot state = Data.field "bot" state.view
 let session state = Data.field "session" state.view
+let approval state = Data.field "approval" (Data.field "live" state.view)
+let control_pending state suffix =
+  let path = route state.page ^ suffix in
+  List.mem (`String path) (Data.list "pendingControls" state.view)
+
+let control_write ~suffix ~method_ ~body state =
+  let path = route state.page ^ suffix in
+  let pending = Data.list "pendingControls" state.view in
+  if List.mem (`String path) pending then state, None else
+    let fields = Data.object_fields state.view in
+    let view = `Assoc (("pendingControls", `List (`String path :: pending)) :: List.remove_assoc "pendingControls" fields) in
+    {state with view}, request ~path ~method_ ~body state
+
+let working session = List.mem (Data.string "status" session) ["queued"; "running"]
+
+let has_reply preview messages =
+  let run_id = Data.string "runId" preview in
+  run_id <> "" && List.exists (fun message -> Data.string "in_reply_to" message = run_id) messages
 
 let session_matches ~needs ~query =
   let query = String.lowercase_ascii (String.trim query) in
@@ -315,10 +335,12 @@ let receive state json =
       | `List graphs -> List.filter_map (function `String graph -> Some graph | _ -> None) graphs
       | _ -> fallback in
     let graph_ids = graph_list "graphIds" state.graph_ids in
-    {state with graph_ids;
-      shareable_graphs = graph_list "shareableGraphs" state.shareable_graphs;
-      view = `Assoc (["messages", `List merged; "more", more]
-      @ List.remove_assoc "messages" (List.remove_assoc "more" (fields @ keep)))}
+    let view = `Assoc (["messages", `List merged; "more", more]
+      @ List.remove_assoc "messages" (List.remove_assoc "more" (fields @ keep))) in
+    let preview = if working (Data.field "session" view) && not (has_reply state.preview fresh)
+      then state.preview else `Null in
+    {state with graph_ids; view; preview;
+      shareable_graphs = graph_list "shareableGraphs" state.shareable_graphs}
 
 let update ?selected_graph state action =
   let stay state = state, None in
@@ -339,7 +361,7 @@ let update ?selected_graph state action =
          with the rows already loaded, including any earlier message pages. *)
       let ancestors = route Index :: List.map route (navigation_path updated) in
       let covered_views = List.filter (fun (key, _) -> key <> next_route && List.mem key ancestors) views in
-      {updated with view; covered_views} in
+      {updated with view; covered_views; preview = `Null} in
     if same && page <> Index && state.view <> `Null then stay updated else updated, request updated in
   let select_mention state token =
     match state.active_mention with
@@ -380,6 +402,20 @@ let update ?selected_graph state action =
     | Some cursor -> state, request ~before:cursor state
     | None -> stay state)
   | Receive json -> stay (receive state json)
+  | Preview event ->
+    (match state.page with
+     | Thread (bot, thread) when bot = Data.string "botId" event
+         && thread = Data.string "sessionId" event && Ref_text.is_uuid (Data.string "runId" event)
+         && working (session state) && not (has_reply event (Data.list "messages" state.view))
+         && state.preview <> event -> stay {state with preview = event}
+     | _ -> stay state)
+  | Decide_permission (id, approved) ->
+    (match state.page with
+     | Thread _ when Ref_text.is_uuid id && id = Data.string "id" (approval state) ->
+       let decision = if approved then "approve" else "deny" in
+       let body = `Assoc ["permissionId", `String id; "decision", `String decision] in
+       control_write ~suffix:"/approval" ~method_:"POST" ~body state
+     | _ -> stay state)
   | Draft value ->
     let previous = draft state in
     if previous = value then stay state
@@ -482,6 +518,13 @@ let update ?selected_graph state action =
       let main = {state with page = Main id} in
       main, request ~path:(bot_path id ^ "/automations") ~method_:"POST" ~body:state.proposal main
     | _ -> stay state)
-  | Toggle_automation (id, enabled) ->
-    state, request ~path:(route state.page ^ "/automations/" ^ id) ~method_:"PATCH"
-      ~body:(`Assoc ["enabled", `Bool enabled]) state
+  | Toggle_automation (id, _) | Reuse_automation (id, _) | Run_automation id ->
+    (match state.page with
+     | Settings _ when Ref_text.is_uuid id ->
+       let suffix = "/automations/" ^ id in
+       let write option value = control_write ~suffix ~method_:"PATCH" ~body:(`Assoc [option, `Bool value]) state in
+       (match action with
+        | Toggle_automation (_, enabled) -> write "enabled" enabled
+        | Reuse_automation (_, reuse) -> write "reuseThread" reuse
+        | _ -> control_write ~suffix:(suffix ^ "/run") ~method_:"POST" ~body:`Null state)
+     | _ -> stay state)

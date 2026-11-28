@@ -239,6 +239,9 @@ let apply_host_update kind payload =
          else Bot_store.Account in
        flush_action (Model.SyncBots reason)
      with Yojson.Json_error _ -> take_patch ())
+  else if kind = "bots-preview" then
+    (try flush_action (Model.BotsAction (Bot_chat.Preview (Yojson.Basic.from_string payload)))
+     with Yojson.Json_error _ -> take_patch ())
   else if kind = "bots-sync-progress" then flush_action (Model.BotsSyncProgress payload)
   else if kind = "bots-foreground-tick" then
     (match Model.visible_devin_thread (App.model (app ())) with

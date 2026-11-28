@@ -125,9 +125,9 @@ public struct LogseqRootView : View {
                     guard let token = try? await runtime.authentication.apiToken(), !Task.isCancelled else { return nil }
                     await runtime.store.updateAccessToken(token)
                     return token
-                } refreshBots: { payload in
+                } botEvent: { kind, payload in
                     if runtime.lgRuntime.isStarted {
-                        try? runtime.lgRuntime.applyHostUpdate(kind: "bots-changed", payload: payload)
+                        try? runtime.lgRuntime.applyHostUpdate(kind: kind, payload: payload)
                     }
                 }
             }

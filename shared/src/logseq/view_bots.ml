@@ -57,8 +57,8 @@ let icon_control source send image label id event =
     ~label:(tr source label) ~accessibility_identifier:id
     ~on_press:(fun () -> dispatch send event) []
 
-let action source send ?(variant = `outline) title id event =
-  button ~text:(tr source title) ~size:`sm ~variant ~min_height:40 ~accessibility_identifier:id
+let action source send ?(variant = `outline) ?disabled_signal title id event =
+  button ~text:(tr source title) ~size:`sm ~variant ~min_height:40 ~accessibility_identifier:id ?disabled_signal
     ~on_press:(fun () -> dispatch send event) []
 
 let heading ~back title =
@@ -228,6 +228,9 @@ let message_view bots =
 
 let message_list source bots ~active rows render =
   let message_id (message, _) = Data.string "id" message in
+  let marker ((message, _) as row) =
+    let length = if Data.field "streaming" message = `Bool true then String.length (Data.string "body" message) else 0 in
+    message_id row, length in
   let rows = Signal.cutoff (=) rows in
   let sent = Signal.map Chat.latest_send bots |> Signal.cutoff (=) in
   custom (fun context parent ->
@@ -245,7 +248,7 @@ let message_list source bots ~active rows render =
         at_end := true;
         Signal.set away false);
       if !at_end || !following = None then
-        following := List.fold_left (fun _ row -> Some (message_id row)) None rows;
+        following := List.fold_left (fun _ row -> Some (marker row)) None rows;
       !following) rows sent) |> Signal.cutoff (=) |> own in
     let target = own (Signal.map (Option.map (fun _ -> tail)) newest) in
     let revision = own (Signal.map2 (fun newest jump -> newest, jump) newest (Signal.value jump)) in
@@ -289,21 +292,45 @@ let message_list source bots ~active rows render =
     ] |> mount context ?parent)
 
 let waiting source bots ~thread =
-  let working session = List.mem (Data.string "status" session) ["queued"; "running"] in
-  let visible = Signal.map (fun state ->
-    Chat.unsent state <> [] ||
-    if thread then working (Chat.session state)
-    else
-      match Chat.latest_send state with
-      | None -> false
-      | Some id -> List.exists (fun session ->
-          Data.string "root_message_id" session = id && working session) (Data.list "sessions" state.Chat.view)) bots
-      |> Signal.cutoff Bool.equal in
-  if_ ~test:visible (row ~gap:8 ~padding_horizontal:8 ~padding_vertical:4 ~cross:`center
-    ~accessibility_identifier:"bots.waiting" [
-      spinner ~width:14 ~height:14 ~foreground:"bots-muted" [];
-      text ~value:(tr source "Waiting for reply…") ~font_size:"13" ~foreground:"bots-muted" [];
-    ])
+  let label = Signal.map (fun state ->
+    let busy = if thread then Chat.working (Chat.session state) && Chat.approval state = `Null
+      else
+        match Chat.latest_send state with
+        | None -> false
+        | Some id -> List.exists (fun session ->
+            Data.string "root_message_id" session = id && Chat.working session)
+          (Data.list "sessions" state.Chat.view) in
+    if not busy && Chat.unsent state = [] then None
+    else Some (match Data.string "activity" state.Chat.preview with
+      | "tool" -> "Running a tool…"
+      | "responding" -> "Writing reply…"
+      | "thinking" -> "Thinking…"
+      | _ -> "Waiting for reply…")) bots |> Signal.cutoff (=) in
+  reactive (function
+    | None -> box []
+    | Some label -> row ~gap:8 ~padding_horizontal:8 ~padding_vertical:4 ~cross:`center
+        ~accessibility_identifier:"bots.waiting" [
+        spinner ~width:14 ~height:14 ~foreground:"bots-muted" [];
+        text ~value:(tr source label) ~font_size:"13" ~foreground:"bots-muted" [];
+      ]) label
+
+let permission_card source send bots =
+  let permission = Signal.map Chat.approval bots |> Signal.cutoff (=) in
+  let disabled_signal = Signal.map (fun state -> Chat.control_pending state "/approval") bots |> Signal.cutoff (=) in
+  reactive (fun value ->
+    let id = Data.string "id" value in
+    if id = "" then box [] else
+      column ~gap:8 ~padding:12 ~corner_radius:16 ~background:"bots-panel"
+        ~accessibility_identifier:"bots.permission" [
+        text ~value:(tr source "Approval required") ~font_size:"14" ~font_weight:700 ~foreground:"bots-warning" [];
+        text ~value:(Data.string "title" value) ~font_size:"14" ~foreground:"bots-ink" [];
+        row ~gap:8 ~main:`end_ [
+          action source send ~variant:`ghost ~disabled_signal "Deny" "bots.permission.deny"
+            (Chat.Decide_permission (id, false));
+          action source send ~disabled_signal "Allow once" "bots.permission.allow"
+            (Chat.Decide_permission (id, true));
+        ];
+      ]) permission
 
 let composer source send bots ~thread =
   let send_title = Signal.map (fun state ->
@@ -442,7 +469,14 @@ let thread ~native_header ~active ~back source send bots =
   let rows = Signal.map (fun state ->
     let root = Data.field "root" state.Chat.view in
     let entries = if root = `Null then Chat.messages state else root :: Chat.messages state in
-    List.map (fun message -> message, ()) entries) (message_view bots) in
+    let preview = state.Chat.preview in
+    let body = Data.string "text" preview in
+    let entries = if body = "" then entries else entries @ [`Assoc [
+      "id", `String ("preview-" ^ Data.string "runId" preview);
+      "author", Data.field "agent" preview; "body", `String body; "streaming", `Bool true]] in
+    List.map (fun message -> message, ()) entries)
+    (Signal.cutoff (fun a b ->
+       a.Chat.preview = b.Chat.preview && a.Chat.view = b.Chat.view && Chat.unsent a = Chat.unsent b) bots) in
   column ~grow:1.0 ~gap:8 [
     (if native_header then box [] else reactive (fun (subtitle, url) ->
       row ~gap:12 ~cross:`center ~padding_vertical:8 (back @ [
@@ -465,6 +499,7 @@ let thread ~native_header ~active ~back source send bots =
       ];
       mention_picker source send bots;
     ];
+    permission_card source send bots;
     waiting source bots ~thread:true;
     composer source send bots ~thread:true;
   ]
@@ -524,30 +559,72 @@ let schedule_description source rule =
   | _ -> ""
 
 let automation_list source send bots =
-  let rules = Signal.map (fun state -> Data.list "automations" state.Chat.view) bots |> Signal.cutoff (=) in
+  let rules = Signal.map (fun state -> Data.string "id" (Chat.selected_bot state),
+    Data.list "automations" state.Chat.view) bots |> Signal.cutoff (=) in
+  let timestamp key value =
+    match Data.seq key value with
+    | Some millis -> View_collaboration.notification_datetime ~now:(Unix.time ())
+        (Signal.sample source) (Int64.to_int millis)
+    | None -> "" in
+  let run_status item = match Data.string "status" item with
+    | "done" -> "Completed" | "working" | "leased" | "poll" -> "Working"
+    | "queued" -> "Queued" | "needs_input" -> "Needs you" | "attention" -> "Check upstream session"
+    | "failed" -> "Failed" | _ -> "Skipped" in
   reactive (function
-    | [] -> form_section (tr source "Automations") [
+    | _, [] -> form_section (tr source "Automations") [
         text ~value:(tr source "No automations yet") ~padding:14 ~foreground:"bots-muted" [];
       ]
-    | rules ->
+    | bot, rules ->
       form_section (tr source "Automations") (List.map (fun rule ->
         let enabled = Data.field "enabled" rule = `Bool true in
         let id = Data.string "id" rule in
+        let suffix = "/automations/" ^ id in
+        let disable suffix = Signal.map (fun state -> Chat.control_pending state suffix) bots |> Signal.cutoff (=) in
+        let saving = disable suffix and running = disable (suffix ^ "/run") in
         let agent = match Data.string "agent" rule with
           | "" -> tr source "Follow Bot default" | name -> Chat.label name in
-        row ~gap:10 ~padding:12 ~cross:`start [
-          icon ~name:(`app "calendar") ~width:20 ~height:20 ~foreground:"bots-accent" [];
-          column ~gap:4 ~grow:1.0 [
-            text ~value:(Data.string "prompt" rule) ~font_size:"15" ~font_weight:600 ~foreground:"bots-ink" [];
-            text ~value:(schedule_description source rule) ~font_size:"12" ~foreground:"bots-muted" [];
-            text ~value:(if enabled then agent else agent ^ " · " ^ tr source "Paused")
-              ~font_size:"12" ~foreground:"bots-muted" [];
+        let reuse = Data.field "reuse_thread" rule = `Bool true in
+        let detail value = text ~value ~font_size:"13" ~foreground:"bots-muted" [] in
+        let history = Data.list "history" rule in
+        let run item =
+          let time = timestamp "started_at_ms" item in
+          let kind = tr source (if Data.string "trigger" item = "manual" then "Manual" else "Scheduled") in
+          let title = String.concat " · " [time; kind; tr source (run_status item)] in
+          match Data.string "session_id" item with
+          | session when Ref_text.is_uuid session ->
+            button ~text:"" ~label:title ~variant:`ghost ~padding:0 ~min_height:40
+              ~accessibility_identifier:("bots.rule.run." ^ Data.string "id" item)
+              ~on_press:(fun () -> dispatch send (Chat.Open (Chat.Thread (bot, session)))) [
+                row ~grow:1.0 ~cross:`center ~main:`space_between [
+                  detail title;
+                  icon ~name:(`app "bots-next") ~width:13 ~height:13 ~foreground:"bots-muted" [];
+                ];
+              ]
+          | _ -> detail title in
+        column ~gap:8 ~padding:12 ~cross:`stretch [
+          row ~gap:10 ~cross:`center [
+            icon ~name:(`app "calendar") ~width:20 ~height:20 ~foreground:"bots-accent" [];
+            text ~value:(Data.string "prompt" rule) ~grow:1.0 ~font_size:"15" ~font_weight:600 ~foreground:"bots-ink" [];
           ];
-          icon_button ~icon:(`app (if enabled then "bots-pause" else "bots-resume"))
-            ~label:(tr source (if enabled then "Pause automation" else "Resume automation"))
-            ~variant:`ghost ~width:44 ~height:44 ~foreground:"bots-accent"
-            ~accessibility_identifier:("bots.rule." ^ id)
-            ~on_press:(fun () -> dispatch send (Chat.Toggle_automation (id, not enabled))) [];
+          detail (schedule_description source rule ^ " · " ^ agent);
+          detail (if enabled then View_base.tr_named (Signal.sample source) "Next run {1}" (timestamp "next_at_ms" rule)
+            else tr source "Paused");
+          custom (fun context parent ->
+            let title = tr source "Reuse the same thread" in
+            let on_toggle checked = dispatch send (Chat.Reuse_automation (id, checked)) in
+            let control = if Lui_ui.host context = KotlinHost
+              then switch_ ~text:title ~checked:reuse ~on_toggle ~min_height:44 []
+              else toggle ~text:title ~checked:reuse ~on_toggle ~min_height:44 [] in
+            mount context ?parent control);
+          row ~gap:8 [
+            action source send ~disabled_signal:running "Run now" ("bots.rule.run-now." ^ id) (Chat.Run_automation id);
+            action source send ~variant:`ghost ~disabled_signal:saving
+              (if enabled then "Pause automation" else "Resume automation") ("bots.rule." ^ id)
+              (Chat.Toggle_automation (id, not enabled));
+          ];
+          (match history with [] -> box [] | _ ->
+            column ~gap:3 ~cross:`stretch [form_label (tr source "Recent runs");
+              column ~cross:`stretch (List.map run history)]);
         ]) rules)) rules
 
 let share_bot source send bots =

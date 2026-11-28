@@ -3483,6 +3483,8 @@ let rec update (current : logseq_model) action =
   | BotsAction Bot_chat.Retry ->
     let bots, _ = Bot_chat.update current.bots Bot_chat.Retry in
     update {current with bots} (SyncBots Bot_store.Account)
+  | BotsAction (Bot_chat.Preview _)
+    when current.authentication_state <> "signedIn" || current.destination <> BotsDestination -> current
   | BotsAction (Bot_chat.Receive _) when current.authentication_state = "signedOut" -> current
   | BotsAction (Bot_chat.Receive json) ->
     let bots = Bot_chat.receive current.bots json in

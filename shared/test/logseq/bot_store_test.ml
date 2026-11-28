@@ -356,6 +356,28 @@ let foreground_sync_only_follows_the_open_devin_thread () =
     check_eq [message] (Bot_store.list "messages" (command db config thread));
     ignore (sync db config (Bot_store.Foreground thread) (get "?after=17&follow=1" []))))
 
+let streaming_reply_stays_out_of_messages () =
+  let open Bot_chat in
+  let thread = Thread (bot_id, message_id) in
+  let session = `Assoc ["status", `String "running"] in
+  let state = {empty with page = thread; view = `Assoc ["session", session]} in
+  let sent = `Assoc ["botId", `String bot_id; "sessionId", `String message_id;
+    "runId", `String message_id; "agent", `String "pi"; "text", `String "Partial text"] in
+  let state, command = update state (Preview sent) in
+  check_eq None command;
+  check_eq sent state.preview;
+  check_eq [] (messages state);
+  let inactive, _ = update state Back in
+  check_eq `Null inactive.preview;
+  let final = `Assoc ["id", `String bot_id; "in_reply_to", `String message_id;
+    "seq", `Int 1; "body", `String "Complete reply"] in
+  let finished = receive state (`Assoc ["route", `String (route thread);
+    "session", session; "messages", `List [final]]) in
+  check_eq `Null finished.preview;
+  check_eq [final] (messages finished);
+  let late, _ = update finished (Preview sent) in
+  check_eq `Null late.preview
+
 let cases =
   [case "offline send replays the same ID after reopening SQLite" offline_send_survives_reopen;
    case "account sync fills unopened routes and keeps earlier messages in SQLite" account_sync_populates_unopened_routes;
@@ -366,6 +388,7 @@ let cases =
    case "selecting an inline Agent replaces the query and preserves the rest of the draft" mentions_complete_inside_the_draft;
    case "handoffs and late attachment results stay in their own draft" bot_handoff_and_attachment_are_bound_to_the_draft;
    case "outgoing messages render immediately and reconcile with a stable ID" sending_is_visible_before_acknowledgement;
+   case "streaming replies use transient state and late previews cannot replace a reply" streaming_reply_stays_out_of_messages;
    case "session title search preserves the selected scope" sessions_filter_by_title_within_scope;
    case "Back preserves the loaded Bot views and earlier message rows" returning_reuses_the_loaded_bot_pages;
    case "creating a Bot binds it to the current Graph" bot_creation_uses_the_current_graph]

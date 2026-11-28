@@ -577,7 +577,7 @@ internal class LogseqRuntime(
                 }
                 accountEvents.run(baseUrl, accessToken = {
                     restoreCoreAccessToken()
-                }, refreshBots = { hostUpdate("bots-changed", it) })
+                }, botEvent = { kind, payload -> hostUpdate(kind, payload) })
             }
         }
         Log.d(

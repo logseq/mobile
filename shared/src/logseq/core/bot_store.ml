@@ -246,23 +246,36 @@ let read db scope route destination before ~allow_history =
       let root = row "SELECT value FROM messages WHERE scope=? AND id=? AND bot_id=?"
         [text scope; text (string "root_message_id" session); text bot] |> first in
       ["session", session; "root", root; "bot", find_bot bot] @ window bot thread in
+  let pending_controls = match destination with
+    | Index -> []
+    | Main _ ->
+      query db "SELECT path FROM bot_outbox WHERE scope=? AND path LIKE ?" [text scope; text (route ^ "/automations/%")]
+        (fun stmt -> `String (Sqlite3.column_text stmt 0))
+    | Thread _ ->
+      query db "SELECT path FROM bot_outbox WHERE scope=? AND path=?" [text scope; text (route ^ "/approval")]
+        (fun stmt -> `String (Sqlite3.column_text stmt 0)) in
   let unavailable = match destination with
     | Index -> false
     | Main _ -> List.assoc_opt "bot" state = Some `Null
     | Thread _ -> List.assoc_opt "session" state = Some `Null in
-  `Assoc (["route", `String route; "older", `Bool (before <> None); "unavailable", `Bool unavailable]
+  `Assoc (["route", `String route; "older", `Bool (before <> None); "unavailable", `Bool unavailable; "pendingControls", `List pending_controls]
     @ state @ List.filter (fun (key, _) -> not (List.mem key ["botOrder"; "sessionSnapshot"; "unavailable"])) metadata)
 
 let valid_write destination method_ path =
   match destination, method_ with
   | Index, "POST" -> path = "/bots"
-  | Main bot, "POST" -> path = bot_path bot ^ "/messages" || path = bot_path bot ^ "/automations"
+  | Main bot, "POST" ->
+    path = bot_path bot ^ "/messages" || path = bot_path bot ^ "/automations" ||
+    (match String.split_on_char '/' path with
+     | [""; "bots"; id; "automations"; rule; "run"] -> id = bot && Ref_text.is_uuid rule
+     | _ -> false)
   | Main bot, "PATCH" ->
     path = bot_path bot ||
     (match String.split_on_char '/' path with
      | [""; "bots"; id; "automations"; rule] -> id = bot && Ref_text.is_uuid rule
      | _ -> false)
-  | Thread (bot, thread), "POST" -> path = thread_path bot thread ^ "/messages"
+  | Thread (bot, thread), "POST" ->
+    path = thread_path bot thread ^ "/messages" || path = thread_path bot thread ^ "/approval"
   | _ -> false
 
 let run ?account db ~config ~fresh_id command =
@@ -314,7 +327,7 @@ let sync db ~(config : Api.api_config) scope reason ~changed =
       "rejected", `List rejected] :: !reports in
   let route_for_write path =
     match String.split_on_char '/' path with
-    | [""; "bots"; bot; "sessions"; thread; "messages"] -> thread_path bot thread
+    | [""; "bots"; bot; "sessions"; thread; ("messages" | "approval")] -> thread_path bot thread
     | "" :: "bots" :: bot :: _ -> bot_path bot
     | _ -> "/bots" in
   let dirty = Hashtbl.create 4 and settled = Hashtbl.create 4 in
@@ -371,7 +384,7 @@ let sync db ~(config : Api.api_config) scope reason ~changed =
       store_rows db scope view;
       (* Bot detail has no activity preview. Keep the value from the index. *)
       let keys = ["agents"; "graphIds"; "shareableGraphs"; "canManage"; "participants";
-        "mentionableBots"; "automations"] in
+        "mentionableBots"; "automations"; "live"] in
       let fields = List.filter (fun (key, _) -> List.mem key keys) (object_fields view) in
       let fields = match field "bots" view with
         | `List bots -> ("botOrder", `List (List.map (field "id") bots)) :: fields

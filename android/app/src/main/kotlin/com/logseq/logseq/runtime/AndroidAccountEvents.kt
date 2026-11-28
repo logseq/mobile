@@ -31,7 +31,7 @@ internal class AndroidAccountEvents {
 
     private data class Incoming(val value: String? = null, val status: Int? = null)
 
-    suspend fun run(baseUrl: String, accessToken: suspend () -> String?, refreshBots: suspend (String) -> Unit) {
+    suspend fun run(baseUrl: String, accessToken: suspend () -> String?, botEvent: suspend (String, String) -> Unit) {
         val endpoint = baseUrl.trimEnd('/') + "/events"
         synchronized(this) { unsupported = false }
         var reconnectDelay = 1_000L
@@ -61,21 +61,21 @@ internal class AndroidAccountEvents {
             var receivedReady = false
             if (token != null && checked && !synchronized(this) { unsupported }) {
                 val request = Request.Builder().url(endpoint).header("Authorization", "Bearer $token").build()
-                receivedReady = listen(request, refreshBots)
+                receivedReady = listen(request, botEvent)
                 if (receivedReady) reconnectDelay = 1_000L
             }
             val fallback = synchronized(this) { unsupported }
             val now = android.os.SystemClock.elapsedRealtime()
             if (!receivedReady && token != null && now >= nextFallbackRefresh) {
                 nextFallbackRefresh = now + 30_000L
-                refreshBots("null")
+                botEvent("bots-changed", "null")
             }
             delay(if (fallback) 30_000L else reconnectDelay)
             reconnectDelay = (reconnectDelay * 2).coerceAtMost(30_000L)
         }
     }
 
-    private suspend fun listen(request: Request, refreshBots: suspend (String) -> Unit): Boolean {
+    private suspend fun listen(request: Request, botEvent: suspend (String, String) -> Unit): Boolean {
         val frames = Channel<Incoming>(Channel.UNLIMITED)
         val connection = client.newWebSocket(request, object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -110,9 +110,10 @@ internal class AndroidAccountEvents {
                         receivedReady = true
                         expiration = message.getLong("expiresAt")
                         synchronized(this) { ready = true }
-                        refreshBots("null")
+                        botEvent("bots-changed", "null")
                     }
-                    "bots.changed" -> refreshBots(data)
+                    "bots.changed" -> botEvent("bots-changed", data)
+                    "bots.preview" -> botEvent("bots-preview", data)
                     "graph.frame", "graph.error" -> synchronized(this) {
                         graph?.takeIf { it.id == message.optString("subscription") }?.deliver(message)
                     }

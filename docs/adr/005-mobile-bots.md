@@ -34,8 +34,10 @@ reply thread. Session histories can grow independently of the associated graph.
   navigation from notifications.
 - Prepare an editable Automation from a scheduling request in the conversation.
   Show its time, time zone, task and Agent before saving it. An Automation can
-  follow the Bot's default Agent or choose one explicitly. Each occurrence
-  creates a Session and sends its summary back to the main conversation.
+  follow the Bot's default Agent or choose one explicitly. Show the next run
+  and recent occurrences in Bot Settings. Owners can pause the schedule, run
+  it immediately, and optionally reuse the latest Session for the same Agent.
+  Each successful occurrence sends its summary back to the main conversation.
 
 ## Storage and execution
 
@@ -51,7 +53,8 @@ summaries, loaded messages and a durable outbox. [Mobile architecture](../../COD
 | `bot_thread_agents` | Upstream session identity, continuation cursor and local device per Agent in a thread |
 | `messages` | Bot, optional Session, author, content and ordered ID |
 | `bot_runs` | Durable execution and continuation jobs, with results and failure state |
-| `bot_automations` | Bot, recurrence, time zone, task and Agent override |
+| `bot_automations` | Bot, recurrence, time zone, task, Agent override and thread reuse |
+| `bot_automation_runs` | Recent scheduled and manual occurrences and their Sessions |
 | `bot_runners` | Paired device, account, enabled Agents, workspace selection and last contact |
 
 Use a nullable Session ID for main-conversation messages. Reference the root
