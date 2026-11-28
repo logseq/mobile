@@ -124,6 +124,9 @@ public final class LGRuntime {
     @ObservationIgnored
     private var botSyncTask: Task<Void, Never>?
 
+    @ObservationIgnored
+    private let botDirect = LGBotDirect()
+
     public init(
         native: any LGNativeCalling,
         effectExecutor: any LGEffectExecuting = LGCoreEffectExecutor(),
@@ -185,12 +188,17 @@ public final class LGRuntime {
         LogseqRuntimeLog.shared.append(level: .error, source: .ui, message: message)
     }
 
+    public func setBotDirectForeground(_ active: Bool) {
+        botDirect.setForeground(active)
+    }
+
     public func stop() {
         guard isStarted else { return }
         queryWait?.cancel()
         queryWait = nil
         botSyncTask?.cancel()
         botSyncTask = nil
+        botDirect.close()
         invalidatePendingPatchApplies()
         do {
             try apply(native.dispose())
@@ -520,13 +528,23 @@ public final class LGRuntime {
                 return
             }
 
+            if effect.kind == "bots", botDirect.updateRoute(effect.metadata ?? "") {
+                _ = await enqueueNative(.hostUpdate("bots-thread-opened", effect.metadata ?? "")).value
+            }
+            if effect.kind == "sign-out" { botDirect.close() }
             if effect.kind == "bots-sync" {
                 botSyncTask = Task { [weak self] in
                     guard let self else { return }
-                    let resolution = await self.effectExecutor.executeBotSync(effect) { route in
+                    let resolution = await self.effectExecutor.executeBotSync(effect, didChange: { route in
                         guard !Task.isCancelled, epoch == self.patchApplyEpoch else { return }
                         _ = await self.enqueueNative(.hostUpdate("bots-sync-progress", route)).value
-                    }
+                    }, didOffer: { body in
+                        guard !Task.isCancelled, epoch == self.patchApplyEpoch else { return }
+                        self.botDirect.connect(body) { [weak self] text in
+                            guard let self, epoch == self.patchApplyEpoch else { return }
+                            _ = await self.enqueueNative(.hostUpdate("bots-preview", text)).value
+                        }
+                    })
                     guard !Task.isCancelled, epoch == self.patchApplyEpoch else { return }
                     _ = await self.enqueueNative(.resolveEffect(effect.id, resolution.succeeded, resolution.message)).value
                 }

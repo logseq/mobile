@@ -120,7 +120,9 @@ public struct LogseqRootView : View {
                 }
             }
             .task(id: "\(scenePhase)-\(runtime.authentication.state)-\(eventsBaseURL)") {
-                guard scenePhase == .active, runtime.authentication.state == .signedIn else { return }
+                let active = scenePhase == .active && runtime.authentication.state == .signedIn
+                runtime.lgRuntime.setBotDirectForeground(active)
+                guard active else { return }
                 await runtime.store.accountEvents.run(baseURL: LogseqSettingsPolicy.storedBaseURL()) {
                     guard let token = try? await runtime.authentication.apiToken(), !Task.isCancelled else { return nil }
                     await runtime.store.updateAccessToken(token)

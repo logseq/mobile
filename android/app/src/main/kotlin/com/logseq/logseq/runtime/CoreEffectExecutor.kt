@@ -17,6 +17,7 @@ internal class CoreEffectExecutor(
     private val callCore: suspend (String) -> String,
     private val executePlatformEffect: NativeEffectExecutor,
     private val executeGraphEffect: NativeEffectExecutor,
+    private val directOffer: (String) -> Unit = {},
 ) {
     suspend fun execute(effect: NativeEffect): NativeEffectResolution {
         if (effect.kind in platformEffectKinds) {
@@ -57,6 +58,9 @@ internal class CoreEffectExecutor(
                 }
                 val pending = AndroidPendingSyncRequest.fromJson(request)
                 val reply = withContext(Dispatchers.IO) { AndroidPendingSyncTransport.send(pending) }
+                if (pending.headers["x-logseq-bot-direct"] == "1" && (reply.status ?: 0) in 200..299) {
+                    reply.body?.let(directOffer)
+                }
                 response = call("continueBotSync", JSONObject()
                     .put("id", pending.id).put("status", reply.status ?: 0).put("body", reply.body ?: "")
                     .toString())

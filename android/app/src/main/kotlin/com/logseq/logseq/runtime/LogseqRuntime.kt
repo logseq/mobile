@@ -190,6 +190,7 @@ internal class LogseqRuntime(
     private val graphEventsSession = AndroidForegroundSyncSession(scope)
     private val accountEventsSession = AndroidForegroundSyncSession(scope)
     private val accountEvents = AndroidAccountEvents()
+    private val botDirect = AndroidBotDirect { payload -> scope.launch { hostUpdate("bots-preview", payload) } }
     private var graphLifecycle: AndroidGraphLifecycle? = null
     private var activeBootstrap: kotlinx.coroutines.Job? = null
     private var activeBootstrapHadSession = false
@@ -276,6 +277,7 @@ internal class LogseqRuntime(
                             withContext(Dispatchers.Main) { platformEffects.execute(effect) }
                         }
                     },
+                    directOffer = botDirect::connect,
                     executeGraphEffect = NativeEffectExecutor { effect ->
                         withContext(Dispatchers.Main) { lifecycle.execute(effect) }
                     },
@@ -303,6 +305,8 @@ internal class LogseqRuntime(
                     },
                     execute = NativeEffectExecutor(::executeEffect),
                     executeBotSync = executor::executeBotSync,
+                    updateBotRoute = botDirect::updateRoute,
+                    closeBotDirect = botDirect::close,
                     applyPatch = { patch -> if (patch.isNotEmpty()) mainHandler.post { applyPatch(patch) } },
                     onError = { error -> mainHandler.post { reportError(error) } },
                     trace = ::traceNativeEffect,
@@ -359,6 +363,7 @@ internal class LogseqRuntime(
 
     fun onLifecycleResumed(resumed: Boolean) {
         appIsForeground = resumed
+        botDirect.setForeground(resumed)
         updateCatalogPolling("lifecycle")
         ensureGraphEventsSync()
         if (resumed && hasOpenGraph) {
@@ -1248,6 +1253,7 @@ internal class LogseqRuntime(
     }
 
     fun dispose() {
+        botDirect.close()
         graphCatalogAutoRefresh?.dispose()
         effectDrain?.dispose()
         bridge.onCoreIdle = null

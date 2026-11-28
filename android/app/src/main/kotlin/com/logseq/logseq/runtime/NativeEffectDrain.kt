@@ -53,6 +53,8 @@ internal class NativeEffectDrain(
     private val onError: (Throwable) -> Unit = {},
     private val trace: (String) -> Unit = {},
     private val afterCoreResponseApplied: (suspend (String) -> Unit)? = null,
+    private val updateBotRoute: (String) -> Boolean = { false },
+    private val closeBotDirect: () -> Unit = {},
     private val executeBotSync: (suspend (NativeEffect, suspend (String) -> Unit) -> NativeEffectResolution)? = null,
 ) {
     @Volatile private var disposed = false
@@ -110,6 +112,10 @@ internal class NativeEffectDrain(
             }
 
             apply(dispatch.patch, "dispatch kind=${dispatch.effect.kind}")
+            if (dispatch.effect.kind == "bots" && updateBotRoute(dispatch.effect.metadata.orEmpty())) {
+                apply(runtime.applyHostUpdate("bots-thread-opened", dispatch.effect.metadata.orEmpty()), "bots-thread-opened")
+            }
+            if (dispatch.effect.kind == "sign-out") closeBotDirect()
             if (dispatch.effect.kind == "bots-sync" && executeBotSync != null) {
                 botSyncJob = scope.launch {
                     val resolution = executeBotSync.invoke(dispatch.effect) { route ->

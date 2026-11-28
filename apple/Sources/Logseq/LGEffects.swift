@@ -415,13 +415,13 @@ public protocol LGPlatformCommandHandling: AnyObject {
 public protocol LGEffectExecuting {
     func execute(_ effect: LGEffect) async -> LGEffectResolution
     func executeBotSync(
-        _ effect: LGEffect, didChange: (String) async -> Void
+        _ effect: LGEffect, didChange: (String) async -> Void, didOffer: (String) -> Void
     ) async -> LGEffectResolution
 }
 
 extension LGEffectExecuting {
     public func executeBotSync(
-        _ effect: LGEffect, didChange: (String) async -> Void
+        _ effect: LGEffect, didChange: (String) async -> Void, didOffer: (String) -> Void
     ) async -> LGEffectResolution {
         await execute(effect)
     }
@@ -504,7 +504,7 @@ public final class LGCoreEffectExecutor: LGEffectExecuting {
     }
 
     public func executeBotSync(
-        _ effect: LGEffect, didChange: (String) async -> Void
+        _ effect: LGEffect, didChange: (String) async -> Void, didOffer: (String) -> Void
     ) async -> LGEffectResolution {
         func call(_ action: String, _ payload: String) async -> String {
             await callCore(LogseqRPCRequest(method: "dispatch", params: LogseqRPCParams(action: action, payload: payload)))
@@ -523,6 +523,10 @@ public final class LGCoreEffectExecutor: LGEffectExecuting {
                 }
                 let reply = await LogseqPendingSyncHTTPTransport.send(request)
                 try Task.checkCancellation()
+                if request.headers["x-logseq-bot-direct"] == "1", let status = reply.status,
+                   (200..<300).contains(status), let body = reply.body {
+                    didOffer(body)
+                }
                 let payload = try JSONEncoder().encode(LGBotSyncReply(id: request.id, status: reply.status, body: reply.body))
                 response = await call("continueBotSync", String(decoding: payload, as: UTF8.self))
             }

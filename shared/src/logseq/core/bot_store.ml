@@ -104,7 +104,7 @@ let pending db scope =
       Sqlite3.column_text stmt 0, Sqlite3.column_text stmt 1,
       Sqlite3.column_text stmt 2, Sqlite3.column_text stmt 3)
 
-type sync = Account | Changed of string * string option | History of string * int64 | Foreground of string
+type sync = Account | Changed of string * string option | History of string * int64 | Foreground of string | Open_thread of string
   | Agents of string
 
 type route = Index | Main of string | Thread of string * string
@@ -484,6 +484,9 @@ let sync db ~(config : Api.api_config) scope reason ~changed =
     | Foreground route ->
       let* _ = refresh ~follow:true route in
       Done ()
+    | Open_thread route ->
+      let* _ = refresh route in
+      Done ()
     | History (route, cursor) ->
       let* _ = download route (`Before cursor) in
       Done ()
@@ -503,7 +506,7 @@ let sync db ~(config : Api.api_config) scope reason ~changed =
                if id <> bot && (Hashtbl.mem dirty id || coverage db scope (bot_path id) = None)
                then Some (id, None) else None) in
              refresh_bots (if List.mem bot bots then (bot, thread) :: other_bots else other_bots)
-           | History _ | Foreground _ | Agents _ -> assert false)
+           | History _ | Foreground _ | Agents _ | Open_thread _ -> assert false)
         | _ -> Done ()) in
   let* () = work in
   let reports = Hashtbl.fold (fun route () reports ->

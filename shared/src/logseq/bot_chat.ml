@@ -406,8 +406,11 @@ let update ?selected_graph state action =
     (match state.page with
      | Thread (bot, thread) when bot = Data.string "botId" event
          && thread = Data.string "sessionId" event && Ref_text.is_uuid (Data.string "runId" event)
-         && working (session state) && not (has_reply event (Data.list "messages" state.view))
-         && state.preview <> event -> stay {state with preview = event}
+         && (working (session state) || unsent state <> []) && not (has_reply event (Data.list "messages" state.view))
+         && state.preview <> event ->
+       let older = Data.string "runId" state.preview = Data.string "runId" event &&
+         Data.seq "revision" state.preview <> None && Data.seq "revision" event <= Data.seq "revision" state.preview in
+       if older then stay state else stay {state with preview = event}
      | _ -> stay state)
   | Decide_permission (id, approved) ->
     (match state.page with

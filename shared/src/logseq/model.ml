@@ -2358,6 +2358,13 @@ let saving_push_preferences current =
   List.exists (function PushPreferenceEffect _ -> true | _ -> false)
     (current.pending_effects @ current.in_flight_effects)
 
+let visible_bot_route current =
+  match current.bots.page with
+  | (Bot_chat.Main _ | Bot_chat.Thread _) as page
+    when current.destination = BotsDestination && current.authentication_state = "signedIn" ->
+    Bot_chat.route page
+  | _ -> ""
+
 let visible_devin_thread current =
   match current.bots.page with
   | Bot_chat.Thread _ as page when current.authentication_state = "signedIn"
@@ -3455,20 +3462,21 @@ let rec update (current : logseq_model) action =
     update updated (BotsAction (Bot_chat.Open Bot_chat.Index))
   | SyncBots _ when current.authentication_state <> "signedIn" -> current
   | SyncBots (Bot_store.Foreground route) when visible_devin_thread current <> Some route -> current
+  | SyncBots (Bot_store.Open_thread route) when visible_bot_route current <> route -> current
   | SyncBots reason ->
     let active = List.find_map (function BotsSyncEffect (_, job) -> Some job | _ -> None)
       (current.pending_effects @ current.in_flight_effects) in
     (match active with
     | None -> enqueue_effect current (BotsSyncEffect (current.next_effect_id, reason))
     | Some _ when (match reason with Bot_store.Foreground _ -> true | _ -> false) -> current
-    | Some ((Bot_store.History _ | Bot_store.Agents _) as job) when job = reason -> current
+    | Some ((Bot_store.History _ | Bot_store.Agents _ | Bot_store.Open_thread _) as job) when job = reason -> current
     | Some _ ->
       let queue = current.bots.sync_queue in
       let queue =
         if List.mem reason queue then queue
         else match reason with
           | Bot_store.History _ -> reason :: queue
-          | Bot_store.Agents _ -> reason :: queue
+          | Bot_store.Agents _ | Bot_store.Open_thread _ -> reason :: queue
           | Bot_store.Account ->
             List.filter (function Bot_store.Changed (_, None) -> false | _ -> true) queue @ [reason]
           | Bot_store.Changed (_, None) when List.mem Bot_store.Account queue -> queue

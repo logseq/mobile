@@ -362,10 +362,13 @@ let streaming_reply_stays_out_of_messages () =
   let session = `Assoc ["status", `String "running"] in
   let state = {empty with page = thread; view = `Assoc ["session", session]} in
   let sent = `Assoc ["botId", `String bot_id; "sessionId", `String message_id;
-    "runId", `String message_id; "agent", `String "pi"; "text", `String "Partial text"] in
+    "runId", `String message_id; "agent", `String "pi"; "text", `String "Partial text"; "revision", `Int 2] in
   let state, command = update state (Preview sent) in
   check_eq None command;
   check_eq sent state.preview;
+  let delayed = `Assoc (("revision", `Int 1) :: List.remove_assoc "revision" (Bot_store.object_fields sent)) in
+  let still_current, _ = update state (Preview delayed) in
+  check_eq sent still_current.preview;
   check_eq [] (messages state);
   let inactive, _ = update state Back in
   check_eq `Null inactive.preview;

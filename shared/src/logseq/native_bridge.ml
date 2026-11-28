@@ -242,6 +242,7 @@ let apply_host_update kind payload =
   else if kind = "bots-preview" then
     (try flush_action (Model.BotsAction (Bot_chat.Preview (Yojson.Basic.from_string payload)))
      with Yojson.Json_error _ -> take_patch ())
+  else if kind = "bots-thread-opened" then flush_action (Model.SyncBots (Bot_store.Open_thread payload))
   else if kind = "bots-sync-progress" then flush_action (Model.BotsSyncProgress payload)
   else if kind = "bots-foreground-tick" then
     (match Model.visible_devin_thread (App.model (app ())) with
@@ -425,16 +426,19 @@ let encode_effect ?(model : Model.logseq_model option) (eff : Model.logseq_effec
     Yojson.Basic.to_string (`Assoc ["id", `Int id; "kind", `String "push-preference";
       "text", `String payload])
   | BotsEffect (id, payload) ->
-    Yojson.Basic.to_string (`Assoc ["id", `Int id; "kind", `String "bots"; "text", `String payload])
+    Yojson.Basic.to_string (`Assoc ["id", `Int id; "kind", `String "bots"; "text", `String payload;
+      "metadata", `String (Option.fold ~none:"" ~some:Model.visible_bot_route model)])
   | BotsSyncEffect (id, reason) ->
     let fields = match reason with
       | Bot_store.Account -> []
+      | Bot_store.Open_thread route -> ["route", `String route; "openThread", `Bool true]
       | Bot_store.Foreground route -> ["route", `String route; "follow", `Bool true]
       | Bot_store.Agents route -> ["route", `String route; "agents", `Bool true]
       | Bot_store.Changed (bot, thread) ->
         ["botId", `String bot; "sessionId", Option.fold ~none:`Null ~some:(fun id -> `String id) thread]
       | Bot_store.History (route, cursor) -> ["route", `String route; "before", Bot_store.seq_json cursor] in
-    let payload = Yojson.Basic.to_string (`Assoc (("id", `Int id) :: fields)) in
+    let route = Option.fold ~none:"" ~some:Model.visible_bot_route model in
+    let payload = Yojson.Basic.to_string (`Assoc (["id", `Int id; "directRoute", `String route] @ fields)) in
     Yojson.Basic.to_string (`Assoc ["id", `Int id; "kind", `String "bots-sync"; "text", `String payload])
   | CollaborationEffect (id, payload) ->
     Yojson.Basic.to_string (`Assoc ["id", `Int id; "kind", `String "collaboration"; "text", `String payload])

@@ -14,6 +14,7 @@ type bot_sync =
   ; scope : string
   ; db : Sqlite.session
   ; changed : string list ref
+  ; direct_route : string
   ; resume : Api.api_response option -> Yojson.Basic.t Bot_store.step
   }
 
@@ -242,7 +243,7 @@ let shortcut_action host action payload =
              then capture session else opened in
            Ok response))
 
-let bot_sync_response host db scope id changed step =
+let bot_sync_response host db scope id changed direct_route step =
   let routes = `List (List.rev_map (fun route -> `String route) !changed) in
   changed := [];
   match step with
@@ -250,10 +251,21 @@ let bot_sync_response host db scope id changed step =
     host.bot_sync := None;
     Rpc_wire.success (`Assoc (("changedRoutes", routes) :: Bot_store.object_fields result))
   | Bot_store.Send (request, file, resume) ->
-    host.bot_sync := Some {id; scope; db; changed; resume};
+    host.bot_sync := Some {id; scope; db; changed; direct_route; resume};
     let content_type = if file = None then "application/json" else "application/octet-stream" in
+    let headers =
+      let url, query = match String.index_opt request.Api.url '?' with
+        | None -> request.url, ""
+        | Some at -> String.sub request.url 0 at,
+          String.sub request.url (at + 1) (String.length request.url - at - 1) in
+      match Bot_store.parse_route direct_route, request.method_ with
+      | Some (Bot_store.Main _ | Bot_store.Thread _), "POST"
+        when String.ends_with ~suffix:(direct_route ^ "/messages") url -> ["x-logseq-bot-direct", "1"]
+      | Some (Bot_store.Thread _), "GET" when String.ends_with ~suffix:direct_route url
+          && not (String.starts_with ~prefix:"before=" query) -> ["x-logseq-bot-direct", "1"]
+      | _ -> [] in
     Rpc_wire.success (`Assoc ["changedRoutes", routes;
-      "request", Rpc_wire.request_json id request file content_type []])
+      "request", Rpc_wire.request_json id request file content_type headers])
 
 let start_bot_sync host session payload =
   let json = Yojson.Basic.from_string (Option.value ~default:"{}" payload) in
@@ -268,6 +280,8 @@ let start_bot_sync host session payload =
          match Bot_store.parse_route route, Bot_store.seq "before" json with
          | Some (Bot_store.Main _), None when Bot_store.field "agents" json = `Bool true ->
            Bot_store.Agents route
+         | Some (Bot_store.Thread _), None when Bot_store.field "openThread" json = `Bool true ->
+           Bot_store.Open_thread route
          | Some (Bot_store.Thread _), None when Bot_store.field "follow" json = `Bool true ->
            Bot_store.Foreground route
          | Some (Bot_store.Main _ | Bot_store.Thread _), Some cursor -> Bot_store.History (route, cursor)
@@ -279,13 +293,14 @@ let start_bot_sync host session payload =
        let notify route = match reason with
          | Bot_store.History _ -> ()
          | _ -> if not (List.mem route !changed) then changed := route :: !changed in
-       bot_sync_response host db scope id changed (Bot_store.sync db ~config scope reason ~changed:notify))
+       let direct_route = Bot_store.string "directRoute" json in
+       bot_sync_response host db scope id changed direct_route (Bot_store.sync db ~config scope reason ~changed:notify))
   | _ -> Rpc_wire.success (`Assoc [])
 
 let continue_bot_sync host session payload =
   let json = Yojson.Basic.from_string (Option.value ~default:"{}" payload) in
   match !(host.bot_sync), Bot_store.field "id" json with
-  | Some {id; scope; db; changed; resume}, `Int response_id when id = response_id ->
+  | Some {id; scope; db; changed; direct_route; resume}, `Int response_id when id = response_id ->
     host.bot_sync := None;
     let active_config = (Types.state session).config in
     if Option.bind active_config Bot_store.scope <> Some scope
@@ -295,7 +310,7 @@ let continue_bot_sync host session payload =
       let reply = match Bot_store.field "status" json with
         | `Int status when status > 0 -> Some (Api.response status (Bot_store.string "body" json))
         | _ -> None in
-      bot_sync_response host db scope id changed (resume reply)
+      bot_sync_response host db scope id changed direct_route (resume reply)
   | _ -> Rpc_wire.success (`Assoc [])
 
 let call (host : mobile_session) request =
