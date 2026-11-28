@@ -136,8 +136,9 @@ Reconnecting checks PostgreSQL for work queued while the connection was down.
 The existing DB worker and Agent Bridge keep serving graph
 access and graph events. The Bots queue and thread replies stay in PostgreSQL.
 
-Device capabilities include the enabled Agents and the configured repository, if
-any. Local steps stay queued when an eligible device is offline. The server
+Device capabilities include the enabled Agents and configured repositories.
+The runner maps each repository to a local directory. [Runner workspaces](007-multiple-workspaces-per-bot-runner.md)
+Local steps stay queued when an eligible device is offline. The server
 grants a short, exclusive lease and the listener acknowledges start before
 running the command. It renews the lease while working and submits its output
 with the same lease. An unstarted lease can be reclaimed. An expired execution
