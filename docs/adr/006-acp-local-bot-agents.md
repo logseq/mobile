@@ -86,12 +86,11 @@ provider exposes a usable, documented ACP endpoint. [Devin API](https://docs.dev
   Then add bounded, coalesced previews of assistant text for active turns.
   Store the final reply as one ordered message and replace the preview using
   the same run ID. Keep tool logs and replayed history local. [ACP v1 prompt turns](https://agentclientprotocol.com/protocol/v1/prompt-turn)
-- Preserve bounded runner claims for the first rollout, including the current
-  idle backoff of up to 30 seconds. Measure queue to claim, claim to start,
-  start to first text, completion to server commit, and commit to mobile
-  visibility separately. ACP provides updates after execution starts. Any
-  reduction in idle claim latency belongs in a separate runner wakeup change.
-  Reuse the existing alarms and WebSocket hibernation for delivery.
+- Wake paired runners through the existing account WebSocket as described in
+  ADR 005. Measure queue to claim, claim to start, start to first text,
+  completion to server commit, and commit to mobile visibility separately.
+  ACP provides updates after execution starts. Reuse the existing alarms and
+  WebSocket hibernation for delivery.
 
 ## Rollout and acceptance
 

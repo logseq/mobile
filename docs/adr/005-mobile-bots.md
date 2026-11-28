@@ -127,10 +127,13 @@ Pi. The app starts the listener in the background and restores the pairing
 from encrypted local storage. A headless device can pair with
 `logseq agent runner pair` and start the same listener with
 `logseq agent runner listen`. The
-listener uses a revocable device credential and requests assignments from
-Logseq using an outbound connection. The first implementation uses bounded
-polling with up to 30 seconds between empty claims. Activity restores the
-shorter interval. The existing DB worker and Agent Bridge keep serving graph
+listener uses a revocable device credential to open a runner-only connection
+to the existing account WebSocket endpoint. After committed work becomes
+eligible, the server sends a wake notification to matching devices. The
+listener claims work after connecting, after a wake, and after each completed
+turn until the queue is empty. An idle listener waits for notifications.
+Reconnecting checks PostgreSQL for work queued while the connection was down.
+The existing DB worker and Agent Bridge keep serving graph
 access and graph events. The Bots queue and thread replies stay in PostgreSQL.
 
 Device capabilities include the enabled Agents and the configured repository, if
