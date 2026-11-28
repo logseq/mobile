@@ -572,7 +572,7 @@ internal class LogseqRuntime(
                 launch {
                     while (isActive) {
                         hostUpdate("bots-foreground-tick", "null")
-                        kotlinx.coroutines.delay(5_000)
+                        kotlinx.coroutines.delay(10_000)
                     }
                 }
                 accountEvents.run(baseUrl, accessToken = {

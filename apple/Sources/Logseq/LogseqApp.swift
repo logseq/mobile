@@ -137,7 +137,7 @@ public struct LogseqRootView : View {
                     if runtime.lgRuntime.isStarted {
                         try? runtime.lgRuntime.applyHostUpdate(kind: "bots-foreground-tick", payload: "null")
                     }
-                    do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                    do { try await Task.sleep(for: .seconds(10)) } catch { return }
                 }
             }
             .onChange(of: runtime.authentication.state) { previousState, state in
