@@ -258,7 +258,7 @@ let composer_tag_picker model_source send : t =
 
 let composer_surface model_source ?key ?accessibility_identifier ?attachments ?tag_strip
     ?attachments_visible_signal ?(actions = []) ~placeholder ?placeholder_signal ?label ?text
-    ?text_signal ?(autofocus = false) ?autofocus_signal ?submit_on_enter
+    ?text_signal ?text_revision ?(autofocus = false) ?autofocus_signal ?submit_on_enter
     ?send_icon ?send_disabled_signal ?on_input ?on_submit ?on_send ?on_press
     ?(field_identifier = "field.composer") ?(send_identifier = "button.send")
     ?(send_label = "Send") ?send_label_signal ?(compact = false) ()
@@ -286,16 +286,34 @@ let composer_surface model_source ?key ?accessibility_identifier ?attachments ?t
       ]
   in
   let field =
-    textarea ~min_height:36 ~style_class:"composer-input" ~placeholder ?placeholder_signal
-      ~label:(match label with Some value -> value | None -> placeholder)
-      ?text ?text_signal ~autofocus ?submit_on_enter
-      ~accessibility_identifier:field_identifier ?on_input ?on_submit []
-  in
-  let field =
-    match autofocus_signal with
-    | None -> field
-    | Some signal_ -> View_base.with_bool_prop_signal Lui_protocol.Autofocus signal_ field
-  in
+    match text_revision, text_signal, autofocus_signal, on_input with
+    | Some revision, Some text, Some focus, Some on_input
+      when Lui_ui.platform context = IOS && Lui_ui.host context = SwiftUIHost ->
+      custom (fun context parent ->
+        let open Lui_protocol in
+        let node = Lui_ui.extension context "native-bot-composer" in
+        let placeholder_signal = Option.value
+          ~default:(Signal.constant context.ui_scheduler placeholder) placeholder_signal in
+        Lui_ui.extension_property_signal context node "placeholder"
+          (Signal.map View_base.string_wire_value placeholder_signal);
+        Lui_ui.extension_property context node "label" (StringValue (Option.value ~default:placeholder label));
+        Lui_ui.extension_property_signal context node "text" (Signal.map View_base.string_wire_value text);
+        Lui_ui.extension_property_signal context node "text-revision" (Signal.map View_base.int_wire_value revision);
+        Lui_ui.extension_property_signal context node "focus-request" (Signal.map View_base.bool_wire_value focus);
+        Lui_ui.on_event context node (function
+          | ExtensionEvent (_, _, "change", values) ->
+            (match String_map.find_opt "value" values with Some (StringValue text) -> on_input text | _ -> ())
+          | _ -> ());
+        attach context parent node;
+        node)
+    | _ ->
+      let field = textarea ~min_height:36 ~style_class:"composer-input" ~placeholder ?placeholder_signal
+        ~label:(Option.value ~default:placeholder label)
+        ?text ?text_signal ~autofocus ?submit_on_enter
+        ~accessibility_identifier:field_identifier ?on_input ?on_submit [] in
+      match autofocus_signal with
+      | None -> field
+      | Some signal -> View_base.with_bool_prop_signal Lui_protocol.Autofocus signal field in
   let field = match tag_strip with None -> field | Some tags -> column ~gap:0 [field; tags] in
   let send_button = match on_send with
     | None -> []
@@ -355,7 +373,7 @@ let comment_input model_source ~autofocus ~text_signal ~disabled_signal ~on_inpu
     ~on_submit:(fun _ -> on_submit ()) ~compact:true ()
 
 let bot_input model_source ~placeholder ~label ~actions ~assets ~send
-    ~text_signal ~autofocus_signal ~send_label ~disabled_signal ~on_input ~on_send =
+    ~text_signal ~text_revision ~autofocus_signal ~send_label ~disabled_signal ~on_input ~on_send =
   custom (fun context parent ->
     let pick = function Model.ChooseAttachment kind -> send (Model.ChooseBotAttachment kind) | _ -> false in
     let attachment_button = composer_attachment_control ~audio:false ~width:44
@@ -365,7 +383,7 @@ let bot_input model_source ~placeholder ~label ~actions ~assets ~send
     let attachments = keyed ~source:assets ~key:View_base.composer_asset_identifier ~cmp:String.compare
         ~mount:(fun asset -> composer_asset_view model_source context asset remove) in
     composer_surface model_source ~placeholder:(Signal.sample placeholder)
-      ~placeholder_signal:placeholder ~label ~actions:(attachment_button :: actions) ~text_signal ~autofocus_signal
+      ~placeholder_signal:placeholder ~label ~actions:(attachment_button :: actions) ~text_signal ~text_revision ~autofocus_signal
       ~attachments ~attachments_visible_signal:(Signal.map ((<>) []) assets)
       ~accessibility_identifier:"surface.bots.composer" ~field_identifier:"bots.composer"
       ~send_identifier:"bots.send" ~send_label_signal:send_label

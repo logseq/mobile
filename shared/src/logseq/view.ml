@@ -416,6 +416,13 @@ let extension_registry () =
        [Lui_protocol.profile Lui_protocol.IOS Lui_protocol.SwiftUIHost;
         Lui_protocol.profile Lui_protocol.AndroidOS Lui_protocol.KotlinHost]
        true [] [Lui_extension.property "kind" Lui_extension.StringScalar true None] []);
+  Lui_extension.register_component registry (let open Lui_protocol in
+    let open Lui_extension in
+    component "native-bot-composer" [profile IOS SwiftUIHost] false []
+      [property "text" StringScalar true None; property "text-revision" IntScalar true None;
+       property "focus-request" BoolScalar true None; property "placeholder" StringScalar true None;
+       property "label" StringScalar true None]
+      [event "change" [event_field "value" StringScalar true]]);
   Lui_extension.register_component registry (pdf_workspace_schema ());
   Lui_extension.register_component registry (node_icon_schema ());
   Lui_extension.register_component registry (property_row_schema ());

@@ -10,6 +10,8 @@ let is_bot_page = function
 
 type mention = { start : int; stop : int; query : string }
 
+type draft = { text : string; mention_revision : int }
+
 type attachment =
   { uuid : string
   ; title : string
@@ -22,7 +24,7 @@ type t =
   ; view : J.t
   ; covered_views : (string * J.t) list
   ; sync_queue : Data.sync list
-  ; drafts : (string * string) list
+  ; drafts : (string * draft) list
   ; optimistic : (string * J.t list) list
   ; last_send : (string * string) option
   ; bot_references : (string * (string * string)) list
@@ -80,10 +82,18 @@ let request ?before ?(history_fetched = false) ?path ?(method_ = "GET") ?(body =
   let cursor key = function None -> [] | Some value -> [key, `String (Int64.to_string value)] in
   Some (J.to_string (`Assoc (fields @ cursor "before" before @ ["historyFetched", `Bool history_fetched])))
 
-let draft state = Option.value ~default:"" (List.assoc_opt (route state.page) state.drafts)
-let set_draft text state =
+let draft_entry state =
+  Option.value ~default:{text = ""; mention_revision = 0}
+    (List.assoc_opt (route state.page) state.drafts)
+
+let draft state = (draft_entry state).text
+let mention_revision state = (draft_entry state).mention_revision
+
+let set_draft ?(replace_mention = false) text state =
   let key = route state.page in
-  {state with drafts = (key, text) :: List.remove_assoc key state.drafts}
+  let draft = draft_entry state in
+  let mention_revision = if replace_mention then draft.mention_revision + 1 else draft.mention_revision in
+  {state with drafts = (key, {text; mention_revision}) :: List.remove_assoc key state.drafts}
 
 let attachments_for state key = Option.value ~default:[] (List.assoc_opt key state.attachments)
 let attachments state = attachments_for state (route state.page)
@@ -338,7 +348,8 @@ let update ?selected_graph state action =
       let value = draft state in
       let before = String.sub value 0 start and after = String.sub value stop (String.length value - stop) in
       let separator = if after = "" || not (space after.[0]) then " " else "" in
-      set_draft (before ^ "@" ^ token ^ separator ^ after) {state with active_mention = None} in
+      set_draft ~replace_mention:true (before ^ "@" ^ token ^ separator ^ after)
+        {state with active_mention = None; focus_request = not state.focus_request} in
   match action with
   | Open Create ->
     let graph_id = selected_graph in
@@ -386,7 +397,8 @@ let update ?selected_graph state action =
     | None, Some mention -> stay {updated with active_mention = Some mention}
     | None, None ->
       let value = value ^ (if length = 0 || space value.[length - 1] then "@" else " @") in
-      stay (set_draft value {updated with active_mention = mention_at value (String.length value)}))
+      stay (set_draft ~replace_mention:true value
+        {updated with active_mention = mention_at value (String.length value)}))
   | Dismiss_mentions ->
     if state.active_mention = None then stay state else stay {state with active_mention = None}
   | Select_agent agent when is_configured state agent ->

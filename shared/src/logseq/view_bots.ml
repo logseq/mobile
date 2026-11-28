@@ -328,6 +328,7 @@ let composer source send bots ~thread =
     (body = "" && Chat.attachments state = []) || state.Chat.active_mention <> None) bots in
   View_composer.bot_input source ~placeholder ~label:(tr source (if thread then "Reply" else "Message Bot"))
     ~actions ~assets:(Signal.map Chat.attachments bots |> Signal.cutoff (=)) ~send ~text_signal:(Signal.map Chat.draft bots) ~send_label:send_title ~disabled_signal:disabled
+    ~text_revision:(Signal.map Chat.mention_revision bots |> Signal.cutoff Int.equal)
     ~autofocus_signal:(Signal.map (fun state -> state.Chat.focus_request) bots)
     ~on_input:(fun value -> dispatch send (Chat.Draft value)) ~on_send:(fun () -> dispatch send Chat.Send)
 

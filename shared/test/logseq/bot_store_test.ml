@@ -207,6 +207,11 @@ let mentions_complete_inside_the_draft () =
   check_eq (Some {Bot_chat.start = 0; stop = 3; query = "co"}) narrowed.active_mention;
   let selected = update narrowed (Bot_chat.Select_agent "codex") in
   check_eq "@Codex " (Bot_chat.draft selected);
+  check_eq 0 (Bot_chat.mention_revision narrowed);
+  check_eq 1 (Bot_chat.mention_revision selected);
+  let thread = update selected (Bot_chat.Open (Bot_chat.Thread (bot_id, message_id))) in
+  check_eq 0 (Bot_chat.mention_revision thread);
+  check_eq 1 (Bot_chat.mention_revision (update thread Bot_chat.Back));
   check_eq None selected.active_mention;
   check_eq (Some "codex", "") (Bot_chat.mentions selected);
   let before = update main (Bot_chat.Draft "Fix the navigation") in

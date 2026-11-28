@@ -123,6 +123,9 @@ jobs:
       - name: Check editor focus
         if: ${{ !cancelled() && steps.boot-ready.outcome == 'success' }}
         run: python3 apple/Tests/UI/run-simulator-runtime-check.py apple/Tests/UI/outliner-editor-focus.swift OutlinerEditorFocusCheck
+      - name: Check Bot composer mentions
+        if: ${{ !cancelled() && steps.boot-ready.outcome == 'success' }}
+        run: python3 apple/Tests/UI/run-simulator-runtime-check.py apple/Tests/UI/bot-composer-mentions.swift BotComposerMentionsCheck
       - name: Check journal editing and keyboard layout
         if: ${{ !cancelled() && steps.boot-ready.outcome == 'success' }}
         env:
