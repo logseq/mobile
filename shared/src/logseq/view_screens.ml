@@ -378,7 +378,11 @@ let main_bottom_chrome ?(search_page = false) (context : Lui_ui.ui_context) mode
       current.Model.search_open = search_page && View_base.bottom_chrome_selection_ current)
       selection_source in
     let captures =
-      Signal.map (View_base.bottom_chrome_capture_and_search_ ~primary_tabs) model_source in
+      Signal.map (fun (current : Model.logseq_model) ->
+        let current = if uses_ios_native_header context && current.destination = BotsDestination
+          then {current with bots = {current.bots with page = Bot_chat.Index}}
+          else current in
+        View_base.bottom_chrome_capture_and_search_ ~primary_tabs current) model_source in
     let selection_chrome ?(retain_task_actions = false) () =
       column ~gap:0 [
         box ~height:8 [];
@@ -1205,9 +1209,7 @@ let native_navigation_view (_context : Lui_ui.ui_context) model_source send
          (keyed ~source:(Signal.cutoff (=) (Signal.map View_base.bot_navigation_path shell_model))
             ~key:Fun.id ~cmp:compare ~mount:(fun page_source ->
               let page = Signal.sample page_source in
-              native_navigation_destination
-                ~source:(Signal.constant context.ui_scheduler (StringValue ""))
-                (View_bots.screen ~page ~bottom_spacing:76 shell_model send))));
+              View_bots.screen ~page ~bottom_spacing:76 shell_model send)));
      ignore
        (mount context ~parent:node (native_node_stack context model_source
            ~source:(reactive Model.app_node_routes model_source) send));

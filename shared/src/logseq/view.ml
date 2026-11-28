@@ -264,7 +264,7 @@ let native_navigation_title_schema () =
   let open Lui_extension in
   Lui_extension.tweak "native-navigation-title"
     [ profile IOS SwiftUIHost ]
-    [ Lui_extension.property "title" StringScalar true None ]
+    [ property "title" StringScalar true None; property "subtitle" StringScalar false None ]
 
 let native_sidebar_schema () =
   let open Lui_protocol in

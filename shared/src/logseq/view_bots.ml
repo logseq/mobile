@@ -350,30 +350,36 @@ let bot_list source send bots =
           ]) rows)) (coalesced_view bots)];
   ]
 
-let conversation ~back source send bots bot_id =
+let bot_name bots =
+  Signal.map (fun state -> Data.string "name" (Chat.selected_bot state)) bots |> Signal.cutoff String.equal
+
+let can_manage bots =
+  Signal.map (fun state -> Data.field "canManage" state.Chat.view = `Bool true) bots
+
+let needs_you bots =
+  Signal.map (fun state ->
+    List.fold_left (fun count session ->
+      count + (if Data.string "status" session = "needs_input" then 1 else 0))
+      0 (Data.list "sessions" state.Chat.view)) (coalesced_view bots) |> Signal.cutoff Int.equal
+
+let conversation ~native_header ~back source send bots bot_id =
   let rows = Signal.map (fun state ->
     let sessions = Data.list "sessions" state.Chat.view in
     let by_root = Hashtbl.create (List.length sessions) in
     List.iter (fun session -> Hashtbl.replace by_root (Data.string "root_message_id" session) session) sessions;
     List.map (fun message -> message, Hashtbl.find_opt by_root (Data.string "id" message))
       (Chat.messages state)) (message_view bots) in
-  let name = Signal.map (fun state -> Data.string "name" (Chat.selected_bot state)) bots
-    |> Signal.cutoff String.equal in
-  let needs_you = Signal.map (fun state ->
-    List.fold_left (fun count session ->
-      count + (if Data.string "status" session = "needs_input" then 1 else 0))
-      0 (Data.list "sessions" state.Chat.view)) bots |> Signal.cutoff Int.equal in
   column ~grow:1.0 ~gap:8 [
-    row ~gap:10 ~cross:`center ~padding_vertical:6 (back @ [
+    (if native_header then box [] else row ~gap:10 ~cross:`center ~padding_vertical:6 (back @ [
       reactive (fun name ->
         column ~grow:1.0 ~gap:6 ~cross:`center [
           avatar 40 ~id:bot_id name;
           text ~value:(if name = "" then tr source "Bot" else name) ~font_size:"17"
             ~font_weight:700 ~foreground:"bots-ink" ~truncate:true [];
-        ]) name;
-      if_ ~test:(Signal.map (fun state -> Data.field "canManage" state.Chat.view = `Bool true) bots)
+        ]) (bot_name bots);
+      if_ ~test:(can_manage bots)
         (icon_control source send "more-horiz" "Bot settings" "bots.settings" (Chat.Open (Chat.Settings bot_id)));
-    ]);
+    ]));
     overlay ~grow:1.0 ~alignment:`bottom_leading [
       column ~grow:1.0 ~gap:8 [
         older source send bots;
@@ -390,13 +396,13 @@ let conversation ~back source send bots bot_id =
               ]
             | _ -> box []);
           ]);
-        row ~gap:8 [
+        (if native_header then box [] else row ~gap:8 [
           reactive (fun count -> if count = 0 then box [] else
             shortcut source send "bots-attention" (Printf.sprintf "%d · %s" count (tr source "Needs you"))
-              "bots.needs-you" (Chat.Open (Chat.Sessions (bot_id, true)))) needs_you;
+              "bots.needs-you" (Chat.Open (Chat.Sessions (bot_id, true)))) (needs_you bots);
           shortcut source send "bots-sessions" (tr source "Sessions") "bots.sessions"
             (Chat.Open (Chat.Sessions (bot_id, false)));
-        ];
+        ]);
       ];
       mention_picker source send bots;
     ];
@@ -404,30 +410,37 @@ let conversation ~back source send bots bot_id =
     composer source send bots ~thread:false;
   ]
 
-let thread ~back source send bots =
+let thread_details source bots =
+  Signal.map (fun state ->
+    let session = Chat.session state in
+    let names = List.filter_map (function `String agent -> Some (Chat.label agent) | _ -> None)
+      (Data.list "participants" state.Chat.view) in
+    let agent = match names with [] -> Chat.label (Data.string "agent" session) | names -> String.concat ", " names in
+    let subtitle = if agent = "" then "" else agent ^ " · " ^ tr source (status session) in
+    let url = Data.string "provider_url" session in
+    subtitle, (if String.starts_with ~prefix:"https://" url then Some url else None))
+    (coalesced_view bots) |> Signal.cutoff (=)
+
+let thread ~native_header ~back source send bots =
   let rows = Signal.map (fun state ->
     let root = Data.field "root" state.Chat.view in
     let entries = if root = `Null then Chat.messages state else root :: Chat.messages state in
     List.map (fun message -> message, ()) entries) (message_view bots) in
-  let header = Signal.map (fun state -> Chat.session state, Data.list "participants" state.Chat.view) bots
-    |> Signal.cutoff (=) in
   column ~grow:1.0 ~gap:8 [
-    reactive (fun (session, participants) ->
-      let names = List.filter_map (function `String agent -> Some (Chat.label agent) | _ -> None) participants in
-      let agent = match names with [] -> Chat.label (Data.string "agent" session) | names -> String.concat ", " names in
-      let url = Data.string "provider_url" session in
+    (if native_header then box [] else reactive (fun (subtitle, url) ->
       row ~gap:12 ~cross:`center ~padding_vertical:8 (back @ [
         column ~grow:1.0 ~gap:3 [
           text ~value:(tr source "Thread") ~font_size:"21" ~font_weight:700 ~foreground:"bots-ink" [];
-          (if agent = "" then box [] else text ~value:(agent ^ " · " ^ tr source (status session))
+          (if subtitle = "" then box [] else text ~value:subtitle
             ~font_size:"13" ~foreground:"bots-muted" []);
         ];
-        (if String.starts_with ~prefix:"https://" url then
+        (match url with Some url ->
           icon_button ~icon:(`app "bots-external") ~variant:`ghost ~width:44 ~height:44 ~padding:0
             ~background:"bots-chip" ~foreground:"bots-ink" ~corner_radius:22 ~label:(tr source "Open run")
+            ~accessibility_identifier:"bots.thread.open-run"
             ~on_press:(fun () -> ignore (send (Model.OpenExternalURL url))) []
-         else box []);
-      ])) header;
+         | None -> box []);
+      ])) (thread_details source bots));
     overlay ~grow:1.0 ~alignment:`bottom_leading [
       column ~grow:1.0 ~gap:8 [
         older source send bots;
@@ -535,7 +548,7 @@ let share_bot source send bots =
       ~font_size:"13" ~padding_horizontal:12 ~padding_vertical:8 ~foreground:"bots-muted" [];
   ])
 
-let settings ~back source send bots ~creating =
+let settings ~native_header ~back source send bots ~creating =
   let form ?placeholder id label get action_ =
     form_field source ~bots ?placeholder id label get (fun value -> dispatch send (action_ value)) in
   let graphs = Signal.map (fun (model : Model.logseq_model) -> model.graphs) source |> Signal.cutoff (=) in
@@ -555,7 +568,7 @@ let settings ~back source send bots ~creating =
       not (Option.fold ~none:false ~some:(fun id -> List.mem id state.Chat.graph_ids) state.Chat.graph_id)))
     || (state.Chat.default_agent <> "" && not (Chat.is_configured state state.Chat.default_agent))) bots in
   column ~grow:1.0 ~gap:10 ~cross:`stretch [
-    heading ~back (tr source (if creating then "New Bot" else "Bot Settings"));
+    (if native_header then box [] else heading ~back (tr source (if creating then "New Bot" else "Bot Settings")));
     scroll ~grow:1.0 [column ~gap:20 ~cross:`stretch [
       (if creating then form_section (tr source "Bot") [
          form "bots.name" "Name" (fun state -> state.Chat.name) (fun name -> Chat.Name name);
@@ -581,7 +594,7 @@ let settings ~back source send bots ~creating =
       "bots.save" Chat.Save_bot;
   ]
 
-let rule_form ~back source send bots =
+let rule_form ~native_header ~back source send bots =
   let rule state = state.Chat.proposal in
   let string key state = Data.string key (rule state) in
   let numeric key state = match Data.field key (rule state) with
@@ -599,7 +612,7 @@ let rule_form ~back source send bots =
     || not (Chat.is_configured state (Chat.automation_agent state))
     || not (valid "weekday" 6 && valid "hour" 23 && valid "minute" 59)) bots in
   column ~grow:1.0 ~gap:10 ~cross:`stretch [
-    heading ~back (tr source "New Automation");
+    (if native_header then box [] else heading ~back (tr source "New Automation"));
     scroll ~grow:1.0 [column ~gap:20 ~cross:`stretch [
       form_section (tr source "Task") [
         textarea ~text_signal:(Signal.map (string "prompt") bots) ~label:(tr source "Task")
@@ -647,7 +660,7 @@ let rule_form ~back source send bots =
     form_footer source send ~disabled "Create automation" "bots.rule.save" Chat.Save_automation;
   ]
 
-let sessions ~back source send bots bot_id ~needs =
+let sessions ~native_header ~back source send bots bot_id ~needs =
   custom (fun context parent ->
     let own signal = Signal.own_signal context.Lui_ui.ui_scope signal in
     let query = Signal.state context.ui_scheduler "" in
@@ -663,7 +676,7 @@ let sessions ~back source send bots bot_id ~needs =
         | rows -> `Rows rows) sessions (Signal.value query) |> Signal.cutoff (=)) in
     let search_label = tr source "Search by title" in
     column ~gap:8 ~grow:1.0 ~cross:`stretch [
-      heading ~back (tr source (if needs then "Needs you" else "Sessions"));
+      (if native_header then box [] else heading ~back (tr source (if needs then "Needs you" else "Sessions")));
       View_base.filter_search_field ~model_source:source ~text_signal:(Signal.value query)
         ~placeholder:search_label ~label:search_label ~accessibility_identifier:"bots.sessions.search"
         ~on_input:(Signal.set query) ();
@@ -672,28 +685,79 @@ let sessions ~back source send bots bot_id ~needs =
         | `Rows rows -> column ~gap:4 (List.map (session_row source send bot_id) rows)) results];
     ] |> mount context ?parent)
 
+let toolbar_button source icon label id on_press =
+  icon_button ~icon:(`app icon) ~variant:`ghost ~size:`icon
+    ~style_class:"system-toolbar-icon" ~width:44 ~height:44 ~padding:0
+    ~label:(tr source label) ~accessibility_identifier:id ~on_press []
+
+let native_destination source send bots page body =
+  custom (fun context parent ->
+    let node = Lui_ui.platform_tweak context "native-navigation-title" in
+    let text = Signal.constant context.ui_scheduler in
+    let title, subtitle, actions = match page with
+      | Chat.Main id ->
+        let sessions needs = dispatch send (Chat.Open (Chat.Sessions (id, needs))) in
+        let count = needs_you bots in
+        let attention = Signal.map (fun count -> count > 0) count in
+        let manage = can_manage bots in
+        let overflow = if_ ~test:(Signal.map2 ( || ) manage attention)
+          (box ~width:44 ~height:44 [
+            menu ~icon:(`app "more-horiz") ~label:(tr source "More")
+              ~accessibility_identifier:"bots.more" [
+                if_dropdown_menu_item ~test:attention
+                  (dropdown_menu_item ~text_signal:(Signal.map (fun count ->
+                    Printf.sprintf "%s (%d)" (tr source "Needs you") count) count)
+                    ~accessibility_identifier:"bots.needs-you" ~on_press:(fun () -> sessions true) []);
+                if_dropdown_menu_item ~test:manage
+                  (dropdown_menu_item ~text:(tr source "Bot settings") ~accessibility_identifier:"bots.settings"
+                    ~on_press:(fun () -> dispatch send (Chat.Open (Chat.Settings id))) []);
+              ];
+          ]) in
+        Signal.map (fun name -> if name = "" then tr source "Bot" else name) (bot_name bots), text "",
+        [toolbar_button source "bots-sessions" "Sessions" "bots.sessions" (fun () -> sessions false); overflow]
+      | Thread _ ->
+        let details = thread_details source bots in
+        let url = Signal.map snd details in
+        let run = if_ ~test:(Signal.map Option.is_some url)
+          (toolbar_button source "bots-external" "Open run" "bots.thread.open-run" (fun () ->
+            Option.iter (fun url -> ignore (send (Model.OpenExternalURL url))) (Signal.sample url))) in
+        text (tr source "Thread"), Signal.map fst details, [run]
+      | Sessions (_, needs) -> text (tr source (if needs then "Needs you" else "Sessions")), text "", []
+      | Create -> text (tr source "New Bot"), text "", []
+      | Settings _ -> text (tr source "Bot Settings"), text "", []
+      | Automation _ -> text (tr source "New Automation"), text "", []
+      | Index -> assert false in
+    Lui_ui.extension_property_signal context node "title" (Signal.map View_base.string_wire_value title);
+    Lui_ui.extension_property_signal context node "subtitle" (Signal.map View_base.string_wire_value subtitle);
+    (* The tweak owns one container with the body followed by native toolbar actions. *)
+    ignore (mount context ~parent:node (box (body :: actions)));
+    attach context parent node;
+    node)
+
 let screen ?page ~bottom_spacing source send =
   custom (fun context parent ->
     let bots = chat source in
-    let render_page ~back bots = function
+    let render_page ~native_header ~back bots = function
       | Chat.Index -> bot_list source send bots
-      | Create -> settings ~back source send bots ~creating:true
-      | Main id -> conversation ~back source send bots id
-      | Thread _ -> thread ~back source send bots
-      | Settings _ -> settings ~back source send bots ~creating:false
-      | Automation _ -> rule_form ~back source send bots
-      | Sessions (id, needs) -> sessions ~back source send bots id ~needs in
+      | Create -> settings ~native_header ~back source send bots ~creating:true
+      | Main id -> conversation ~native_header ~back source send bots id
+      | Thread _ -> thread ~native_header ~back source send bots
+      | Settings _ -> settings ~native_header ~back source send bots ~creating:false
+      | Automation _ -> rule_form ~native_header ~back source send bots
+      | Sessions (id, needs) -> sessions ~native_header ~back source send bots id ~needs in
     let spacing page = if Chat.is_bot_page page then 8 else bottom_spacing in
     let content pages bots screen =
-      View_base.with_int_prop_signal Lui_protocol.MarginBottom (Signal.map spacing pages)
+      themed ~tokens:colors (column ~grow:1.0 ~background:"bots-wall" ~accessibility_identifier:"bots.screen" [
+        View_base.with_int_prop_signal Lui_protocol.MarginBottom (Signal.map spacing pages)
         (column ~grow:1.0 ~gap:8 ~padding_horizontal:18 ~margin_top:6 [
           screen; feedback source send bots;
-        ]) in
+        ]);
+      ]) in
     let body = match page with
       | None ->
         let pages = Signal.cutoff (=) (Signal.map (fun state -> state.Chat.page) bots) in
         let back = [icon_control source send "navigation-back" "Back" "bots.back" Chat.Back] in
-        content pages bots (dyn (render_page ~back bots) pages)
+        content pages bots (dyn (render_page ~native_header:false ~back bots) pages)
       | Some page ->
         (* Keep each covered native destination on its own content during transitions. *)
         let initial = Signal.sample bots in
@@ -706,7 +770,8 @@ let screen ?page ~bottom_spacing source send =
             if cached.active_mention <> None || cached.focus_request then
               Signal.set retained {cached with active_mention = None; focus_request = false})));
         let retained = Signal.value retained in
-        content (Signal.constant context.ui_scheduler page) retained (render_page ~back:[] retained page) in
-    themed ~tokens:colors (
-      column ~grow:1.0 ~background:"bots-wall" ~accessibility_identifier:"bots.screen" [body])
-    |> mount context ?parent)
+        let native_header = page <> Chat.Index in
+        let body = content (Signal.constant context.ui_scheduler page) retained
+          (render_page ~native_header ~back:[] retained page) in
+        if native_header then native_destination source send retained page body else body in
+    mount context ?parent body)

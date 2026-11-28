@@ -155,7 +155,7 @@ enum LGNavigationExtension {
     static let identifier = "native-navigation-stack"
     static let flashcardsToolbarIdentifier = "native-flashcards-toolbar"
     static let destinationIdentifier = "native-navigation-title"
-    static let destinationFingerprint = "lui-tweak-v1|23:native-navigation-title|profiles:ios/swiftui|properties:5:title:string:required:none"
+    static let destinationFingerprint = "lui-tweak-v1|23:native-navigation-title|profiles:ios/swiftui|properties:5:title:string:required:none,8:subtitle:string:optional:none"
     static let fingerprint = "lui-extension-v1|23:native-navigation-stack|profiles:android/kotlin,ios/swiftui|standard-children:1|children:|properties:10:back-depth:int:required:none,14:content-header:bool:optional:none,16:selection-active:bool:optional:none,26:composer-dismissal-enabled:bool:required:none,28:bottom-occupies-layout-space:bool:required:none,5:depth:int:required:none,5:title:string:required:none|events:16:dismiss-composer[],16:viewport-changed[5:width:int:required],4:back[5:count:int:required]"
 
     static func register(in registry: LUIAppleExtensionRegistry) throws {
@@ -288,6 +288,7 @@ enum LGNavigationExtension {
                 fingerprint: destinationFingerprint,
                 properties: [
                     .init(name: "title", kind: .string, isRequired: true),
+                    .init(name: "subtitle", kind: .string),
                 ]
             ) { content, context in
                 AnyView(LGNavigationDestination(context: context, content: content))
@@ -482,19 +483,58 @@ private struct LGNavigationDestination: View {
     let content: AnyView
     @State private var visibleScrollTitle: String?
 
-    var body: some View {
+    @ViewBuilder var body: some View {
         let _ = context.revision
-        content
-            .navigationTitle(title.isEmpty ? visibleScrollTitle ?? "" : title)
-            .onPreferenceChange(LUIScrollTitlePreferenceKey.self) { visibleScrollTitle = $0 }
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
+        if case let .string(subtitle) = context.property("subtitle"),
+           let slots = context.childIDs.first {
+            botDestination(slots: slots, subtitle: subtitle)
+        } else {
+            content
+                .navigationTitle(title.isEmpty ? visibleScrollTitle ?? "" : title)
+                .onPreferenceChange(LUIScrollTitlePreferenceKey.self) { visibleScrollTitle = $0 }
+                #if os(iOS)
+                .navigationBarTitleDisplayMode(.inline)
+                #endif
+        }
     }
 
     private var title: String {
         guard case let .string(value) = context.property("title") else { return "" }
         return value
+    }
+
+    @ViewBuilder private func botDestination(slots: Int, subtitle: String) -> some View {
+        let _ = context.contentRevision(for: slots)
+        let children = context.childIDs(of: slots)
+        Group {
+            if let body = children.first { context.nodeView(of: body) }
+        }
+        .navigationTitle(title)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if !subtitle.isEmpty {
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 2) {
+                        Text(title).font(.headline)
+                        Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                    }
+                    .lineLimit(1)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                }
+            }
+            if children.count > 1 {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    ForEach(children.dropFirst(), id: \.self) { id in
+                        context.nodeView(of: id)
+                            .foregroundStyle(Color.primary)
+                            .tint(Color.primary)
+                    }
+                }
+            }
+        }
+        #endif
     }
 }
 
@@ -962,9 +1002,8 @@ private struct LGNavigationContent: View {
     }
 
     private var navigationStack: some View {
-        // During a native Bot pop, the root becomes visible before the
-        // model restores its dock. Mount the chrome from the settled route.
-        let rootChromeActive = path.isEmpty && (!showsContentHeader || depth == 0)
+        // The Bots dock belongs to the root view throughout UIKit's push and pop.
+        let rootChromeActive = showsContentHeader || path.isEmpty
         // Keep returning content mounted while UISearchController animates its toolbar.
         return NavigationStack(path: pathBinding) {
             navigationSurface(Group {
@@ -990,7 +1029,7 @@ private struct LGNavigationContent: View {
                             maxHeight: .infinity,
                             alignment: .topLeading
                         )
-                        .background(routeBackground), active: path.last == childID)
+                        .background(routeBackground), active: !showsContentHeader && path.last == childID)
                         .toolbar {
                             if !showsContentHeader {
                                 trailingToolbar(searchPage: searchPage)
@@ -1160,7 +1199,8 @@ private struct LGNavigationContent: View {
                             .environment(\.locale, locale)
                             .environment(\.colorScheme, colorScheme)),
                         edge: verticalToolbarEdge ?? .trailing,
-                        visible: usesSideCaptureActions && !searchVisible && !pdfMainHidden,
+                        visible: usesSideCaptureActions && !searchVisible && !pdfMainHidden
+                            && (!showsContentHeader || path.isEmpty),
                         dark: colorScheme == .dark
                     ).allowsHitTesting(false)
                 }

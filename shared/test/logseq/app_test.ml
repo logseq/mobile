@@ -5052,8 +5052,11 @@ let bot_detail_owns_the_bottom_composer () =
       dispatch application (ExtensionEvent (navigation, "native-navigation-stack", "back",
         Lui_protocol.String_map.singleton "count" (Lui_protocol.IntValue count)));
       flush application in
+    let root_dock = dock () in
     let check_composer () =
-      check_eq ~msg:"Bot details hide the global bottom dock" (dock ()) (-1);
+      if pushes_destinations then
+        check_eq ~msg:"The iOS dock stays mounted in the covered Bots list" (dock ()) root_dock
+      else check_eq ~msg:"Bot details hide the global bottom dock" (dock ()) (-1);
       let active = if pushes_destinations then List.hd (List.rev (destinations ())) else root in
       let composer = scoped active "surface.bots.composer" in
       check ~msg:"the Bot composer uses the shared composer controls"
@@ -5065,10 +5068,21 @@ let bot_detail_owns_the_bottom_composer () =
     open_page (Bot_chat.Main "bot");
     check_navigation 1;
     check_composer ();
+    if pushes_destinations then (
+      let route = List.hd (destinations ()) in
+      let slots = List.hd (children renderer route) in
+      let body = List.hd (children renderer slots) in
+      check_eq ~msg:"Sessions is an action in the iOS toolbar"
+        (scoped body "bots.sessions") (-1);
+      check (scoped route "bots.sessions" <> -1));
     open_page (Bot_chat.Sessions ("bot", false));
     open_page (Bot_chat.Thread ("bot", "thread"));
     check_navigation 3;
     check_composer ();
+    if pushes_destinations then
+      check_eq ~msg:"Pushed Bot pages publish inline titles in route order"
+        (List.map (fun route -> extension_property application route "title") (destinations ()))
+        [Some (StringValue "Bot"); Some (StringValue "Sessions"); Some (StringValue "Thread")];
     back 1;
     check_eq (App.model application).bots.page (Bot_chat.Sessions ("bot", false));
     check_navigation 2;
