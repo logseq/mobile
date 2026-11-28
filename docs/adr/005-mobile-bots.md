@@ -83,6 +83,9 @@ its existing encryption boundary.
 
 ## Local delivery
 
+The ACP integration for the paired Codex and Pi runners is tracked
+in [ADR 006 · ACP for local Bot Agents](006-acp-local-bot-agents.md).
+
 The Bots runtime owns the PostgreSQL queue, workflow order and thread replies.
 The Node adapter is the self-hosted entrypoint and can also run local command
 adapters. The Cloudflare Worker is the hosted entrypoint. Each deployment has
