@@ -5048,9 +5048,9 @@ let bot_detail_owns_the_bottom_composer () =
           (List.length (destinations ())) depth;
       check_eq ~msg:"the sidebar gesture is available only at the Bots root"
         (extension_property application sidebar "enabled") (Some (BoolValue (depth = 0))) in
-    let back () =
+    let back count =
       dispatch application (ExtensionEvent (navigation, "native-navigation-stack", "back",
-        Lui_protocol.String_map.singleton "count" (Lui_protocol.IntValue 1)));
+        Lui_protocol.String_map.singleton "count" (Lui_protocol.IntValue count)));
       flush application in
     let check_composer () =
       check_eq ~msg:"Bot details hide the global bottom dock" (dock ()) (-1);
@@ -5069,14 +5069,21 @@ let bot_detail_owns_the_bottom_composer () =
     open_page (Bot_chat.Thread ("bot", "thread"));
     check_navigation 3;
     check_composer ();
-    back ();
+    back 1;
     check_eq (App.model application).bots.page (Bot_chat.Sessions ("bot", false));
     check_navigation 2;
-    back ();
+    back 1;
     check_eq (App.model application).bots.page (Bot_chat.Main "bot");
     check_composer ();
-    back ();
+    back 1;
     check_eq (App.model application).bots.page Bot_chat.Index;
+    check_navigation 0;
+    open_page (Bot_chat.Sessions ("bot", false));
+    open_page (Bot_chat.Thread ("bot", "thread"));
+    check_navigation 3;
+    back 3;
+    check_eq ~msg:"a native pop to the root closes all Bot destinations"
+      (App.model application).bots.page Bot_chat.Index;
     check_navigation 0;
     check ~msg:"returning to the Bots list restores the original dock"
       (scoped (dock ()) "button.search" <> -1 && scoped (dock ()) "button.composer.expand" <> -1))
