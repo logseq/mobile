@@ -870,6 +870,7 @@ val merge_row_replacements :
 val remove_effect : logseq_effect list -> int -> logseq_effect list
 val remove_search_effects : logseq_effect list -> logseq_effect list
 val remove_composer_draft_effects : logseq_effect list -> logseq_effect list
+val visible_devin_thread : logseq_model -> string option
 val update : logseq_model -> logseq_action -> logseq_model
 val editing_sync_state : logseq_model -> sync_state
 val ui_session : logseq_model -> ui_session

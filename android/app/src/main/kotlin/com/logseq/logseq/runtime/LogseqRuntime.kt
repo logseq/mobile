@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import com.logseq.logseq.AndroidRuntimeLogLevel
@@ -567,9 +568,17 @@ internal class LogseqRuntime(
     private fun ensureGraphEventsSync() {
         accountEventsSession.update(storageBaseUrl.takeIf { hasAuthenticatedSession && it.isNotEmpty() },
             appIsForeground) { baseUrl ->
-            accountEvents.run(baseUrl, accessToken = {
-                restoreCoreAccessToken()
-            }, refreshBots = { hostUpdate("bots-changed", it) })
+            coroutineScope {
+                launch {
+                    while (isActive) {
+                        hostUpdate("bots-foreground-tick", "null")
+                        kotlinx.coroutines.delay(5_000)
+                    }
+                }
+                accountEvents.run(baseUrl, accessToken = {
+                    restoreCoreAccessToken()
+                }, refreshBots = { hostUpdate("bots-changed", it) })
+            }
         }
         Log.d(
             "GraphEvents",

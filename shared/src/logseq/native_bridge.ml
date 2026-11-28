@@ -240,6 +240,10 @@ let apply_host_update kind payload =
        flush_action (Model.SyncBots reason)
      with Yojson.Json_error _ -> take_patch ())
   else if kind = "bots-sync-progress" then flush_action (Model.BotsSyncProgress payload)
+  else if kind = "bots-foreground-tick" then
+    (match Model.visible_devin_thread (App.model (app ())) with
+     | Some route -> flush_action (Model.SyncBots (Bot_store.Foreground route))
+     | None -> "")
   else flush_action
     (match Host_update.decode kind payload with
      | Ok update -> host_action update
@@ -422,6 +426,7 @@ let encode_effect ?(model : Model.logseq_model option) (eff : Model.logseq_effec
   | BotsSyncEffect (id, reason) ->
     let fields = match reason with
       | Bot_store.Account -> []
+      | Bot_store.Foreground route -> ["route", `String route; "follow", `Bool true]
       | Bot_store.Changed (bot, thread) ->
         ["botId", `String bot; "sessionId", Option.fold ~none:`Null ~some:(fun id -> `String id) thread]
       | Bot_store.History (route, cursor) -> ["route", `String route; "before", Bot_store.seq_json cursor] in

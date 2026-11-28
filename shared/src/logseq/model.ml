@@ -2358,6 +2358,15 @@ let saving_push_preferences current =
   List.exists (function PushPreferenceEffect _ -> true | _ -> false)
     (current.pending_effects @ current.in_flight_effects)
 
+let visible_devin_thread current =
+  match current.bots.page with
+  | Bot_chat.Thread _ as page when current.authentication_state = "signedIn"
+      && current.destination = BotsDestination && not current.sidebar_open
+      && (Bot_store.string "agent" (Bot_chat.session current.bots) = "devin"
+        || List.mem (`String "devin") (Bot_store.list "participants" current.bots.view)) ->
+    Some (Bot_chat.route page)
+  | _ -> None
+
 let rec update (current : logseq_model) action =
   match action with
   | OpenPdf (uuid, title, path) ->
@@ -3108,6 +3117,7 @@ let rec update (current : logseq_model) action =
            let saved =
              if saved.destination <> BotsDestination then saved else
              match reason with
+             | Bot_store.Foreground _ -> saved
              | Bot_store.History (target, cursor) when target = route ->
                update saved (BotsAction (Bot_chat.Reload (Some cursor)))
              | _ -> update saved (BotsAction (Bot_chat.Reload None)) in
@@ -3440,11 +3450,13 @@ let rec update (current : logseq_model) action =
       composer_expanded = false; tasks_selection_mode = false } in
     update updated (BotsAction (Bot_chat.Open Bot_chat.Index))
   | SyncBots _ when current.authentication_state <> "signedIn" -> current
+  | SyncBots (Bot_store.Foreground route) when visible_devin_thread current <> Some route -> current
   | SyncBots reason ->
     let active = List.find_map (function BotsSyncEffect (_, job) -> Some job | _ -> None)
       (current.pending_effects @ current.in_flight_effects) in
     (match active with
     | None -> enqueue_effect current (BotsSyncEffect (current.next_effect_id, reason))
+    | Some _ when (match reason with Bot_store.Foreground _ -> true | _ -> false) -> current
     | Some (Bot_store.History _ as job) when job = reason -> current
     | Some _ ->
       let queue = current.bots.sync_queue in
@@ -3455,7 +3467,8 @@ let rec update (current : logseq_model) action =
           | Bot_store.Account ->
             List.filter (function Bot_store.Changed (_, None) -> false | _ -> true) queue @ [reason]
           | Bot_store.Changed (_, None) when List.mem Bot_store.Account queue -> queue
-          | Bot_store.Changed _ -> queue @ [reason] in
+        | Bot_store.Changed _ -> queue @ [reason]
+        | Bot_store.Foreground _ -> queue in
       {current with bots = {current.bots with sync_queue = queue}})
   | BotsSyncProgress route ->
     if current.authentication_state = "signedIn" && current.destination = BotsDestination

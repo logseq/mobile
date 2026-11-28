@@ -104,7 +104,7 @@ let pending db scope =
       Sqlite3.column_text stmt 0, Sqlite3.column_text stmt 1,
       Sqlite3.column_text stmt 2, Sqlite3.column_text stmt 3)
 
-type sync = Account | Changed of string * string option | History of string * int64
+type sync = Account | Changed of string * string option | History of string * int64 | Foreground of string
 
 type route = Index | Main of string | Thread of string * string
 
@@ -365,7 +365,7 @@ let sync db ~(config : Api.api_config) scope reason ~changed =
            | Error error -> settle (Error error)
            | Ok files -> send (to_json (`Assoc (("attachments", `List files)
                :: List.remove_assoc "attachments" (object_fields request)))))) in
-  let cache route view update =
+  let cache ?(notify = true) route view update =
     Sqlite.transaction db (fun () ->
       store_rows db scope view;
       (* Bot detail has no activity preview. Keep the value from the index. *)
@@ -379,7 +379,7 @@ let sync db ~(config : Api.api_config) scope reason ~changed =
           | _ -> fields in
       save_config db scope route fields;
       update ());
-    changed route in
+    if notify then changed route in
   let remove route =
     Sqlite.transaction db (fun () ->
       (match parse_route route with
@@ -392,11 +392,12 @@ let sync db ~(config : Api.api_config) scope reason ~changed =
        | _ -> ());
       exec db "DELETE FROM bot_route_config WHERE scope=? AND route=?" [text scope; text route]);
     changed route in
-  let rec download route direction =
+  let rec download ?(follow = false) route direction =
     let suffix = match direction with
       | `Latest -> ""
       | `After saved -> "?after=" ^ Int64.to_string saved.latest
       | `Before cursor -> "?before=" ^ Int64.to_string cursor in
+    let suffix = if not follow then suffix else if suffix = "" then "?follow=1" else suffix ^ "&follow=1" in
     fetch "GET" (route ^ suffix) None None (fun reply ->
       match response reply with
       | Ok (`Assoc fields as view) when (match List.assoc_opt "messages" fields with Some (`List _) -> true | _ -> false) ->
@@ -413,17 +414,21 @@ let sync db ~(config : Api.api_config) scope reason ~changed =
             let saved = Option.value ~default:{oldest = None; latest = 0L; more} (coverage db scope route) in
             {oldest = (if more then oldest else None);
              latest = max saved.latest (Option.value ~default:0L latest); more} in
-        cache route view (fun () -> save_coverage db scope route saved);
+        let notify = not follow || messages <> [] ||
+          let previous = field "sessionSnapshot" (`Assoc (route_config db scope route)) in
+          let updated = field "session" view in
+          List.exists (fun key -> field key previous <> field key updated) ["status"; "provider_url"] in
+        cache ~notify route view (fun () -> save_coverage db scope route saved);
         (match direction with
-         | `After previous when more && saved.latest > previous.latest -> download route (`After saved)
+         | `After previous when not follow && more && saved.latest > previous.latest -> download route (`After saved)
          | _ -> Done Updated)
       | _ ->
         (match reply with
          | Some {Api.status = (403 | 404); _} -> remove route; Done Removed
          | _ -> Done Unavailable)) in
-  let refresh route =
+  let refresh ?(follow = false) route =
     let direction = match coverage db scope route with None -> `Latest | Some saved -> `After saved in
-    download route direction in
+    download ~follow route direction in
   let rec refresh_threads = function
     | [] -> Done ()
     | route :: rest ->
@@ -448,6 +453,9 @@ let sync db ~(config : Api.api_config) scope reason ~changed =
     summaries [] bots in
   let work =
     match reason with
+    | Foreground route ->
+      let* _ = refresh ~follow:true route in
+      Done ()
     | History (route, cursor) ->
       let* _ = download route (`Before cursor) in
       Done ()
@@ -467,7 +475,7 @@ let sync db ~(config : Api.api_config) scope reason ~changed =
                if id <> bot && (Hashtbl.mem dirty id || coverage db scope (bot_path id) = None)
                then Some (id, None) else None) in
              refresh_bots (if List.mem bot bots then (bot, thread) :: other_bots else other_bots)
-           | History _ -> assert false)
+           | History _ | Foreground _ -> assert false)
         | _ -> Done ()) in
   let* () = work in
   let reports = Hashtbl.fold (fun route () reports ->

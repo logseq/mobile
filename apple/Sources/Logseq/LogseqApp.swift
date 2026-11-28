@@ -131,6 +131,15 @@ public struct LogseqRootView : View {
                     }
                 }
             }
+            .task(id: "\(scenePhase)-\(runtime.authentication.state)") {
+                guard scenePhase == .active, runtime.authentication.state == .signedIn else { return }
+                while !Task.isCancelled {
+                    if runtime.lgRuntime.isStarted {
+                        try? runtime.lgRuntime.applyHostUpdate(kind: "bots-foreground-tick", payload: "null")
+                    }
+                    do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                }
+            }
             .onChange(of: runtime.authentication.state) { previousState, state in
                 runtime.publishAuthenticationState()
                 guard state == .signedIn, previousState != .restoring else { return }

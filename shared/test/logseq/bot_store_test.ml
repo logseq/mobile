@@ -277,10 +277,39 @@ let bot_creation_uses_the_current_graph () =
   check_eq graph (Bot_store.string "graphId" body);
   check_eq graph (Bot_store.string "sharedGraphId" body)
 
+let foreground_sync_only_follows_the_open_devin_thread () =
+  let thread = Bot_store.thread_path bot_id message_id in
+  let page = Bot_chat.Thread (bot_id, message_id) in
+  let bots agent = {Bot_chat.empty with page;
+    view = `Assoc ["session", `Assoc ["agent", `String agent]]} in
+  let initial = {(Model.initial ()) with authentication_state = "signedIn";
+    destination = Model.BotsDestination; bots = bots "devin"} in
+  let action = Model.SyncBots (Bot_store.Foreground thread) in
+  check_eq (Some thread) (Model.visible_devin_thread initial);
+  let active = Model.update initial action in
+  check_eq 1 (List.length active.pending_effects);
+  check_eq [] (Model.update active action).bots.sync_queue;
+  let back = Model.update initial (Model.BotsAction Bot_chat.Back) in
+  check_eq back.pending_effects (Model.update back action).pending_effects;
+  let cursor = {initial with bots = bots "cursor"} in
+  check_eq [] (Model.update cursor action).pending_effects;
+  with_store (fun store -> with_db store (fun db ->
+    let session = `Assoc ["id", `String message_id; "bot_id", `String bot_id;
+      "agent", `String "devin"; "status", `String "needs_input"] in
+    let message = `Assoc ["id", `String message_id; "bot_id", `String bot_id;
+      "session_id", `String message_id; "seq", `String "17"; "body", `String "Web follow-up"] in
+    let get expected messages (request : Api.api_request) =
+      check_eq (config.base_url ^ thread ^ expected) request.url;
+      reply ["session", session; "messages", `List messages; "more", `Bool false] in
+    ignore (sync db config (Bot_store.Foreground thread) (get "?follow=1" [message]));
+    check_eq [message] (Bot_store.list "messages" (command db config thread));
+    ignore (sync db config (Bot_store.Foreground thread) (get "?after=17&follow=1" []))))
+
 let cases =
   [case "offline send replays the same ID after reopening SQLite" offline_send_survives_reopen;
    case "account sync fills unopened routes and keeps earlier messages in SQLite" account_sync_populates_unopened_routes;
    case "Bot, Session and thread navigation uses local data" navigation_uses_only_local_effects;
+   case "foreground sync follows only the open Devin thread" foreground_sync_only_follows_the_open_devin_thread;
    case "dispatch uses an explicit Agent and thread replies use their session" dispatch_requires_an_explicit_agent;
    case "selecting an inline Agent replaces the query and preserves the rest of the draft" mentions_complete_inside_the_draft;
    case "handoffs and late attachment results stay in their own draft" bot_handoff_and_attachment_are_bound_to_the_draft;

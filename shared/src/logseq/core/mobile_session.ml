@@ -266,6 +266,8 @@ let start_bot_sync host session payload =
          let bot = Bot_store.string "botId" json and thread = Bot_store.string "sessionId" json in
          let route = Bot_store.string "route" json in
          match Bot_store.parse_route route, Bot_store.seq "before" json with
+         | Some (Bot_store.Thread _), None when Bot_store.field "follow" json = `Bool true ->
+           Bot_store.Foreground route
          | Some (Bot_store.Main _ | Bot_store.Thread _), Some cursor -> Bot_store.History (route, cursor)
          | _ when Ref_text.is_uuid bot ->
            Bot_store.Changed (bot, if Ref_text.is_uuid thread then Some thread else None)
