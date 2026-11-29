@@ -116,6 +116,24 @@ let mention_picker source send bots =
         ~border_color:"bots-chip" ~border_width:1 ~accessibility_identifier:"bots.mention-picker"
         (if List.length rows <= 5 then rows else [scroll ~height:230 [column rows]])) request)
 
+let reply_markup ~id ~display nodes =
+  let plain = text ~value:display ~font_size:"16" ~foreground:"bots-ink" ~text_alignment:`start [] in
+  if List.for_all (function Markup.Markup_text _ -> true | _ -> false) nodes then plain
+  else custom (fun context parent ->
+    let content =
+      match Lui_ui.host context with
+      | Lui_protocol.SwiftUIHost | Lui_protocol.KotlinHost ->
+        let markup = `List (List.map Markup.node_to_yojson nodes) in
+        let row = Response_snapshot.related_row (`Assoc [
+          "uuid", `String id; "title", `String display; "markup", markup]) in
+        (match row with
+         | Some row ->
+           View_base.rich_block_content ~interaction:"read-only" ~show_code_language:false
+             (Signal.constant context.Lui_ui.ui_scheduler row) ~on_event:(fun _ -> ())
+         | None -> plain)
+      | _ -> plain in
+    mount context ?parent content)
+
 let message_card source ~thread message =
   let sender = Data.string "author" message in
   let outgoing = sender = "user" in
@@ -143,14 +161,17 @@ let message_card source ~thread message =
   let max_bubble = max 180 (min 500 ((width - 36) * 82 / 100)) in
   let body = Data.string "body" message in
   let files = List.map (Data.string "name") (Data.list "attachments" message) in
-  let body = String.concat "\n" (if body = "" then files else body :: files) in
+  let nodes = if outgoing then [] else Markup.parse_message body in
+  let display = if outgoing then body else Markup.plain_text nodes in
+  let lines = if display = "" then files else display :: files in
   let units line =
     String.fold_left (fun total character ->
       match Char.code character with
       | byte when byte < 128 -> total + 9
       | byte when byte >= 192 -> total + 16
       | _ -> total) 0 line in
-  let longest = String.split_on_char '\n' body |> List.fold_left (fun width line -> max width (units line)) 0 in
+  let longest = List.fold_left (fun width line -> max width (units line)) 0
+    (List.concat_map (String.split_on_char '\n') lines) in
   let bubble_width = min max_bubble (max 48 (longest + 26)) in
   if auto_handoff then row ~padding_vertical:8 ~padding_horizontal:8 [
     text ~value:(Option.value ~default:"" status) ~foreground:"bots-muted" ~font_size:"12" ~font_weight:600 [];
@@ -160,8 +181,11 @@ let message_card source ~thread message =
         text ~value:label ~foreground:"bots-muted" ~font_size:"12" ~font_weight:600 ~padding_horizontal:6 []);
       box ~corner_radius:16 ~padding_horizontal:13 ~padding_vertical:9
         ~background:(if outgoing then "bots-own" else "bots-panel") [
-        text ~value:body ~font_size:"16" ~text_alignment:`start
-          ~foreground:(if outgoing then "bots-own-ink" else "bots-ink") [];
+        if outgoing then
+          text ~value:(String.concat "\n" lines) ~font_size:"16" ~text_alignment:`start ~foreground:"bots-own-ink" []
+        else column ~cross:`stretch ~gap:4 (
+          (if nodes = [] then [] else [reply_markup ~id:(Data.string "id" message) ~display nodes]) @
+          List.map (fun file -> text ~value:file ~font_size:"16" ~foreground:"bots-ink" []) files);
       ];
     ];
   ]

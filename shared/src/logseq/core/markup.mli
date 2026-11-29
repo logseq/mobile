@@ -33,4 +33,7 @@ val parse :
   string ->
   markup_node list
 
+(** Render a Markdown reply with ordinary web links and literal media labels. *)
+val parse_message : string -> markup_node list
+
 val plain_text : markup_node list -> string

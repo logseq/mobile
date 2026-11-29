@@ -228,6 +228,23 @@ let tables_preserve_cells_and_surrounding_content () =
   check_eq [Markup_code_block (None, "| Not | a table |\n| --- | --- |\n")]
     (parse_bare source)
 
+let bot_replies_render_markdown_as_a_document () =
+  let source = "## 修复 **完成**\n\n- `app.ml`\n- [PR #248](https://example.com/pull/248)\n\n"
+    ^ "> Ready to review\n\n```ocaml\nlet x = 42\n```\n\n1. Verify\n2. Ship" in
+  let nodes = parse_message source in
+  let display = plain_text nodes in
+  let includes sub = String_kit.includes ~sub display in
+  check (includes "修复 完成" && includes "• app.ml" && includes "• PR #248");
+  check (includes "Ready to review" && includes "1. Verify" && includes "2. Ship");
+  check (not (includes "https://" || includes "```" || includes "##" || includes "**"));
+  check (List.exists (function Markup_code_block (Some "ocaml", _) -> true | _ -> false) nodes);
+  check (List.mem (Markup_link ("https://example.com/pull/248", [Markup_text "PR #248"])) nodes);
+  check_eq "Local source" (parse_message "[Local source](file:///tmp/example)" |> plain_text);
+  check_eq "Illustration" (parse_message "![Illustration](https://example.com/image.png)" |> plain_text);
+  let partial = parse_message "Here is the example:\n\n```ocaml\nlet x = 42" in
+  check (not (String_kit.includes ~sub:"```" (plain_text partial)));
+  check (List.exists (function Markup_code_block (Some "ocaml", _) -> true | _ -> false) partial)
+
 let cases =
   [
     case "rich node semantics" rich_node_semantics;
@@ -246,4 +263,5 @@ let cases =
     case "mixed embeds retain surrounding text" mixed_embeds_retain_surrounding_text;
     case "Markdown headings preserve inline markup and line breaks" markdown_headings_preserve_inline_markup_and_line_breaks;
     case "tables preserve cells and surrounding content" tables_preserve_cells_and_surrounding_content;
+    case "Bot replies render Markdown as a document" bot_replies_render_markdown_as_a_document;
   ]

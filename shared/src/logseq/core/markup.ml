@@ -412,6 +412,12 @@ let parse_inline references tags source =
   | Ok nodes -> convert_nodes source references tags nodes
   | Error _ -> [ Markup_text source ]
 
+let table_markup source references tags (table : Mldoc.Type.table) =
+  let cell nodes = convert_nodes source references tags
+    (List.map (fun node -> node, None) nodes) in
+  let row cells = List.map cell cells in
+  Markup_table (Option.map row table.header, List.concat_map (List.map row) table.groups)
+
 let heading_prefix = Str.regexp "^ ? ? ?#+[ \t]+"
 let heading_suffix = Str.regexp "[ \t]+#+[ \t]*$"
 
@@ -434,12 +440,7 @@ let parse_blocks references tags source =
   else
     let blocks = Mldoc.Parser.parse config source |> List.filter_map (function
       | Mldoc.Type.Table table, (position : Mldoc.Pos.pos_meta) ->
-        let cell nodes = convert_nodes source references tags
-          (List.map (fun node -> node, None) nodes) in
-        let row cells = List.map cell cells in
-        let header = Option.map row table.header in
-        let rows = List.concat_map (List.map row) table.groups in
-        Some (position.start_pos, position.end_pos, Markup_table (header, rows))
+        Some (position.start_pos, position.end_pos, table_markup source references tags table)
       | Mldoc.Type.Heading {size = Some level; unordered = false; _}, position
         when level >= 1 && level <= 6 ->
         let start = position.start_pos in
@@ -483,6 +484,93 @@ let parse references tags source =
             (parse_inline references tags (S.trim (String.sub source 1 (String.length source - 1))));
         ]
       else parse_blocks references tags source
+
+let close_message_fence source =
+  (* A reply may be drawn before its closing fence arrives. Close it only in
+     the rendered copy, allowing the block parser to preserve the code. *)
+  let fence open_fence line =
+    let length = String.length line in
+    let rec skip_spaces index =
+      if index < length && index < 3 && line.[index] = ' ' then skip_spaces (index + 1)
+      else index in
+    let start = skip_spaces 0 in
+    if start = length || not (List.mem line.[start] ['`'; '~']) then open_fence else
+    let marker = line.[start] in
+    let rec end_markers index =
+      if index < length && line.[index] = marker then end_markers (index + 1) else index in
+    let finish = end_markers start in
+    let count = finish - start in
+    let suffix = String.sub line finish (length - finish) in
+    match open_fence with
+    | None when count >= 3 && (marker <> '`' || not (String.contains suffix '`')) -> Some (marker, count)
+    | Some (opening, width) when opening = marker && count >= width && S.trim suffix = "" -> None
+    | _ -> open_fence in
+  if not (String.contains source '`' || String.contains source '~') then source else
+    match List.fold_left fence None (String.split_on_char '\n' source) with
+    | None -> source
+    | Some (marker, count) ->
+      source ^ (if S.ends_with ~suffix:"\n" source then "" else "\n") ^ String.make count marker
+
+let parse_message source =
+  let module Md = Mldoc.Type in
+  let join sections =
+    match List.filter (fun nodes -> nodes <> []) sections with
+    | [] -> []
+    | nodes :: rest -> nodes @ List.concat_map (fun nodes -> Markup_text "\n" :: nodes) rest in
+  let inline nodes =
+    convert_nodes "" [] [] (List.map (fun (node, _) -> node, None) nodes) in
+  let rec blocks depth contents = join (List.map (block depth) contents)
+  and block depth = function
+    | Md.Paragraph nodes -> inline nodes
+    | Md.Heading {title; unordered; size; level; _} ->
+      let content = inline title in
+      let content = match size with
+        | Some size when size >= 1 && size <= 6 -> [Markup_emphasis ("heading-" ^ string_of_int size, content)]
+        | _ -> content in
+      if unordered then Markup_text (String.make (min 8 (max 0 (level - 1))) ' ' ^ "• ") :: content
+      else content
+    | Md.List items -> join (List.mapi (list_item depth) items)
+    | Md.Quote contents -> [Markup_quote (blocks depth contents)]
+    | Md.Src code -> [Markup_code_block (code.language, String.concat "" code.lines)]
+    | Md.Example lines -> [Markup_code_block (None, String.concat "" lines)]
+    | Md.Table table -> [table_markup "" [] [] table]
+    | Md.Displayed_Math value -> [Markup_math (value, true)]
+    | Md.Horizontal_Rule -> [Markup_text "────"]
+    | _ -> []
+  and list_item depth index (item : Md.list_item) =
+    let marker = match item.checkbox with
+      | Some true -> "☑" | Some false -> "☐"
+      | None when item.ordered -> string_of_int (Option.value ~default:(index + 1) item.number) ^ "."
+      | None -> "•" in
+    let indent = String.make (min 8 depth * 2) ' ' in
+    let content = Markup_text (indent ^ marker ^ " ") :: blocks depth item.content in
+    join [content; join (List.mapi (list_item (depth + 1)) item.items)] in
+  let rec safe nodes = List.concat_map (function
+    | Markup_link (url, label) ->
+      let label = if label = [] then [Markup_text url] else safe label in
+      if S.starts_with ~prefix:"https://" url || S.starts_with ~prefix:"http://" url
+      then [Markup_link (url, label)] else label
+    | Markup_emphasis (style, children) -> [Markup_emphasis (style, safe children)]
+    | Markup_quote children -> [Markup_quote (safe children)]
+    | Markup_table (header, rows) ->
+      let row = List.map safe in
+      [Markup_table (Option.map row header, List.map row rows)]
+    | Markup_image (_, label) -> [Markup_text label]
+    | Markup_video url | Markup_iframe url -> [Markup_text url]
+    | Markup_html _ -> []
+    | node -> [node]) nodes in
+  if source = "" then [] else
+  let source = close_message_fence source in
+  let fragments = Mldoc.Parser.parse {config with Mldoc.Conf.inline_type_with_pos = false} source in
+  let sections = fragments |> List.map (fun (node, position) ->
+    let raw = S.trim (source_slice source (Some position)) in
+    if raw = "" then [] else
+      match node with
+      | Md.Paragraph _ | Md.Heading {unordered = false; _} -> parse [] [] raw
+      | _ ->
+        let rendered = block 0 node in
+        if rendered = [] then parse_inline [] [] raw else rendered) in
+  safe (join sections)
 
 let plain_text nodes =
   let result = Buffer.create 64 in
