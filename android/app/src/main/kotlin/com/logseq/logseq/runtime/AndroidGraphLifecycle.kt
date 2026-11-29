@@ -8,6 +8,8 @@ import org.json.JSONObject
 import com.logseq.logseq.AndroidGraphLocalStorage
 import com.logseq.logseq.AndroidGraphSnapshotException
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal interface AndroidGraphStorage {
     fun loadStorageState(): AndroidStorageState
@@ -30,7 +32,10 @@ internal class AndroidGraphLifecycle(
     private val trace: (String) -> Unit = {},
     private val onProgress: (AndroidGraphProgress?) -> Unit = {},
 ) {
-    suspend fun execute(effect: NativeEffect): NativeEffectResolution = try {
+    suspend fun execute(effect: NativeEffect): NativeEffectResolution =
+        withContext(Dispatchers.IO) { executeGraphEffect(effect) }
+
+    private suspend fun executeGraphEffect(effect: NativeEffect): NativeEffectResolution = try {
         when (effect.kind) {
             "create-graph" -> {
                 val created = call(
@@ -79,11 +84,14 @@ internal class AndroidGraphLifecycle(
 
     // Execute the core's snapshot recovery command without resetting editor state.
     // The core validates editing and graph ownership immediately before import.
-    suspend fun openGraphForResync(graphId: String): NativeEffectResolution = try {
-        openGraphWithProgress(graphId, forceSnapshot = true, reportProgress = {})
-    } catch (error: AndroidGraphSnapshotException) {
-        NativeEffectResolution.Failure(error.message.orEmpty())
-    }
+    suspend fun openGraphForResync(graphId: String): NativeEffectResolution =
+        withContext(Dispatchers.IO) {
+            try {
+                openGraphWithProgress(graphId, forceSnapshot = true, reportProgress = {})
+            } catch (error: AndroidGraphSnapshotException) {
+                NativeEffectResolution.Failure(error.message.orEmpty())
+            }
+        }
 
     // The first snapshots after open ship an empty sidebar so the scan
     // stays off the launch path; this fills favorites/recent afterwards.
