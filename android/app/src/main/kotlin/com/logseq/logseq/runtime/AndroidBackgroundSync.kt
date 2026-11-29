@@ -149,7 +149,7 @@ internal object AndroidBackgroundSync {
             NativeCoreSession.syncActive?.let { return@withTimeout it() }
             val owner = Any()
             if (!NativeCoreSession.gate.tryLock(owner)) return@withTimeout BackgroundSyncResult.Retry
-            try { syncStoredGraph(context) }
+            try { withContext(Dispatchers.IO) { syncStoredGraph(context) } }
             finally { NativeCoreSession.gate.unlock(owner) }
         }
     } catch (timeout: TimeoutCancellationException) {
