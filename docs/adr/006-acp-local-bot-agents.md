@@ -60,15 +60,18 @@ reloads that list.
    execution lease puts the turn in an actionable state. Reconcile the original
    turn before retrying so workspace changes and usage are not duplicated.
 
-The paired device continues to enforce account, repository and workspace access.
-Resolve the working directory on that device and apply an execution policy that
-enforces the workspace boundary for the chosen Agent. Use the Codex
-workspace-write profile and require the Pi launcher to provide equivalent
-local isolation. The Bot owner can allow a request once or deny it from the
-thread. Access to the Bot and a matching live runner lease are required. A
-request expires after 60 seconds. When the adapter lacks a one-time approval
-option or the request times out, the runner cancels the turn and surfaces
-**Needs you**. Store Agent credentials and local paths on the paired device. [ACP security considerations](https://agentclientprotocol.com/protocol/v1/security)
+The paired runner claims work for the Bot owner and resolves the configured
+working directory locally. It defaults to bypass permissions. Codex runs in
+full-access mode on ACP and CLI, and the runner grants unambiguous ACP
+one-time tool approvals locally. Pi runs with the permissions of its configured
+launcher. Extension choices still require explicit input.
+
+Set `LOGSEQ_BOTS_LOCAL_AGENT_PERMISSIONS=prompt` on the runner to use the Codex
+workspace-write profile and forward ACP tool approvals to the Bot owner in the
+thread. An approval requires a matching live runner lease and expires after 60
+seconds. When the adapter lacks a one-time approval option or the request
+times out, the runner cancels the turn and surfaces **Needs you**. Store Agent
+credentials and local paths on the paired device. [ACP security considerations](https://agentclientprotocol.com/protocol/v1/security)
 
 Devin and Cursor remain on their vendor Cloud APIs and use the same Logseq
 threads and workflow scheduler. Evaluate a cloud ACP adapter separately when a
