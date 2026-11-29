@@ -4,6 +4,8 @@ import android.app.job.JobInfo
 import android.app.job.JobScheduler
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.SharedPreferences
+import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -67,6 +69,24 @@ class AndroidBackgroundSyncTest {
         assertEquals(BackgroundSyncResult.Skipped, AndroidBackgroundSync.run(isolated))
         isolated.getSharedPreferences("logseq", 0).edit().putString("logseq.selectedGraphId", "background-qa").commit()
         assertEquals(BackgroundSyncResult.Skipped, AndroidBackgroundSync.run(isolated))
+    }
+
+    @Test fun coldBackgroundSyncReadsCredentialsOffMain(): Unit = runBlocking {
+        var credentialReadOnMain: Boolean? = null
+        val context = object : ContextWrapper(isolated) {
+            override fun getApplicationContext(): Context = this
+            override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                if (name == "logseq-cognito-auth") {
+                    credentialReadOnMain = Looper.myLooper() == Looper.getMainLooper()
+                }
+                return super.getSharedPreferences(name, mode)
+            }
+        }
+
+        val result = withContext(Dispatchers.Main.immediate) { AndroidBackgroundSync.run(context) }
+
+        assertEquals(BackgroundSyncResult.Skipped, result)
+        assertEquals(false, credentialReadOnMain)
     }
 
     @Test fun authenticatedNativeSyncPersistsTheReceivedServerCursor(): Unit = runBlocking {
