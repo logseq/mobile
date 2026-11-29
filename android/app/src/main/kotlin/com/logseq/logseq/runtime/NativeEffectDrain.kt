@@ -141,7 +141,12 @@ internal class NativeEffectDrain(
                 ),
                 "resolveEffect id=${dispatch.effect.id} succeeded=${resolution.succeeded}",
             )
+            if (dispatch.effect.kind in backgroundEffectKinds) kotlinx.coroutines.yield()
         }
+    }
+
+    private companion object {
+        val backgroundEffectKinds = setOf("maintain-search-index", "sync-pending")
     }
 
     fun dispose() {

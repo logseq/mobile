@@ -113,4 +113,32 @@ class NativeEffectDrainTest {
         drain.drain(this)
         assertEquals(listOf(3L), delivered)
     }
+
+    @Test fun backgroundMaintenanceYieldsToQueuedCoreWork() = runBlocking {
+        val pending = ArrayDeque(listOf(
+            """{"effect":{"id":1,"kind":"maintain-search-index","text":""},"patch":""}""",
+            """{"effect":{"id":2,"kind":"maintain-search-index","text":""},"patch":""}""",
+        ))
+        val events = mutableListOf<String>()
+        var queuedInteractiveWork = false
+        val runtime = object : NativeEffectRuntime {
+            override suspend fun takeEffect() = pending.removeFirstOrNull().orEmpty()
+            override suspend fun resolveEffect(id: Long, succeeded: Boolean, message: String) = ""
+            override suspend fun applySnapshot(response: String) = ""
+            override suspend fun completeEffectWithResponse(id: Long, response: String) = ""
+            override suspend fun applyHostUpdate(kind: String, payload: String) = ""
+        }
+        val drain = NativeEffectDrain(runtime, { effect ->
+            events += "effect ${effect.id}"
+            if (!queuedInteractiveWork) {
+                queuedInteractiveWork = true
+                launch { events += "interactive" }
+            }
+            NativeEffectResolution.Discard()
+        }, {})
+
+        drain.drain(this)
+
+        assertEquals(listOf("effect 1", "interactive", "effect 2"), events)
+    }
 }
