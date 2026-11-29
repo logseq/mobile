@@ -98,12 +98,14 @@ let mention_picker source send bots =
     Option.map (fun (mention : Chat.mention) ->
       let default = match state.Chat.page with Chat.Thread _ -> Data.string "agent" (Chat.session state)
         | _ -> Chat.bot_default state in
-      mention.query, default, Chat.configured_agents state, Chat.mentionable_bots state) state.Chat.active_mention)
+      let cramped = Chat.attachments state <> [] || String.length (Chat.draft state) > 100
+        || List.length (String.split_on_char '\n' (Chat.draft state)) > 3 in
+      mention.query, default, Chat.configured_agents state, Chat.mentionable_bots state, cramped) state.Chat.active_mention)
       bots |> Signal.cutoff (=) in
   let visible = Signal.map Option.is_some request in
   if_ ~test:visible (reactive (function
     | None -> box []
-    | Some (query, default, agents, candidates) ->
+    | Some (query, default, agents, candidates, cramped) ->
       let names = List.filter (matching query) agents in
       let names = if List.mem default names then default :: List.filter ((<>) default) names else names in
       let bots = List.filter (fun (_, name) -> matching query name) candidates in
@@ -115,9 +117,10 @@ let mention_picker source send bots =
       let rows = if rows = [] then
         [text ~value:(tr source "No matches") ~font_size:"14" ~padding:12 ~foreground:"bots-muted" []]
         else rows in
+      let height = if cramped then 120 else 192 in
       column ~width:260 ~padding:5 ~corner_radius:20 ~background:"bots-panel"
         ~border_color:"bots-chip" ~border_width:1 ~accessibility_identifier:"bots.mention-picker"
-        (if List.length rows <= 5 then rows else [scroll ~height:230 [column rows]])) request)
+        (if List.length rows * 47 <= height then rows else [scroll ~height [column rows]])) request)
 
 let reply_markup ~id ~display nodes =
   let plain = text ~value:display ~font_size:"16" ~foreground:"bots-ink" ~text_alignment:`start [] in
@@ -431,65 +434,103 @@ let permission_card source send bots =
       ]) permission
 
 let composer source send bots ~thread =
-  let send_title = Signal.map (fun state ->
-    let agents, target, _ = Chat.recipients state in
-    match Option.bind target (fun id -> List.assoc_opt id (Chat.mentionable_bots state)), agents with
-    | Some name, _ -> View_base.tr_named (Signal.sample source) "Send to {1}" name
-    | None, [] when not thread && Chat.is_configured state (Chat.bot_default state) ->
-      View_base.tr_named (Signal.sample source) "Send to {1}" (Chat.label (Chat.bot_default state))
-    | None, [] -> tr source (if thread then "Reply" else "Send")
-    | None, names -> View_base.tr_named (Signal.sample source) "Send to {1}"
-        (String.concat " → " (List.map Chat.label names))) bots in
-  let no_default state = not thread &&
-    Chat.selected_bot state <> `Null && not (Chat.is_configured state (Chat.bot_default state)) in
-  let missing_agent = Signal.map (fun state -> no_default state &&
-    (match Chat.recipients state with [], None, _ -> true | _ -> false)) bots |> Signal.cutoff Bool.equal in
+  let input = Signal.map (fun state ->
+    let route = Chat.routing state in
+    state, route, String_kit.utf16_length route.body) bots in
+  let recipient state (route : Chat.routing) =
+    let agents = route.agents |> List.map Chat.label |> String.concat " → " in
+    let agent = if agents <> "" then agents else
+      let name = if thread then Data.string "agent" (Chat.session state) else Chat.bot_default state in
+      Chat.label name in
+    match Option.bind route.bot (fun id -> List.assoc_opt id (Chat.mentionable_bots state)) with
+    | Some name ->
+      let text = View_base.tr_named (Signal.sample source) "Send to {1}" name in
+      if agents = "" then text else text ^ " · " ^ agents
+    | None ->
+      let mode = if thread then "Reply" else if Chat.task_mode state || route.agents <> [] then "New task" else "Chat" in
+      let mode = tr source mode in
+      if agent = "" then mode else mode ^ " · " ^ agent in
+  let delivery = Signal.map (fun (state, route, _) ->
+    if route.Chat.multiple_bots ||
+      (Chat.draft state = "" && Chat.attachments state = [] && not (Chat.task_mode state)) then "", false
+    else recipient state route, Chat.task_mode state) input |> Signal.cutoff (=) in
+  let send_title = Signal.map (fun (state, route, _) ->
+    let detail = recipient state route in
+    if thread || route.Chat.bot <> None then detail
+    else tr source "Send" ^ " · " ^ detail) input |> Signal.cutoff String.equal in
   let placeholder = Signal.cutoff String.equal (Signal.map (fun state ->
     if thread then tr source "Reply in thread"
     else if Chat.task_mode state then tr source "Describe the task"
     else match Data.string "name" (Chat.selected_bot state) with
       | "" -> tr source "Message Bot"
       | name -> View_base.tr_named (Signal.sample source) "Message {1}" name) bots) in
+  let composing = Signal.map (fun state -> state.Chat.composing) bots |> Signal.cutoff Bool.equal in
   let actions = [
     button ~text:"@" ~variant:`ghost ~width:44 ~height:44 ~padding:0
-      ~foreground:"muted-foreground" ~label:(tr source "Mention a Bot or Agent")
+      ~disabled_signal:composing ~foreground:"muted-foreground" ~label:(tr source "Mention a Bot or Agent")
       ~accessibility_identifier:"bots.pick-agent" ~on_press:(fun () -> dispatch send Chat.Pick_agent) [];
   ] in
-  let disabled = Signal.map (fun state ->
-    let agents, target, body = Chat.recipients state in
-    let schedule = let value = String.trim (String.lowercase_ascii body) in
-      List.exists (fun prefix -> String.starts_with ~prefix value)
-        ["每周"; "每星期"; "帮我建"; "帮我设"; "请创建"; "创建自动化";
-         "every "; "schedule "; "automate "; "please schedule "] in
-    (body = "" && Chat.attachments state = []) || state.Chat.active_mention <> None ||
-    (no_default state && agents = [] && target = None && not schedule) ||
-    (Chat.task_mode state && agents = [] && target = None && not (Chat.is_configured state (Chat.bot_default state)))) bots in
+  let disabled = Signal.map (fun (state, route, units) -> not (Chat.can_send state route units)) input
+    |> Signal.cutoff Bool.equal in
+  let assets = Signal.map Chat.attachments bots |> Signal.cutoff (=) in
+  let attachment_status = Signal.map (fun state -> List.length (Chat.attachments state), Chat.attachment_notice state) bots
+    |> Signal.cutoff (=) in
+  let full = Signal.map (fun (count, _) -> count >= Chat.max_attachments) attachment_status in
+  let attachment_disabled = Signal.map2 ( || ) full composing |> Signal.cutoff Bool.equal in
+  let validation = Signal.map (fun (state, route, units) ->
+    if route.Chat.multiple_bots then "Choose one Bot per message.", true
+    else if Chat.invalid_files state then "Remove or reattach the missing files.", true
+    else if units > Chat.message_limit then
+      Printf.sprintf "%s · %d / %d" (tr source "Message is too long.") units Chat.message_limit, true
+    else if units >= Chat.message_limit - 1000 then Printf.sprintf "%d / %d" units Chat.message_limit, false
+    else "", false) input |> Signal.cutoff (=) in
   column ~cross:`stretch ~gap:4 [
-  if_ ~test:(Signal.map (fun state -> Chat.editing_failed state <> None) bots)
-    (row ~gap:8 ~cross:`center [
-      text ~value:(tr source "Editing failed message") ~grow:1.0 ~font_size:"13" ~foreground:"bots-muted" [];
-      action source send ~variant:`ghost "Cancel" "bots.failed.cancel-edit" Chat.Cancel_failed_edit;
-    ]);
-  if_ ~test:missing_agent
-    (reactive (fun state ->
-      row ~gap:8 ~cross:`center [
-        text ~value:(tr source "Choose an Agent to send a message.") ~grow:1.0 ~font_size:"13" ~foreground:"bots-muted" [];
-        if Data.field "canManage" state.Chat.view = `Bool true then
-          action source send ~variant:`ghost "Bot settings" "bots.choose-default"
-            (Chat.Open (Chat.Settings (Data.string "id" (Chat.selected_bot state))))
-        else action source send ~variant:`ghost "Choose Agent" "bots.choose-agent" Chat.Pick_agent;
-      ]) (coalesced_view bots));
-  View_composer.bot_input source ~placeholder ~label:(tr source (if thread then "Reply" else "Message Bot"))
-    ~actions ~assets:(Signal.map Chat.attachments bots |> Signal.cutoff (=)) ~send ~text_signal:(Signal.map Chat.draft bots) ~send_label:send_title ~disabled_signal:disabled
-    ~text_revision:(Signal.map Chat.mention_revision bots |> Signal.cutoff Int.equal)
-    ~autofocus_signal:(Signal.map (fun state -> state.Chat.focus_request) bots)
-    ~caret:(Signal.map (fun state -> Option.fold ~none:(Chat.draft state |> String_kit.utf16_length)
-      ~some:(fun offset -> String_kit.utf16_length (String.sub (Chat.draft state) 0
-        (min (String.length (Chat.draft state)) (max 0 offset)))) state.Chat.caret) bots)
-    ~on_caret:(fun offset ->
-      let draft = Chat.draft (Signal.sample bots) in
-      dispatch send (Chat.Caret (String_kit.byte_index_of_utf16 draft offset)))
-    ~on_input:(fun value -> dispatch send (Chat.Draft value)) ~on_send:(fun () -> dispatch send Chat.Send);
+    if_ ~test:(Signal.map (fun state -> Chat.editing_failed state <> None) bots)
+      (row ~gap:8 ~cross:`center [
+        text ~value:(tr source "Editing failed message") ~grow:1.0 ~font_size:"13" ~foreground:"bots-muted" [];
+        action source send ~variant:`ghost "Cancel" "bots.failed.cancel-edit" Chat.Cancel_failed_edit;
+      ]);
+    reactive (function "", false -> box [] | (recipient, task) ->
+      row ~gap:6 ~cross:`center [
+        text ~value:recipient ~grow:1.0 ~padding_horizontal:8 ~font_size:"13" ~font_weight:600
+          ~text_alignment:`start ~foreground:"bots-accent" ~truncate:true ~accessibility_identifier:"bots.delivery" [];
+        if task then action source send ~variant:`ghost "Cancel" "bots.cancel-task" Chat.Cancel_task else box [];
+      ]) delivery;
+    reactive (function "", _ -> box [] | (message, warning) ->
+      text ~value:(tr source message) ~font_size:"13" ~padding_horizontal:8
+        ~foreground:(if warning then "bots-warning" else "bots-muted") []) validation;
+    reactive (fun (count, notice) ->
+      if notice = "" && count = 0 then box [] else
+      let format key value = View_base.tr_named (Signal.sample source) key (string_of_int value) in
+      let label = if notice <> "" then tr source notice
+        else if count = Chat.max_attachments then tr source Chat.attachment_limit_message
+        else if count = Chat.max_attachments - 1 then tr source "1 attachment slot left"
+        else format "{1} attachment slots left" (Chat.max_attachments - count) in
+      text ~value:label ~padding_horizontal:8 ~font_size:"12" ~foreground:"bots-muted"
+        ~accessibility_identifier:"bots.attachment-status" []) attachment_status;
+    if_ ~test:(Signal.map (fun (state, route, _) -> Chat.needs_agent state route) input |> Signal.cutoff Bool.equal)
+      (reactive (fun state ->
+        row ~gap:8 ~cross:`center [
+          text ~value:(tr source "Choose an Agent to send a message.") ~grow:1.0 ~font_size:"13" ~foreground:"bots-muted" [];
+          if Data.field "canManage" state.Chat.view = `Bool true then
+            action source send ~variant:`ghost "Bot settings" "bots.choose-default"
+              (Chat.Open (Chat.Settings (Data.string "id" (Chat.selected_bot state))))
+          else action source send ~variant:`ghost "Choose Agent" "bots.choose-agent" Chat.Pick_agent;
+        ]) (coalesced_view bots));
+    mention_picker source send bots;
+    View_composer.bot_input source ~placeholder ~label:(tr source (if thread then "Reply" else "Message Bot"))
+      ~actions ~assets ~send ~text_signal:(Signal.map Chat.draft bots) ~send_label:send_title ~disabled_signal:disabled
+      ~attachment_disabled ~missing_assets:(Signal.map (fun state -> state.Chat.missing_attachments) bots |> Signal.cutoff (=))
+      ~text_revision:(Signal.map Chat.mention_revision bots |> Signal.cutoff Int.equal)
+      ~autofocus_signal:(Signal.map (fun state -> state.Chat.focus_request) bots)
+      ~caret:(Signal.map (fun state -> Option.fold ~none:(Chat.draft state |> String_kit.utf16_length)
+        ~some:(fun offset -> String_kit.utf16_length (String.sub (Chat.draft state) 0
+          (min (String.length (Chat.draft state)) (max 0 offset)))) state.Chat.caret) bots |> Signal.cutoff Int.equal)
+      ~on_caret:(fun offset ->
+        let draft = Chat.draft (Signal.sample bots) in
+        dispatch send (Chat.Caret (String_kit.byte_index_of_utf16 draft offset)))
+      ~on_input:(fun value offset -> dispatch send (Chat.Native_draft (value, offset)))
+      ~on_send:(fun () -> dispatch send Chat.Send);
   ]
 
 let bot_list source send bots =
@@ -590,8 +631,7 @@ let conversation ~native_header ~active ~back source send bots bot_id =
             ~on_press:(fun () -> dispatch send (Chat.Open (Chat.Settings bot_id))) []);
       ];
     ]));
-    overlay ~grow:1.0 ~alignment:`bottom_leading [
-      column ~grow:1.0 ~gap:8 [
+    column ~grow:1.0 ~gap:8 [
         older source send bots;
         message_list source bots ~active rows (fun (message, (session, needs_review)) ->
           let automation_thread = Data.string "automation_session_id" message in
@@ -620,16 +660,9 @@ let conversation ~native_header ~active ~back source send bots bot_id =
           shortcut source send "bots-sessions" (tr source "Sessions") "bots.sessions"
             (Chat.Open (Chat.Sessions (bot_id, false)));
         ]);
-      ];
-      mention_picker source send bots;
     ];
     permission_card source send bots;
     waiting source bots ~thread:false;
-    if_ ~test:(Signal.map Chat.task_mode bots)
-      (row ~cross:`center ~padding_horizontal:8 ~gap:8 [
-        text ~value:(tr source "New task") ~grow:1.0 ~font_size:"13" ~foreground:"bots-muted" [];
-        action source send ~variant:`ghost "Cancel" "bots.cancel-task" Chat.Cancel_task;
-      ]);
     composer source send bots ~thread:false;
   ]
 
@@ -669,12 +702,9 @@ let thread ~native_header ~active ~back source send bots =
             ~on_press:(fun () -> ignore (send (Model.OpenExternalURL url))) []
          | None -> box []);
       ])) (thread_details source bots));
-    overlay ~grow:1.0 ~alignment:`bottom_leading [
-      column ~grow:1.0 ~gap:8 [
+    column ~grow:1.0 ~gap:8 [
         older source send bots;
         message_list source bots ~active rows (fun (message, ()) -> message_card source send bots ~thread:true message);
-      ];
-      mention_picker source send bots;
     ];
     permission_card source send bots;
     waiting source bots ~thread:true;

@@ -37,6 +37,9 @@ type t =
   ; shared_graph : string option
   ; attachments : (string * attachment list) list
   ; active_mention : mention option
+  ; composing : bool
+  ; attachment_notice : (string * string) option
+  ; missing_attachments : string list
   ; focus_request : bool
   ; name : string
   ; repository : string
@@ -54,14 +57,14 @@ type t =
   ; sessions_searching : bool
   ; sessions_error : string
   ; sessions_anchor : string option
-  ; task_route : string option
+  ; task_routes : string list
   ; thread_origin : page option
   }
 
 type action =
   | Open of page | Back | Back_steps of int | Reload of int64 option | Retry | Older | Receive of J.t
-  | Draft of string | Caret of int | Pick_agent | Select_agent of string | Select_bot of string | Dismiss_mentions
-  | Share_graph of bool
+  | Draft of string | Native_draft of string * int | Caret of int | Pick_agent | Select_agent of string | Select_bot of string | Dismiss_mentions
+  | Share_graph of bool | Attachment_limit
   | Stage_attachment of string * attachment | Remove_attachment of string
   | Send | Edit_failed of string | Cancel_failed_edit | Retry_failed of string | Dismiss_failed of string
   | Session_query of string | Search_sessions of bool | Session_anchor of string
@@ -72,12 +75,13 @@ type action =
   | Save_automation | Toggle_automation of string * bool | Reuse_automation of string * bool
   | Run_automation of string | Decide_permission of string * bool | Preview of J.t
 
-let empty = {page = Index; view = `Null; preview = `Null; conversation_previews = []; covered_views = []; sync_queue = []; drafts = []; optimistic = []; last_send = None; bot_references = []; graph_ids = []; graph_id = None; shareable_graphs = []; shared_graph = None; attachments = []; editing_failure = None; active_mention = None; focus_request = false;
+let empty = {page = Index; view = `Null; preview = `Null; conversation_previews = []; covered_views = []; sync_queue = []; drafts = []; optimistic = []; last_send = None; bot_references = []; graph_ids = []; graph_id = None; shareable_graphs = []; shared_graph = None; attachments = []; editing_failure = None; active_mention = None; composing = false; attachment_notice = None; missing_attachments = [];
+  focus_request = false;
   name = ""; repository = ""; graph_target = ""; default_agent = ""; proposal = `Null;
   thread_origin = None; automation_from_settings = false; automation_edit = None; automation_save = None;
   automation_error = ""; time_zone = "UTC"; caret = None;
   sessions_query = ""; sessions_result = None; sessions_searching = false; sessions_error = "";
-  sessions_anchor = None; task_route = None}
+  sessions_anchor = None; task_routes = []}
 
 let parent_page state = function
   | Index -> None
@@ -125,6 +129,17 @@ let set_attachments state key items =
   let drafts = List.remove_assoc key state.attachments in
   {state with attachments = if items = [] then drafts else (key, items) :: drafts}
 
+let max_attachments = 4
+let message_limit = 12_000
+let attachment_limit_message = "You can attach up to four files."
+let attachment_notice state = match state.attachment_notice with
+  | Some (key, message) when key = route state.page -> message
+  | _ -> ""
+
+let set_task_mode state key enabled =
+  let routes = List.filter ((<>) key) state.task_routes in
+  {state with task_routes = if enabled then key :: routes else routes}
+
 let editing_failed state =
   match state.editing_failure with
   | Some (key, failure, _, _, _) when key = route state.page -> Some failure
@@ -133,14 +148,43 @@ let editing_failed state =
 let leave_failed_editor state =
   match state.editing_failure with
   | Some (key, _, draft, files, was_task) when key = route state.page ->
-    let restored = {state with editing_failure = None; active_mention = None; caret = None;
-      task_route = (if was_task then Some key else None)} in
+    let restored = set_task_mode {state with editing_failure = None; active_mention = None; caret = None}
+      key was_task in
     set_attachments (set_draft ~replace_mention:true draft.text restored) key files
   | _ -> state
 
 let attachment_json attachment =
   `Assoc ["id", `String attachment.uuid; "name", `String attachment.title;
     "localPath", `String attachment.local_path; "payload", `String attachment.payload]
+
+let draft_snapshot state key =
+  let text, files, task = match state.editing_failure with
+    | Some (route, _, draft, files, task) when route = key -> draft.text, files, task
+    | _ ->
+      let body = match List.assoc_opt key state.drafts with Some draft -> draft.text | None -> "" in
+      body, attachments_for state key, List.mem key state.task_routes in
+  if text = "" && files = [] && not task then `Null else
+  let reference = match List.assoc_opt key state.bot_references with
+    | Some (name, id) -> `List [`String name; `String id]
+    | None -> `Null in
+  `Assoc ["text", `String text; "files", `List (List.map attachment_json files);
+    "task", `Bool task; "botReference", reference]
+
+let restore_draft state key snapshot =
+  if List.mem_assoc key state.drafts then state else
+  let files = Data.list "files" snapshot |> List.map (fun file ->
+    {uuid = Data.string "id" file; title = Data.string "name" file;
+     local_path = Data.string "localPath" file; payload = Data.string "payload" file}) in
+  let missing = Data.list "files" snapshot |> List.filter_map (fun file ->
+    if Data.field "missing" file = `Bool true then Some (Data.string "id" file) else None) in
+  let references = match Data.field "botReference" snapshot with
+    | `List [`String name; `String id] -> (key, (name,id)) :: List.remove_assoc key state.bot_references
+    | _ -> state.bot_references in
+  let text = Data.string "text" snapshot in
+  let state = set_task_mode state key (Data.field "task" snapshot = `Bool true) in
+  let entry = {text; mention_revision = 1} in
+  set_attachments {state with drafts = (key, entry) :: state.drafts; bot_references = references;
+    missing_attachments = missing @ state.missing_attachments} key files
 
 let labels = ["devin", "Devin"; "circle", "Circle"; "cursor", "Cursor"; "codex", "Codex"; "pi", "Pi"]
 let label agent = Option.value ~default:agent (List.assoc_opt agent labels)
@@ -149,7 +193,7 @@ let session state = Data.field "session" state.view
 let approval state = Data.field "approval" (Data.field "live" state.view)
 let approval_suffix state = match state.page with
   | Main _ -> "/conversation/approval" | _ -> "/approval"
-let task_mode state = state.task_route = Some (route state.page)
+let task_mode state = List.mem (route state.page) state.task_routes
 let conversation_id state = Data.string "id" (Data.field "conversation" state.view)
 let conversation_runs state = Data.list "conversationRuns" state.view
 let active_run run = List.mem (Data.string "state" run) ["queued"; "leased"; "working"; "poll"]
@@ -258,38 +302,72 @@ let mention_token text start =
     let stop = mention_stop text start in
     stop, String.sub text quote (stop - quote), false
 
-let recipients state =
-  let text = draft state in
-  let configured = match state.page with Main _ | Thread _ -> configured_agents state | _ -> [] in
-  let candidates = mentionable_bots state in
-  let preferred = List.assoc_opt (route state.page) state.bot_references in
-  let find_bot token =
-    let matches = List.filter (fun (_, name) -> String.lowercase_ascii name = token) candidates in
-    match preferred, matches with
-    | Some (name, id), _ when name = token && List.mem_assoc id matches -> Some id
-    | _, [(id, _)] -> Some id
-    | _ -> None in
-  let rec scan from agents target ranges =
+let bot_matches state token =
+  List.filter (fun (_, name) -> String.lowercase_ascii name = token) (mentionable_bots state)
+
+let find_bot state token =
+  let matches = bot_matches state token in
+  match List.assoc_opt (route state.page) state.bot_references, matches with
+  | Some (name, id), _ when name = token && List.mem_assoc id matches -> Some id
+  | _, [(id, _)] -> Some id
+  | _ -> None
+
+let tokens text =
+  let rec scan from found =
     match String.index_from_opt text from '@' with
-    | None -> List.rev agents, target, ranges
+    | None -> List.rev found
     | Some start when mention_boundary text start ->
       let stop, token, quoted = mention_token text start in
-      let token = String.lowercase_ascii token in
-      if not quoted && List.mem token configured then
-        let agents = if List.mem token agents then agents else token :: agents in
-        scan stop agents target ((start, stop) :: ranges)
-      else (match if target = None then find_bot token else None with
-        | Some id -> scan stop agents (Some id) ((start, stop) :: ranges)
-        | None -> scan stop agents target ranges)
-    | Some start -> scan (start + 1) agents target ranges in
-  let agents, target, ranges = scan 0 [] None [] in
-  let remove value (start, stop) =
-    let before = String.sub value 0 start and after = String.sub value stop (String.length value - stop) in
-    let before = if after <> "" && space after.[0] && before <> ""
-      && space before.[String.length before - 1] then String.sub before 0 (String.length before - 1)
-      else before in
-    before ^ after in
-  agents, target, String.trim (List.fold_left remove text ranges)
+      scan stop ((start, stop, String.lowercase_ascii token, quoted) :: found)
+    | Some start -> scan (start + 1) found in
+  scan 0 []
+
+let remove_token value (start, stop) =
+  let before = String.sub value 0 start and after = String.sub value stop (String.length value - stop) in
+  let before = if after <> "" && space after.[0] && before <> ""
+    && space before.[String.length before - 1] then String.sub before 0 (String.length before - 1)
+    else before in
+  before ^ after
+
+type routing = {agents : string list; bot : string option; body : string; multiple_bots : bool}
+
+let routing state =
+  let value = draft state in
+  let configured = configured_agents state in
+  let agents, bots, ranges = List.fold_left (fun (agents, bots, ranges) (start, stop, token, quoted) ->
+    if not quoted && List.mem token configured then
+      (if List.mem token agents then agents else token :: agents), bots, (start, stop) :: ranges
+    else match find_bot state token with
+      | Some id -> agents, (if List.mem id bots then bots else id :: bots), (start, stop) :: ranges
+      | None -> agents, bots, ranges) ([], [], []) (tokens value) in
+  {agents = List.rev agents; bot = List.nth_opt (List.rev bots) 0;
+   multiple_bots = List.length bots > 1;
+   body = String.trim (List.fold_left remove_token value ranges)}
+
+let recipients state =
+  let route = routing state in
+  route.agents, route.bot, route.body
+
+let invalid_files state =
+  List.exists (fun item -> List.mem item.uuid state.missing_attachments) (attachments state)
+
+let schedule_candidate value =
+  let value = String.trim (String.lowercase_ascii value) in
+  List.exists (fun prefix -> String.starts_with ~prefix value)
+    ["每周"; "每星期"; "帮我建"; "帮我设"; "请创建"; "创建自动化";
+     "every "; "schedule "; "automate "; "please schedule "]
+
+let needs_agent state route =
+  match state.page with
+  | Main _ when route.agents = [] && route.bot = None ->
+    selected_bot state <> `Null && not (is_configured state (bot_default state)) &&
+      (task_mode state || not (schedule_candidate route.body))
+  | _ -> false
+
+let can_send state route units =
+  not state.composing && state.active_mention = None && not route.multiple_bots
+  && (route.body <> "" || attachments state <> []) && not (needs_agent state route)
+  && not (invalid_files state) && units <= message_limit
 
 let mentions state =
   let agents, _, body = recipients state in
@@ -377,6 +455,10 @@ let receive_session_page state json =
 let receive state json =
   let state = receive_session_page state json in
   let key = Data.string "route" json in
+  let state = match Data.field "composerDraft" json with
+    | `Assoc _ as snapshot when key = route state.page
+        && Data.field "unavailable" json <> `Bool true -> restore_draft state key snapshot
+    | _ -> state in
   let acknowledged = Data.list "acknowledged" json in
   let state = match List.assoc_opt key state.optimistic with
     | None -> state
@@ -392,7 +474,9 @@ let receive state json =
   if key <> route state.page then state
   else
     let current = if Data.field "unavailable" json = `Bool true then `Null else state.view in
-    let fields = match json with `Assoc fields -> List.remove_assoc "acknowledged" fields | _ -> [] in
+    let fields = match json with
+      | `Assoc fields -> List.remove_assoc "composerDraft" (List.remove_assoc "acknowledged" fields)
+      | _ -> [] in
     let prior = Data.list "messages" current in
     let fresh = Data.list "messages" json in
     let older = Data.field "older" json = `Bool true in
@@ -461,7 +545,7 @@ let update ?selected_graph state action =
     let reset_sessions = match page, state.page with
       | Sessions _, Main _ -> true
       | _ -> false in
-    let updated = {state with page; thread_origin; active_mention = None; focus_request = false; caret = None} in
+    let updated = {state with page; thread_origin; active_mention = None; composing = false; focus_request = false; caret = None} in
     let updated = if reset_sessions then {updated with sessions_query = ""; sessions_result = None;
       sessions_searching = false; sessions_error = ""; sessions_anchor = None} else updated in
     let updated = if same then updated else
@@ -484,6 +568,12 @@ let update ?selected_graph state action =
       set_draft ~replace_mention:true (before ^ "@" ^ token ^ separator ^ after)
         {state with active_mention = None; focus_request = not state.focus_request;
           caret = Some (String.length before + 1 + String.length token + String.length separator)} in
+  let commit_draft value caret =
+    let previous = draft state in
+    let active_mention = if previous = value then state.active_mention else
+      match state.page with Main _ | Thread _ -> mention_at value caret | _ -> None in
+    let state = {state with active_mention; caret = Some caret; composing = false} in
+    if previous = value then stay state else stay (set_draft value state) in
   match action with
   | Open Create ->
     let graph_id = selected_graph in
@@ -542,16 +632,22 @@ let update ?selected_graph state action =
        let body = `Assoc ["permissionId", `String id; "decision", `String decision] in
        control_write ~suffix:(approval_suffix state) ~method_:"POST" ~body state
      | _ -> stay state)
+  | Native_draft (_, offset) when offset < 0 ->
+    stay {state with composing = true; active_mention = None}
+  | Native_draft (value, offset) ->
+    commit_draft value (String_kit.byte_index_of_utf16 value offset)
   | Draft value ->
-    let previous = draft state in
-    if previous = value then stay state
-    else
-      let active_mention = match state.page with
-        | Main _ | Thread _ -> mention_at value (edited_caret previous value)
-        | _ -> None in
-      let caret = edited_caret previous value in
-      stay (set_draft value {state with active_mention; caret = Some caret})
-  | Caret caret -> if state.caret = Some caret then stay state else stay {state with caret = Some caret}
+    commit_draft value (edited_caret (draft state) value)
+  | Caret caret ->
+    let value = draft state in
+    let caret = max 0 (min caret (String.length value)) in
+    let active_mention = match state.active_mention, mention_at value caret with
+      | Some before, Some next when next.start = before.start ->
+        Some {next with stop = max before.stop next.stop}
+      | _ -> None in
+    if state.caret = Some caret && state.active_mention = active_mention then stay state
+    else stay {state with caret = Some caret; active_mention}
+  | Pick_agent when state.composing -> stay state
   | Pick_agent ->
     let value = draft state in
     let length = String.length value in
@@ -572,15 +668,24 @@ let update ?selected_graph state action =
         {updated with caret = Some stop; active_mention = mention_at value stop}))
   | Dismiss_mentions ->
     if state.active_mention = None then stay state else stay {state with active_mention = None}
-  | Select_agent agent when is_configured state agent ->
+  | Select_agent agent when not state.composing && is_configured state agent ->
     stay (select_mention state (label agent))
   | Select_agent _ -> stay state
   | Select_bot id ->
     (match List.assoc_opt id (mentionable_bots state), state.active_mention with
-    | Some name, Some _ ->
-      let key = route state.page in
+    | Some name, Some mention when not state.composing ->
+      let key = route state.page and value = draft state in
+      (* Keep the active token and remove any older Bot targets from the same message. *)
+      let without_others, shift = List.fold_left (fun (value, shift) (start, stop, token, quoted) ->
+        if start = mention.start || (not quoted && is_configured state token) || bot_matches state token = [] then value, shift
+        else
+          let updated = remove_token value (start, stop) in
+          updated, if stop <= mention.start then shift + String.length value - String.length updated else shift)
+        (value, 0) (List.rev (tokens value)) in
       let references = (key, (String.lowercase_ascii name, id)) :: List.remove_assoc key state.bot_references in
-      stay (select_mention {state with bot_references = references} (J.to_string (`String name)))
+      let mention = {mention with start = mention.start - shift; stop = mention.stop - shift} in
+      let state = set_draft without_others {state with bot_references = references; active_mention = Some mention} in
+      stay (select_mention state (J.to_string (`String name)))
     | _ -> stay state)
   | Share_graph false -> stay {state with shared_graph = None}
   | Share_graph true when Option.fold ~none:false ~some:(fun graph -> List.mem graph state.shareable_graphs) state.graph_id ->
@@ -588,15 +693,21 @@ let update ?selected_graph state action =
   | Share_graph _ -> stay state
   | Stage_attachment (key, attachment) ->
     let items = attachments_for state key in
-    if List.length items = 4 || List.exists (fun item -> item.uuid = attachment.uuid) items then stay state
-    else stay (set_attachments state key (items @ [attachment]))
+    if List.exists (fun item -> item.uuid = attachment.uuid) items then stay state
+    else if List.length items >= max_attachments then
+      stay {state with attachment_notice = Some (key, attachment_limit_message)}
+    else stay (set_attachments {state with attachment_notice = None} key (items @ [attachment]))
+  | Attachment_limit ->
+    stay {state with attachment_notice = Some (route state.page, attachment_limit_message)}
   | Remove_attachment uuid ->
+    let state = {state with attachment_notice = None;
+      missing_attachments = List.filter ((<>) uuid) state.missing_attachments} in
     stay (set_attachments state (route state.page) (List.filter (fun item -> item.uuid <> uuid) (attachments state)))
   | New_task ->
     (match state.page with Main _ ->
-      stay {state with task_route = Some (route state.page); focus_request = not state.focus_request}
+      stay (set_task_mode {state with focus_request = not state.focus_request} (route state.page) true)
     | _ -> stay state)
-  | Cancel_task -> stay {state with task_route = None}
+  | Cancel_task -> stay (set_task_mode state (route state.page) false)
   | Start_fresh ->
     (match state.page, conversation_id state with
      | Main _, context when Ref_text.is_uuid context ->
@@ -605,11 +716,13 @@ let update ?selected_graph state action =
      | _ -> stay state)
   | Cancel_failed_edit -> stay (leave_failed_editor state)
   | Send when (match state.page with Main _ | Thread _ -> true | _ -> false) ->
-    let agents, target, body = recipients state in
+    let delivery = routing state in
+    let agents, target, body = delivery.agents, delivery.bot, delivery.body in
     let agents = if task_mode state && agents = [] && target = None && is_configured state (bot_default state)
       then [bot_default state] else agents in
     let files = attachments state in
-    if (body = "" && files = []) || (task_mode state && agents = [] && target = None) then stay state
+    if not (can_send state delivery (String_kit.utf16_length body)) ||
+      (task_mode state && agents = [] && target = None) then stay state
     else
       let key = route state.page in
       let id = Session_types.fresh_squuid () in
@@ -626,10 +739,10 @@ let update ?selected_graph state action =
       let optimistic = (key, pending :: unsent state) :: List.remove_assoc key state.optimistic in
       let edited = editing_failed state in
       let state_before_send = state in
-      let updated = set_attachments (set_draft "" {state with active_mention = None;
+      let updated = set_task_mode {state with active_mention = None; attachment_notice = None;
         optimistic; last_send = Some (key, id);
-        task_route = (if task_mode state then None else state.task_route);
-        bot_references = List.remove_assoc key state.bot_references}) key [] in
+        bot_references = List.remove_assoc key state.bot_references} key false in
+      let updated = set_attachments (set_draft "" updated) key [] in
       let after = Data.list "messages" state.view |> List.rev |> List.find_map (fun row ->
         let id = Data.string "id" row in if id = "" then None else Some id) in
       let mode = match state.page with
@@ -682,10 +795,10 @@ let update ?selected_graph state action =
             local_path = Data.string "localPath" file; payload = Data.string "payload" file}) in
          let draft = draft_entry state in
          let editing = key, failure, draft, attachments state, task_mode state in
-         let task_route = if Data.string "mode" failure = "task" then Some key else None in
+         let state = set_task_mode state key (Data.string "mode" failure = "task") in
          let updated = set_draft ~replace_mention:true (bot ^ prefix ^ Data.string "body" failure)
            {state with focus_request = not state.focus_request; editing_failure = Some editing;
-             task_route; caret = None; active_mention = None} in
+             caret = None; active_mention = None} in
          stay (set_attachments updated key files)
        | Dismiss_failed _ ->
          let updated = {state with view} in

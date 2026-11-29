@@ -422,7 +422,8 @@ let extension_registry () =
       [property "caret" IntScalar true None; property "text" StringScalar true None; property "text-revision" IntScalar true None;
        property "focus-request" BoolScalar true None; property "placeholder" StringScalar true None;
        property "label" StringScalar true None]
-      [event "change" [event_field "value" StringScalar true]; event "caret" [event_field "offset" IntScalar true]]);
+      [event "change" [event_field "value" StringScalar true; event_field "offset" IntScalar true];
+        event "caret" [event_field "offset" IntScalar true]]);
   Lui_extension.register_component registry (let open Lui_protocol in
     let open Lui_extension in
     component "bot-time-picker" [profile IOS SwiftUIHost; profile AndroidOS KotlinHost] false []

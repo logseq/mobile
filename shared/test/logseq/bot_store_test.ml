@@ -472,8 +472,74 @@ let automation_form_waits_for_confirmation () =
   check_eq "Invalid time zone" invalid.automation_error;
   check_eq (Settings bot_id) (receive pending (report `Null)).page
 
+let composer_waits_for_ime_commit_and_tracks_the_caret () =
+  let open Bot_chat in
+  let step state action = fst (update state action) in
+  let main = open_bot () in
+  let committed = step main (Native_draft ("Check ", 6)) in
+  let marked = step committed (Native_draft ("Check nihao", -1)) in
+  check_eq "Check " (draft marked);
+  check_eq None (snd (update marked Send));
+  check_eq "Check " (draft (step marked Pick_agent));
+  let complete = step marked (Native_draft ("Check 你好", 8)) in
+  check_eq "Check 你好" (draft complete);
+  check (snd (update complete Send) <> None);
+  let text = "Check @co and send logs" in
+  let middle = step complete (Native_draft (text, 9)) in
+  check_eq (Some {start = 6; stop = 9; query = "co"}) middle.active_mention;
+  let moved = step middle (Caret (String.length text)) in
+  check_eq None moved.active_mention;
+  check_eq text (draft (step moved (Select_agent "codex")));
+  let oversized = step main (Draft (String.make (message_limit + 1) 'x')) in
+  check_eq None (snd (update oversized Send))
+
+let selecting_a_second_bot_replaces_the_first () =
+  let open Bot_chat in
+  let step state action = fst (update state action) in
+  let first = bot_id and second = message_id in
+  let name id title = `Assoc ["id", `String id; "name", `String title] in
+  let main = open_bot () in
+  let main = receive main (`Assoc ["route", `String (route main.page);
+    "mentionableBots", `List [name first "Android QA"; name second "Release Notes"]]) in
+  let pasted = step main (Draft {|Summarize @"Android QA" @"Release Notes"|}) in
+  check (routing pasted).multiple_bots;
+  check_eq None (snd (update pasted Send));
+  let working = step (step main (Draft "Summarize @")) (Select_bot first) in
+  let working = step (step working Pick_agent) (Select_bot second) in
+  check_eq {agents = []; bot = Some second; multiple_bots = false; body = "Summarize"} (routing working);
+  check_eq false (String_kit.includes ~sub:"Android QA" (draft working))
+
+let composer_draft_is_local_and_cleared_with_the_outbox () =
+  with_store (fun store ->
+    let snapshot = `Assoc ["text", `String "Keep this draft"; "task", `Bool true;
+      "files", `List [`Assoc ["id", `String message_id; "name", `String "missing.txt";
+        "localPath", `String (store ^ ".missing")]]] in
+    with_db store (fun db ->
+      ignore (sync db config Bot_store.Account (fun (request : Api.api_request) ->
+        if request.url = config.base_url ^ "/bots" then reply ["bots", `List [bot]]
+        else reply ["bot", bot; "messages", `List []]));
+      ignore (command db config route ~method_:"DRAFT" ~body:snapshot));
+    with_db store (fun db ->
+      let stored = command db config route in
+      let state = Bot_chat.receive (open_bot ()) stored in
+      check_eq "Keep this draft" (Bot_chat.draft state);
+      check (Bot_chat.task_mode state);
+      check (Bot_chat.invalid_files state);
+      let foreign = {config with base_url = "http://other.example"} in
+      check_eq `Null (Bot_store.field "composerDraft" (command db foreign route));
+      let write = `Assoc ["route", `String route; "method", `String "POST"; "path", `String (route ^ "/messages");
+        "body", `Assoc ["body", `String "Dispatched"]; "composerDraft", `Null] in
+      ignore (Bot_store.run db ~config ~fresh_id:(fun () -> message_id) write |> Result.get_ok));
+    with_db store (fun db ->
+      let current = command db config route in
+      check_eq `Null (Bot_store.field "composerDraft" current);
+      check_eq ["Dispatched"] (List.map (Bot_store.string "body") (Bot_store.list "pending" current))))
+
 let cases =
-  [case "a rejected send survives reopen and preserves the next draft" rejected_send_survives_reopen_and_keeps_new_draft;
+  [case "composer waits for IME commit and keeps the mention near the caret" composer_waits_for_ime_commit_and_tracks_the_caret;
+   case "selecting a second Bot replaces the first" selecting_a_second_bot_replaces_the_first;
+   case "composer draft is account scoped and clears with its outbox write" composer_draft_is_local_and_cleared_with_the_outbox;
+   case "a rejected send survives reopen and preserves the next draft" rejected_send_survives_reopen_and_keeps_new_draft;
    case "automation creation keeps the draft until the server confirms" automation_form_waits_for_confirmation;
    case "offline send replays the same ID after reopening SQLite" offline_send_survives_reopen;
    case "account sync fills unopened routes and keeps earlier messages in SQLite" account_sync_populates_unopened_routes;

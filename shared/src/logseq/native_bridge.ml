@@ -429,6 +429,10 @@ let encode_effect ?(model : Model.logseq_model option) (eff : Model.logseq_effec
   | BotsEffect (id, payload) ->
     Yojson.Basic.to_string (`Assoc ["id", `Int id; "kind", `String "bots"; "text", `String payload;
       "metadata", `String (Option.fold ~none:"" ~some:Model.visible_bot_route model)])
+  | PersistBotDraftEffect (id, route, draft) ->
+    let command = Yojson.Basic.to_string (`Assoc ["route", `String route; "path", `String route;
+      "method", `String "DRAFT"; "body", draft]) in
+    Yojson.Basic.to_string (`Assoc ["id", `Int id; "kind", `String "persist-bot-draft"; "text", `String command])
   | BotsSyncEffect (id, reason) ->
     let fields = match reason with
       | Bot_store.Account -> []
@@ -789,7 +793,8 @@ let extension_event node identifier name text value =
       ["offset", IntValue (Option.value ~default:0 (int_of_string_opt text))]
     | "bot-time-picker", "choose" ->
       ["hour", IntValue (Option.value ~default:0 (int_of_string_opt text)); "minute", IntValue value]
-    | ("native-bot-composer" | "native-property-date"), "change"
+    | "native-bot-composer", "change" -> ["value", StringValue text; "offset", IntValue value]
+    | "native-property-date", "change"
     | "native-task-date-sheet", ("choose" | "submit") -> ["value", StringValue text]
     | _, "query-changed" -> [ "query", StringValue text ]
     | "native-table-viewport", "viewport-changed" ->

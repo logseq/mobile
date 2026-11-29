@@ -350,6 +350,12 @@ public final class LGRuntime {
                 reportRuntimeError("Invalid LG extension event")
                 return
             }
+            if identifier == "native-bot-composer", name == "change",
+               let draft = Self.extensionString(values, name: "value"),
+               let offset = Self.extensionInt(values, name: "offset") {
+                operation = .extensionEvent(event.nodeID, identifier, name, draft, offset)
+                break
+            }
             if identifier == "bot-time-picker", name == "choose",
                let hour = Self.extensionInt(values, name: "hour"),
                let minute = Self.extensionInt(values, name: "minute") {

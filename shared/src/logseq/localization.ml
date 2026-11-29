@@ -6574,6 +6574,15 @@ let capture_dictionaries = [
     ("Edit Automation", "编辑自动化");
     ("Next run", "下次执行");
     ("Saving…", "正在保存…");
+    ("Chat", "聊天");
+    ("Choose one Bot per message.", "每条消息只能发送给一个 Bot。");
+    ("Missing file", "文件已失效");
+    ("Remove or reattach the missing files.", "请移除或重新添加已失效的附件。");
+    ("Remove attachment {1}", "移除附件 {1}");
+    ("You can attach up to four files.", "最多可添加四个附件。");
+    ("1 attachment slot left", "还可添加一个附件");
+    ("{1} attachment slots left", "还可添加 {1} 个附件");
+    ("Message is too long.", "消息太长。");
     ("Waiting for reply…", "正在等待回复…");
     ("Thinking…", "正在思考…");
     ("Running a tool…", "正在运行工具…");

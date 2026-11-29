@@ -52,10 +52,10 @@ internal fun LuiExtensionRegistry.registerBotControls() {
         fingerprint = "lui-extension-v1|19:native-bot-composer|profiles:android/kotlin,ios/swiftui|" +
             "standard-children:0|children:|properties:11:placeholder:string:required:none," +
             "13:focus-request:bool:required:none,13:text-revision:int:required:none,4:text:string:required:none," +
-            "5:caret:int:required:none,5:label:string:required:none|events:5:caret[6:offset:int:required],6:change[5:value:string:required]",
+            "5:caret:int:required:none,5:label:string:required:none|events:5:caret[6:offset:int:required],6:change[5:value:string:required,6:offset:int:required]",
         properties = listOf(string("text"), number("text-revision"), number("caret"),
             flag("focus-request"), string("placeholder"), string("label")),
-        events = listOf(LuiExtensionEventSchema("change", listOf(string("value"))),
+        events = listOf(LuiExtensionEventSchema("change", listOf(string("value"), number("offset"))),
             LuiExtensionEventSchema("caret", listOf(number("offset")))),
     ) {
         val wire = string("text").orEmpty()
@@ -74,7 +74,7 @@ internal fun LuiExtensionRegistry.registerBotControls() {
                 value = TextFieldValue(wire, TextRange(caret))
                 awaitingEcho = false
                 lastRevision = revision
-            } else if (wire == value.text || !awaitingEcho || wire.isEmpty()) {
+            } else if (value.composition == null && (wire == value.text || !awaitingEcho || wire.isEmpty())) {
                 if (wire != value.text) value = TextFieldValue(wire, TextRange(caret))
                 awaitingEcho = false
             }
@@ -92,12 +92,15 @@ internal fun LuiExtensionRegistry.registerBotControls() {
             onValueChange = { next ->
                 val contentChanged = next.text != value.text
                 val selectionChanged = next.selection != value.selection
+                val composing = next.composition != null
+                val compositionChanged = composing != (value.composition != null)
                 value = next
-                if (contentChanged) {
+                if (contentChanged || compositionChanged) {
                     awaitingEcho = true
-                    emit("change", "value" to next.text)
+                    emit("change", "value" to next.text, "offset" to if (composing) -1 else next.selection.min)
+                } else if (selectionChanged && !composing) {
+                    emit("caret", "offset" to next.selection.min)
                 }
-                if (selectionChanged) emit("caret", "offset" to next.selection.min)
             },
             modifier = Modifier.fillMaxWidth().heightIn(min = 36.dp).focusRequester(focus)
                 .semantics { contentDescription = label }.testTag("bots.composer"),

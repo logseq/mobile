@@ -43,18 +43,19 @@ let composer_action_foreground context =
 
 let composer_attachment_control ?(width = 32) ?(height = 44) ?size
     ?(foreground = composer_default_action_foreground) ?(identifier = "button.attachment") ?(audio = true)
+    ?disabled_signal
     model_source (context : Lui_ui.ui_context) send : t =
   if Lui_ui.host context = KotlinHost then
     let item ~icon ~accessibility_identifier ~text ~on_press children =
       dropdown_menu_item ~icon ~accessibility_identifier ~text ~on_press children in
-    menu_trigger ~icon:(`app "composer-add") ~foreground
+    menu_trigger ~icon:(`app "composer-add") ~foreground ?disabled_signal
       ~label:(View_base.tr (Signal.sample model_source) "Add attachment")
       ~accessibility_identifier:identifier
       (dropdown_menu (attachment_picker_items ~audio item model_source context send))
   else
     let item ~icon ~accessibility_identifier ~text ~on_press _ =
       context_menu_item ~icon ~accessibility_identifier ~text ~on_press () in
-    icon_button ~icon:(`app "composer-add") ~variant:`ghost ~width ~height ~foreground
+    icon_button ~icon:(`app "composer-add") ~variant:`ghost ~width ~height ~foreground ?disabled_signal
       ?size
       ~label:(View_base.tr (Signal.sample model_source) "Add attachment") ~accessibility_identifier:identifier
       [context_menu (attachment_picker_items ~audio item model_source context send)]
@@ -195,7 +196,7 @@ let with_press handler (elem : t) : t =
   register_press context node handler;
   node)
 
-let composer_send_button model_source context ?send_icon
+let composer_send_button model_source context ?send_icon ?(touch_size = 36)
     ~identifier ~label send_disabled on_send : t =
   let label = View_base.tr (Signal.sample model_source) label in
   let android_icon = Option.value send_icon ~default:(`send : icon) in
@@ -205,8 +206,8 @@ let composer_send_button model_source context ?send_icon
       ~label ~accessibility_identifier:identifier ?disabled_signal:send_disabled
       ~on_press:on_send []
   else
-    icon_button ~icon:apple_icon ~variant:`ghost ~width:36 ~height:36
-      ~background:"black" ~foreground:"white" ~corner_radius:18 ~label
+    icon_button ~icon:apple_icon ~variant:`ghost ~width:touch_size ~height:touch_size
+      ~background:"black" ~foreground:"white" ~corner_radius:(touch_size / 2) ~label
       ~accessibility_identifier:identifier ?disabled_signal:send_disabled
       ~on_press:on_send []
 
@@ -257,9 +258,9 @@ let composer_tag_picker model_source send : t =
             ignore (send (Model.SetComposerTags tags))))))
 
 let composer_surface model_source ?key ?accessibility_identifier ?attachments ?tag_strip
-    ?attachments_visible_signal ?(actions = []) ~placeholder ?placeholder_signal ?label ?text
-    ?text_signal ?text_revision ?caret ?on_caret ?(autofocus = false) ?autofocus_signal ?submit_on_enter
-    ?send_icon ?send_disabled_signal ?on_input ?on_submit ?on_send ?on_press
+    ?attachments_visible_signal ?(attachment_height = 140) ?(actions = []) ~placeholder ?placeholder_signal ?label ?text
+    ?text_signal ?text_revision ?caret ?on_caret ?on_native_input ?(autofocus = false) ?autofocus_signal ?submit_on_enter
+    ?send_icon ?touch_size ?send_disabled_signal ?on_input ?on_submit ?on_send ?on_press
     ?(field_identifier = "field.composer") ?(send_identifier = "button.send")
     ?(send_label = "Send") ?send_label_signal ?(compact = false) ()
     : t =
@@ -277,7 +278,7 @@ let composer_surface model_source ?key ?accessibility_identifier ?attachments ?t
     | None -> []
     | Some content ->
       let strip =
-        scroll ~orientation:`horizontal ~height:140 [ row ~gap:8 [ content ] ]
+        scroll ~orientation:`horizontal ~height:attachment_height [ row ~gap:8 [ content ] ]
       in
       [
         (match attachments_visible_signal with
@@ -286,8 +287,8 @@ let composer_surface model_source ?key ?accessibility_identifier ?attachments ?t
       ]
   in
   let field =
-    match text_revision, text_signal, autofocus_signal, on_input, caret, on_caret with
-    | Some revision, Some text, Some focus, Some on_input, Some caret, Some on_caret
+    match text_revision, text_signal, autofocus_signal, on_native_input, caret, on_caret with
+    | Some revision, Some text, Some focus, Some on_native_input, Some caret, Some on_caret
       when List.mem (Lui_ui.host context) [SwiftUIHost; KotlinHost] ->
       custom (fun context parent ->
         let open Lui_protocol in
@@ -303,7 +304,9 @@ let composer_surface model_source ?key ?accessibility_identifier ?attachments ?t
         Lui_ui.extension_property_signal context node "focus-request" (Signal.map View_base.bool_wire_value focus);
         Lui_ui.on_event context node (function
           | ExtensionEvent (_, _, "change", values) ->
-            (match String_map.find_opt "value" values with Some (StringValue text) -> on_input text | _ -> ())
+            (match String_map.find_opt "value" values, String_map.find_opt "offset" values with
+             | Some (StringValue text), Some (IntValue offset) -> on_native_input text offset
+             | _ -> ())
           | ExtensionEvent (_, _, "caret", values) ->
             (match String_map.find_opt "offset" values with Some (IntValue offset) -> on_caret offset | _ -> ())
           | _ -> ());
@@ -321,7 +324,7 @@ let composer_surface model_source ?key ?accessibility_identifier ?attachments ?t
   let send_button = match on_send with
     | None -> []
     | Some on_send ->
-      let button = composer_send_button model_source context ?send_icon ~identifier:send_identifier
+      let button = composer_send_button model_source context ?send_icon ?touch_size ~identifier:send_identifier
         ~label:send_label send_disabled_signal on_send in
       [ match send_label_signal with
         | None -> button
@@ -376,21 +379,52 @@ let comment_input model_source ~autofocus ~text_signal ~disabled_signal ~on_inpu
     ~on_submit:(fun _ -> on_submit ()) ~compact:true ()
 
 let bot_input model_source ~placeholder ~label ~actions ~assets ~send
-    ~text_signal ~text_revision ~autofocus_signal ~send_label ~disabled_signal ~caret ~on_caret ~on_input ~on_send =
+    ~text_signal ~text_revision ~autofocus_signal ~send_label ~disabled_signal ~attachment_disabled
+    ~missing_assets ~caret ~on_caret ~on_input ~on_send =
   custom (fun context parent ->
+    let tr value = View_base.tr (Signal.sample model_source) value in
     let pick = function Model.ChooseAttachment kind -> send (Model.ChooseBotAttachment kind) | _ -> false in
-    let attachment_button = composer_attachment_control ~audio:false ~width:44
+    let attachment_button = composer_attachment_control ~audio:false ~width:44 ~disabled_signal:attachment_disabled
       ~foreground:(composer_action_foreground context) ~identifier:"bots.add-attachment" model_source context pick in
-    let remove = function Model.RemoveComposerAsset uuid -> send (Model.BotsAction (Bot_chat.Remove_attachment uuid))
-      | _ -> false in
-    let attachments = keyed ~source:assets ~key:View_base.composer_asset_identifier ~cmp:String.compare
-        ~mount:(fun asset -> composer_asset_view model_source context asset remove) in
+    let attachment_cards = keyed ~source:assets ~key:View_base.composer_asset_identifier ~cmp:String.compare
+      ~mount:(fun asset ->
+        let asset = Signal.sample asset in
+        let id = asset.Bot_chat.uuid in
+        let title = View_base.composer_asset_title asset and path = View_base.composer_asset_path asset in
+        let missing = Signal.map (List.mem id) missing_assets |> Signal.cutoff Bool.equal in
+        let image = View_base.composer_asset_is_image context asset in
+        let preview =
+          reactive (fun missing ->
+            if image && not missing then file_image ~path ~width:36 ~height:36 ~max_pixel_size:108
+              ~fit:`fill ~corner_radius:6 ~label:title []
+            else icon ~name:(`app "composer-file") ~width:20 ~height:20 ~foreground:"muted-foreground" []) missing in
+        let asset_label prefix =
+          View_base.tr_named (Signal.sample model_source) prefix title in
+        row ~gap:0 ~height:52 ~corner_radius:10 ~background:"secondary" ~cross:`center [
+          button ~text:"" ~width:120 ~min_height:44 ~variant:`ghost ~padding_horizontal:6
+            ~foreground:"bots-ink" ~label:(asset_label "Open attachment {1}") ~disabled_signal:missing
+            ~accessibility_identifier:("bots.draft-attachment." ^ id)
+            ~on_press:(fun () -> ignore (send (Model.ResolveAssetPreview (title, path)))) [
+            row ~gap:6 ~cross:`center [
+              preview;
+              column ~grow:1.0 ~cross:`stretch [
+                text ~value:title ~truncate:true ~font_size:"12" ~foreground:"bots-ink" [];
+                if_ ~test:missing (text ~value:(tr "Missing file") ~font_size:"11" ~foreground:"bots-warning" []);
+              ];
+            ];
+          ];
+          icon_button ~icon:(`app "toolbar-unselect") ~variant:`ghost ~width:44 ~height:44 ~padding:0
+            ~foreground:"bots-muted" ~label:(asset_label "Remove attachment {1}") ~accessibility_identifier:("bots.remove-attachment." ^ id)
+            ~on_press:(fun () -> ignore (send (Model.BotsAction (Bot_chat.Remove_attachment id)))) [];
+        ]) in
     composer_surface model_source ~placeholder:(Signal.sample placeholder)
       ~placeholder_signal:placeholder ~label ~actions:(attachment_button :: actions) ~text_signal ~text_revision ~autofocus_signal ~caret ~on_caret
-      ~attachments ~attachments_visible_signal:(Signal.map ((<>) []) assets)
+      ~attachments:attachment_cards ~attachments_visible_signal:(Signal.map ((<>) []) assets)
+      ~attachment_height:56 ~touch_size:44
       ~accessibility_identifier:"surface.bots.composer" ~field_identifier:"bots.composer"
       ~send_identifier:"bots.send" ~send_label_signal:send_label
-      ~send_disabled_signal:disabled_signal ~on_input ~on_send ~compact:true ()
+      ~send_disabled_signal:disabled_signal ~on_native_input:on_input
+      ~on_input:(fun draft -> on_input draft (String_kit.utf16_length draft)) ~on_send ~compact:true ()
     |> mount context ?parent)
 
 let collapsed_composer model_source (context : Lui_ui.ui_context) send : t =

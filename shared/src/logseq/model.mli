@@ -325,6 +325,7 @@ type composer_submission =
 
 type logseq_effect =
   | BotsEffect of int * string
+  | PersistBotDraftEffect of int * string * Yojson.Basic.t
   | BotsSyncEffect of int * Bot_store.sync
   | PresentAccountProfileEffect of int
   | PushPreferenceEffect of int * push_preferences

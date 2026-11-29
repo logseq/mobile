@@ -340,6 +340,7 @@ type composer_submission =
 
 type logseq_effect =
   | BotsEffect of int * string
+  | PersistBotDraftEffect of int * string * Yojson.Basic.t
   | BotsSyncEffect of int * Bot_store.sync
   | PresentAccountProfileEffect of int
   | PushPreferenceEffect of int * push_preferences
@@ -1110,7 +1111,7 @@ let effect_id eff =
   | CopyRuntimeLogEffect (id, _) -> id
   | ReportErrorEffect (id, _) -> id
   | SignInEffect (id, _) -> id
-  | BotsEffect (id, _) | BotsSyncEffect (id, _) -> id
+  | BotsEffect (id, _) | BotsSyncEffect (id, _) | PersistBotDraftEffect (id, _, _) -> id
   | SignOutEffect id -> id
 
 let effect_with_id effects target =
@@ -3164,8 +3165,11 @@ let rec update (current : logseq_model) action =
   | ChooseBotAttachment kind ->
     (match current.bots.page with
     | (Bot_chat.Main _ | Bot_chat.Thread _) as page
-      when current.destination = BotsDestination && List.mem kind ["camera"; "photos"; "files"] ->
-      enqueue_effect current (PresentBotAttachmentEffect
+      when current.destination = BotsDestination && not current.bots.composing
+        && List.mem kind ["camera"; "photos"; "files"] ->
+      if List.length (Bot_chat.attachments current.bots) >= Bot_chat.max_attachments then
+        update current (BotsAction Bot_chat.Attachment_limit)
+      else enqueue_effect current (PresentBotAttachmentEffect
         (current.next_effect_id, kind, Bot_chat.route page))
     | _ -> current)
   | ChooseAttachment kind ->
@@ -3531,8 +3535,35 @@ let rec update (current : logseq_model) action =
   | BotsAction action ->
     let bots, request = Bot_chat.update ?selected_graph:current.selected_graph_id current.bots action in
     let updated = {current with bots} in
-    Option.fold ~none:updated ~some:(fun payload ->
-      enqueue_effect updated (BotsEffect (updated.next_effect_id, payload))) request
+    let store_draft =
+      match action, current.bots.page with
+      | Bot_chat.Stage_attachment (route, _), _ -> Some route
+      | (Bot_chat.Draft _ | Bot_chat.Pick_agent |
+         Bot_chat.Select_agent _ | Bot_chat.Select_bot _ | Bot_chat.Remove_attachment _ |
+         Bot_chat.New_task | Bot_chat.Cancel_task | Bot_chat.Send), (Bot_chat.Main _ | Bot_chat.Thread _) ->
+        Some (Bot_chat.route current.bots.page)
+      | Bot_chat.Native_draft (_, offset), (Bot_chat.Main _ | Bot_chat.Thread _) when offset >= 0 ->
+        Some (Bot_chat.route current.bots.page)
+      | _ -> None in
+    let write = match store_draft with
+      | Some route ->
+        let before = Bot_chat.draft_snapshot current.bots route in
+        let after = Bot_chat.draft_snapshot bots route in
+        if before = after then None else Some (route, after)
+      | None -> None in
+    (match request, write with
+     | Some payload, Some (route, snapshot) when action = Bot_chat.Send ->
+       let command = Yojson.Basic.from_string payload in
+       let payload = Yojson.Basic.to_string (`Assoc (("composerDraft", snapshot) :: Bot_store.object_fields command)) in
+       let pending_effects = List.filter (function PersistBotDraftEffect (_, key, _) -> key <> route | _ -> true)
+         updated.pending_effects in
+       enqueue_effect {updated with pending_effects} (BotsEffect (updated.next_effect_id, payload))
+     | Some payload, _ -> enqueue_effect updated (BotsEffect (updated.next_effect_id, payload))
+     | None, Some (route, snapshot) ->
+       let pending_effects = List.filter (function PersistBotDraftEffect (_, key, _) -> key <> route | _ -> true)
+         updated.pending_effects in
+       enqueue_effect {updated with pending_effects} (PersistBotDraftEffect (updated.next_effect_id, route, snapshot))
+     | None, None -> updated)
   | ShowJournals | ShowTasks | ShowNotifications ->
     let destination = match action with ShowTasks -> TasksDestination
       | ShowNotifications -> NotificationsDestination | _ -> JournalsDestination in

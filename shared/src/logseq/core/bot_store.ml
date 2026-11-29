@@ -50,6 +50,8 @@ CREATE TABLE IF NOT EXISTS bot_failed_messages (
   scope TEXT NOT NULL, id TEXT NOT NULL, route TEXT NOT NULL, body TEXT NOT NULL,
   PRIMARY KEY(scope,id));
 CREATE INDEX IF NOT EXISTS bot_failures_route ON bot_failed_messages(scope,route);
+CREATE TABLE IF NOT EXISTS bot_composer_drafts (
+  scope TEXT NOT NULL, route TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(scope,route));
 |}
 
 let query db sql args collect =
@@ -92,7 +94,8 @@ let purge_bot db scope bot =
   let routes = [text scope; text ("/bots/" ^ bot); text ("/bots/" ^ bot ^ "/%")] in
   exec db "DELETE FROM bot_route_config WHERE scope=? AND (route=? OR route LIKE ?)" routes;
   exec db "DELETE FROM bot_message_sync WHERE scope=? AND (route=? OR route LIKE ?)" routes;
-  exec db "DELETE FROM bot_failed_messages WHERE scope=? AND (route=? OR route LIKE ?)" routes
+  exec db "DELETE FROM bot_failed_messages WHERE scope=? AND (route=? OR route LIKE ?)" routes;
+  exec db "DELETE FROM bot_composer_drafts WHERE scope=? AND (route=? OR route LIKE ?)" routes
 
 let store_rows db scope view =
   let save_one name save = match field name view with
@@ -219,6 +222,25 @@ let queued_messages db scope route metadata =
       "attachments", `List (List.map (fun file -> `Assoc ["name", field "name" file])
         (list "attachments" request))])
 
+let save_draft db scope route = function
+  | `Null -> exec db "DELETE FROM bot_composer_drafts WHERE scope=? AND route=?" [text scope; text route]
+  | `Assoc _ as value ->
+    exec db "INSERT INTO bot_composer_drafts VALUES(?,?,?) ON CONFLICT(scope,route) DO UPDATE SET value=excluded.value WHERE bot_composer_drafts.value<>excluded.value"
+      [text scope; text route; text (to_json value)]
+  | _ -> ()
+
+let read_draft db scope route =
+  let stored = first (json_rows db "SELECT value FROM bot_composer_drafts WHERE scope=? AND route=?"
+    [text scope; text route]) in
+  match stored with
+  | `Assoc fields ->
+    let files = list "files" stored |> List.map (fun file ->
+      let path = string "localPath" file in
+      let missing = try (Unix.stat path).st_kind <> Unix.S_REG with Unix.Unix_error _ -> true in
+      if missing then `Assoc (("missing", `Bool true) :: object_fields file) else file) in
+    `Assoc (("files", `List files) :: List.remove_assoc "files" fields)
+  | _ -> `Null
+
 let read db scope route destination before ~allow_history =
   let row = json_rows db in
   let metadata = route_config db scope route in
@@ -277,6 +299,9 @@ let read db scope route destination before ~allow_history =
     | Index -> false
     | Main _ -> List.assoc_opt "bot" state = Some `Null
     | Thread _ -> List.assoc_opt "session" state = Some `Null in
+  let state = match destination, before with
+    | (Main _ | Thread _), None -> ("composerDraft", read_draft db scope route) :: state
+    | _ -> state in
   `Assoc (["route", `String route; "older", `Bool (before <> None); "unavailable", `Bool unavailable; "pendingControls", `List pending_controls]
     @ state @ List.filter (fun (key, _) -> not (List.mem key ["botOrder"; "sessionSnapshot"; "unavailable"])) metadata)
 
@@ -303,6 +328,10 @@ let run ?account db ~config ~fresh_id command =
   let method_ = string "method" command in
   match scope ?account config, parse_route route with
   | None, _ -> Error "Sign in to open Bots"
+  | Some scope, Some (Main _ | Thread _) when method_ = "DRAFT" && path = route ->
+    Sqlite.execute db schema;
+    save_draft db scope route (field "body" command);
+    Ok (`Assoc [])
   | Some scope, Some destination when method_ = "GET" || (method_ = "DISCARD" && valid_write destination "POST" path && String.ends_with ~suffix:"/messages" path) || valid_write destination method_ path ->
     Sqlite.execute db schema;
     if method_ <> "GET" then (
@@ -311,6 +340,8 @@ let run ?account db ~config ~fresh_id command =
         | `String id when Ref_text.is_uuid id -> id | _ -> fresh_id () in
       let data = to_json (`Assoc (("id", `String id) :: List.remove_assoc "id" (object_fields supplied))) in
       Sqlite.transaction db (fun () ->
+        if String.ends_with ~suffix:"/messages" path then
+          Option.iter (save_draft db scope route) (List.assoc_opt "composerDraft" (object_fields command));
         List.iter (fun key -> match field key supplied with
           | `String failure when Ref_text.is_uuid failure ->
             exec db "DELETE FROM bot_failed_messages WHERE scope=? AND route=? AND id=?"
@@ -444,7 +475,8 @@ let sync db ~(config : Api.api_config) scope reason ~changed =
          let args = [text scope; text thread] in
          exec db "DELETE FROM sessions WHERE scope=? AND id=?" args;
          exec db "DELETE FROM messages WHERE scope=? AND thread=?" args;
-         exec db "DELETE FROM bot_message_sync WHERE scope=? AND route=?" [text scope; text route]
+         exec db "DELETE FROM bot_message_sync WHERE scope=? AND route=?" [text scope; text route];
+         exec db "DELETE FROM bot_composer_drafts WHERE scope=? AND route=?" [text scope; text route]
        | _ -> ());
       exec db "DELETE FROM bot_route_config WHERE scope=? AND route=?" [text scope; text route]);
     changed route in

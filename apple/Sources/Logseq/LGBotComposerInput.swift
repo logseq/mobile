@@ -8,7 +8,7 @@ struct LGBotComposerInput: View {
     static func register(in registry: LUIAppleExtensionRegistry) throws {
         try registry.register(LUIAppleExtension(
             identifier: "native-bot-composer",
-            fingerprint: "lui-extension-v1|19:native-bot-composer|profiles:android/kotlin,ios/swiftui|standard-children:0|children:|properties:11:placeholder:string:required:none,13:focus-request:bool:required:none,13:text-revision:int:required:none,4:text:string:required:none,5:caret:int:required:none,5:label:string:required:none|events:5:caret[6:offset:int:required],6:change[5:value:string:required]",
+            fingerprint: "lui-extension-v1|19:native-bot-composer|profiles:android/kotlin,ios/swiftui|standard-children:0|children:|properties:11:placeholder:string:required:none,13:focus-request:bool:required:none,13:text-revision:int:required:none,4:text:string:required:none,5:caret:int:required:none,5:label:string:required:none|events:5:caret[6:offset:int:required],6:change[5:value:string:required,6:offset:int:required]",
             properties: [
                 .init(name: "text", kind: .string, isRequired: true),
                 .init(name: "caret", kind: .int, isRequired: true),
@@ -18,7 +18,10 @@ struct LGBotComposerInput: View {
                 .init(name: "label", kind: .string, isRequired: true),
             ],
             events: [
-                .init(name: "change", fields: [.init(name: "value", kind: .string, isRequired: true)]),
+                .init(name: "change", fields: [
+                    .init(name: "value", kind: .string, isRequired: true),
+                    .init(name: "offset", kind: .int, isRequired: true),
+                ]),
                 .init(name: "caret", fields: [.init(name: "offset", kind: .int, isRequired: true)]),
             ]
         ) { context in
@@ -56,11 +59,18 @@ struct LGBotComposerInput: View {
                     .allowsHitTesting(false)
             }
             LGBotTextView(
-                text: binding,
+                text: text,
                 revision: revision,
                 caret: caretOffset,
                 focusRequest: focusRequest,
                 label: stringProperty("label"),
+                onInput: { value, offset in
+                    guard context.isUserInteractionEnabled else { return }
+                    text = value
+                    awaitingEcho = true
+                    selectionOffset = offset >= 0 ? offset : nil
+                    try? context.emit(name: "change", values: ["value": .string(value), "offset": .int(offset)])
+                },
                 onCaret: { offset in
                     guard offset != selectionOffset else { return }
                     selectionOffset = offset
@@ -87,33 +97,28 @@ struct LGBotComposerInput: View {
         return text.utf16.count
     }
 
-    private var binding: Binding<String> {
-        Binding(get: { text }, set: { next in
-            guard next != text, context.isUserInteractionEnabled else { return }
-            text = next
-            awaitingEcho = true
-            try? context.emit(name: "change", values: ["value": .string(next)])
-        })
-    }
-
     private func stringProperty(_ name: String) -> String {
         guard case let .string(value) = context.property(name) else { return "" }
         return value
     }
 }
 private struct LGBotTextView: UIViewRepresentable {
-    @Binding var text: String
+    let text: String
     let revision: Int
     let caret: Int
     let focusRequest: Bool
     let label: String
+    let onInput: (String, Int) -> Void
     let onCaret: (Int) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
-    func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
+    func makeUIView(context: Context) -> TextView {
+        let view = TextView()
         view.delegate = context.coordinator
+        view.onMarkedTextChange = { [weak coordinator = context.coordinator] view in
+            coordinator?.reportInput(view)
+        }
         view.font = .preferredFont(forTextStyle: .body)
         view.adjustsFontForContentSizeCategory = true
         view.backgroundColor = .clear
@@ -125,18 +130,19 @@ private struct LGBotTextView: UIViewRepresentable {
         return view
     }
 
-    func updateUIView(_ view: UITextView, context: Context) {
+    func updateUIView(_ view: TextView, context: Context) {
         let coordinator = context.coordinator
         coordinator.editor = self
         view.accessibilityLabel = label
         let revisionChanged = coordinator.revision != revision
-        if view.text != text || revisionChanged {
+        if revisionChanged || (view.markedTextRange == nil && view.text != text) {
             coordinator.applying = true
             if view.text != text { view.text = text }
             let position = min(max(caret, 0), text.utf16.count)
             view.selectedRange = NSRange(location: position, length: 0)
             coordinator.applying = false
             coordinator.revision = revision
+            coordinator.lastText = text
             view.invalidateIntrinsicContentSize()
         }
         if focusRequest != coordinator.focusRequest {
@@ -145,11 +151,30 @@ private struct LGBotTextView: UIViewRepresentable {
         }
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextView, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: TextView, context: Context) -> CGSize? {
         guard let width = proposal.width, width > 0 else { return nil }
         let maximum = 6 * (uiView.font?.lineHeight ?? 20) + uiView.textContainerInset.top + uiView.textContainerInset.bottom
         let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
         return CGSize(width: width, height: max(36, min(size.height, maximum)))
+    }
+
+    final class TextView: UITextView {
+        var onMarkedTextChange: ((UITextView) -> Void)?
+        private(set) var updatingMarkedText = false
+
+        override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+            updatingMarkedText = true
+            super.setMarkedText(markedText, selectedRange: selectedRange)
+            updatingMarkedText = false
+            onMarkedTextChange?(self)
+        }
+
+        override func unmarkText() {
+            updatingMarkedText = true
+            super.unmarkText()
+            updatingMarkedText = false
+            onMarkedTextChange?(self)
+        }
     }
 
     final class Coordinator: NSObject, UITextViewDelegate {
@@ -157,21 +182,31 @@ private struct LGBotTextView: UIViewRepresentable {
         var revision: Int?
         var focusRequest = false
         var applying = false
+        var lastText = ""
+        private var composing = false
 
         init(_ editor: LGBotTextView) { self.editor = editor }
 
-        func textViewDidChange(_ view: UITextView) {
-            guard !applying else { return }
-            editor.text = view.text
-            editor.onCaret(view.selectedRange.location)
-            view.invalidateIntrinsicContentSize()
+        func reportInput(_ view: UITextView) {
+            guard !applying, (view as? TextView)?.updatingMarkedText != true else { return }
+            let marked = view.markedTextRange != nil
+            let value = view.text ?? ""
+            let offset = view.selectedRange.location
+            if value != lastText || composing != marked {
+                lastText = value
+                composing = marked
+                editor.onInput(value, marked ? -1 : offset)
+                view.invalidateIntrinsicContentSize()
+            } else if !marked {
+                editor.onCaret(offset)
+            }
         }
 
-        func textViewDidChangeSelection(_ view: UITextView) {
-            guard !applying else { return }
-            editor.onCaret(view.selectedRange.location)
-        }
+        func textViewDidChange(_ view: UITextView) { reportInput(view) }
+        func textViewDidChangeSelection(_ view: UITextView) { reportInput(view) }
+        func textViewDidEndEditing(_ view: UITextView) { reportInput(view) }
     }
+
 }
 
 @MainActor
