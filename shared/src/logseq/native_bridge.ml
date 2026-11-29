@@ -243,6 +243,7 @@ let apply_host_update kind payload =
     (try flush_action (Model.BotsAction (Bot_chat.Preview (Yojson.Basic.from_string payload)))
      with Yojson.Json_error _ -> take_patch ())
   else if kind = "bots-thread-opened" then flush_action (Model.SyncBots (Bot_store.Open_thread payload))
+  else if kind = "bots-time-zone" then flush_action (Model.BotsAction (Bot_chat.Time_zone payload))
   else if kind = "bots-sync-progress" then flush_action (Model.BotsSyncProgress payload)
   else if kind = "bots-foreground-tick" then
     (match Model.visible_devin_thread (App.model (app ())) with
@@ -434,6 +435,11 @@ let encode_effect ?(model : Model.logseq_model option) (eff : Model.logseq_effec
       | Bot_store.Open_thread route -> ["route", `String route; "openThread", `Bool true]
       | Bot_store.Foreground route -> ["route", `String route; "follow", `Bool true]
       | Bot_store.Agents route -> ["route", `String route; "agents", `Bool true]
+      | Bot_store.Session_page (route, needs, query, cursor) ->
+        ["route", `String route; "sessionQuery", `String query; "sessionNeeds", `Bool needs;
+          "cursor", Option.fold ~none:`Null ~some:(fun id -> `String id) cursor]
+      | Bot_store.Attachment (route, id, name) ->
+        ["route", `String route; "attachmentId", `String id; "attachmentName", `String name]
       | Bot_store.Changed (bot, thread) ->
         ["botId", `String bot; "sessionId", Option.fold ~none:`Null ~some:(fun id -> `String id) thread]
       | Bot_store.History (route, cursor) -> ["route", `String route; "before", Bot_store.seq_json cursor] in
@@ -779,6 +785,10 @@ let extension_event node identifier name text value =
     | _, "backspace" ->
       [ "title", StringValue text; "selection-length", IntValue value ]
     | _, "caret-change" -> [ "caret-utf16-offset", IntValue value ]
+    | "native-bot-composer", "caret" ->
+      ["offset", IntValue (Option.value ~default:0 (int_of_string_opt text))]
+    | "bot-time-picker", "choose" ->
+      ["hour", IntValue (Option.value ~default:0 (int_of_string_opt text)); "minute", IntValue value]
     | ("native-bot-composer" | "native-property-date"), "change"
     | "native-task-date-sheet", ("choose" | "submit") -> ["value", StringValue text]
     | _, "query-changed" -> [ "query", StringValue text ]

@@ -240,6 +240,7 @@ internal class LogseqRuntime(
                         )
                     }
                     val root = bridge.initialize(authenticationCode = authenticationCode)
+                    deliverPatch(bridge.applyHostUpdate("bots-time-zone", java.time.ZoneId.systemDefault().id))
                     for (update in savedStorage.startupHostUpdates) {
                         deliverPatch(bridge.applyHostUpdate(update.kind, update.payload))
                     }

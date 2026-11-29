@@ -680,6 +680,7 @@ type logseq_action =
   | SelectTasks
   | ShowNotifications
   | ShowBots
+  | OpenBotAttachment of string * string
   | ChooseBotAttachment of string
   | BotsAction of Bot_chat.action
   | SyncBots of Bot_store.sync
@@ -3105,7 +3106,7 @@ let rec update (current : logseq_model) action =
        let saved = match eff with
          | BotsEffect (_, payload) when succeeded ->
            let command = Yojson.Basic.from_string payload in
-           if Bot_store.string "method" command = "GET" then saved else
+           if List.mem (Bot_store.string "method" command) ["GET"; "DISCARD"] then saved else
              let route = Bot_store.string "route" command in
              let reason = match Bot_store.parse_route route with
                | Some (Bot_store.Main bot) -> Bot_store.Changed (bot, None)
@@ -3125,10 +3126,17 @@ let rec update (current : logseq_model) action =
              | _ -> reports in
            let bots = List.fold_left (fun bots report -> Bot_chat.receive bots report) saved.bots reports in
            let saved = {saved with bots} in
+           let saved = match reason with
+             | Bot_store.Attachment (target, _, _) when saved.destination = BotsDestination && target = route ->
+               List.fold_left (fun model report ->
+                 let path = Bot_store.string "attachmentPath" report in
+                 if path = "" then model else update model (ResolveAssetPreview
+                   (Bot_store.string "attachmentName" report, path))) saved reports
+             | _ -> saved in
            let saved =
              if saved.destination <> BotsDestination then saved else
              match reason with
-             | Bot_store.Foreground _ | Bot_store.Agents _ -> saved
+             | Bot_store.Foreground _ | Bot_store.Agents _ | Bot_store.Session_page _ | Bot_store.Attachment _ -> saved
              | Bot_store.History (target, cursor) when target = route ->
                update saved (BotsAction (Bot_chat.Reload (Some cursor)))
              | _ -> update saved (BotsAction (Bot_chat.Reload None)) in
@@ -3150,6 +3158,9 @@ let rec update (current : logseq_model) action =
     { current with attachment_picker_open = true }
   | CloseAttachmentPicker ->
     { current with attachment_picker_open = false }
+  | OpenBotAttachment (id, name) ->
+    let route = Bot_chat.route current.bots.page in
+    update current (SyncBots (Bot_store.Attachment (route, id, name)))
   | ChooseBotAttachment kind ->
     (match current.bots.page with
     | (Bot_chat.Main _ | Bot_chat.Thread _) as page
@@ -3469,14 +3480,15 @@ let rec update (current : logseq_model) action =
     (match active with
     | None -> enqueue_effect current (BotsSyncEffect (current.next_effect_id, reason))
     | Some _ when (match reason with Bot_store.Foreground _ -> true | _ -> false) -> current
-    | Some ((Bot_store.History _ | Bot_store.Agents _ | Bot_store.Open_thread _) as job) when job = reason -> current
+    | Some ((Bot_store.History _ | Bot_store.Agents _ | Bot_store.Open_thread _ | Bot_store.Session_page _ | Bot_store.Attachment _) as job) when job = reason -> current
     | Some _ ->
       let queue = current.bots.sync_queue in
       let queue =
         if List.mem reason queue then queue
         else match reason with
           | Bot_store.History _ -> reason :: queue
-          | Bot_store.Agents _ | Bot_store.Open_thread _ -> reason :: queue
+          | Bot_store.Agents _ | Bot_store.Open_thread _ | Bot_store.Attachment _ -> reason :: queue
+          | Bot_store.Session_page _ -> reason :: List.filter (function Bot_store.Session_page _ -> false | _ -> true) queue
           | Bot_store.Account ->
             List.filter (function Bot_store.Changed (_, None) -> false | _ -> true) queue @ [reason]
           | Bot_store.Changed (_, None) when List.mem Bot_store.Account queue -> queue
@@ -3502,6 +3514,20 @@ let rec update (current : logseq_model) action =
      | Some cursor when route = Bot_chat.route bots.page ->
        update updated (SyncBots (Bot_store.History (route, cursor)))
      | _ -> updated)
+  | BotsAction (Bot_chat.Search_sessions append as action) ->
+    (match current.bots.page with
+     | Bot_chat.Sessions (_, needs) ->
+       let bots, _ = Bot_chat.update current.bots action in
+       let query = String.trim bots.sessions_query in
+       let cursor = match append, bots.sessions_result with
+         | true, Some (key, filter, rows, _) when key = query && filter = needs ->
+           List.nth_opt (List.rev rows) 0 |> Option.map (Bot_store.string "id")
+         | true, _ ->
+           Bot_store.list "sessions" bots.view |> List.rev |> List.find_map (fun row ->
+             let id = Bot_store.string "id" row in if Ref_text.is_uuid id then Some id else None)
+         | _ -> None in
+       update {current with bots} (SyncBots (Bot_store.Session_page (Bot_chat.route bots.page, needs, query, cursor)))
+     | _ -> current)
   | BotsAction action ->
     let bots, request = Bot_chat.update ?selected_graph:current.selected_graph_id current.bots action in
     let updated = {current with bots} in
@@ -3656,7 +3682,7 @@ let rec update (current : logseq_model) action =
           current with
           authentication_state = state;
           authentication_error = error;
-          bots = (if state = "signedOut" then Bot_chat.empty else current.bots);
+          bots = (if state = "signedOut" then {Bot_chat.empty with time_zone = current.bots.time_zone} else current.bots);
         }
     else current
   | SignIn ->
@@ -3679,7 +3705,7 @@ let rec update (current : logseq_model) action =
       auto_correction = settings.auto_correction;
       base_url = settings.base_url;
       base_url_draft = settings.base_url;
-      bots = (if current.base_url = settings.base_url then current.bots else Bot_chat.empty);
+      bots = (if current.base_url = settings.base_url then current.bots else {Bot_chat.empty with time_zone = current.bots.time_zone});
       version = settings.version;
       revision = settings.revision;
     }
@@ -3846,7 +3872,7 @@ let rec update (current : logseq_model) action =
           current with
           base_url;
           base_url_draft = base_url;
-          bots = (if current.base_url = base_url then current.bots else Bot_chat.empty);
+          bots = (if current.base_url = base_url then current.bots else {Bot_chat.empty with time_zone = current.bots.time_zone});
         }
       in
       let id = applied.next_effect_id in

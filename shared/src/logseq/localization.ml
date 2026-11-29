@@ -6552,7 +6552,28 @@ let capture_dictionaries = [
   ]);
   ("zh-CN", [
     ("Agents", "执行 Agent");
+    ("New task", "新建任务");
+    ("Describe the task", "描述任务");
+    ("Start fresh", "开启新上下文");
+    ("Add automation", "添加自动化");
+    ("Choose an available Default Agent to chat with this Bot.", "请先为此 Bot 选择一个可用的默认 Agent。");
     ("Jump to latest", "回到最新消息");
+    ("Sending…", "正在发送…");
+    ("Editing failed message", "正在编辑发送失败的消息");
+    ("Task queued", "任务已排队");
+    ("Choose Agent", "选择 Agent");
+    ("Choose an Agent to send a message.", "请先选择一个 Agent。");
+    ("Include a weekday, a valid time and the task for this automation.", "请为自动化提供星期、有效时间和任务内容。");
+    ("Invalid automation time zone or occurrence", "时区无效，或无法计算下次执行时间。");
+    ("Graph member", "Graph 成员");
+    ("Open attachment {1}", "打开附件 {1}");
+    ("Could not open this attachment.", "无法打开此附件。");
+    ("Attachment is unavailable", "无法访问此附件");
+    ("Search all", "搜索全部");
+    ("Load more", "加载更多");
+    ("Edit Automation", "编辑自动化");
+    ("Next run", "下次执行");
+    ("Saving…", "正在保存…");
     ("Waiting for reply…", "正在等待回复…");
     ("Thinking…", "正在思考…");
     ("Running a tool…", "正在运行工具…");

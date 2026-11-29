@@ -17,9 +17,10 @@ final class LGBotDirect {
         let sessionId: String
         let runId: String
         let ticket: String
+        let conversation: Bool?
 
         var botRoute: String { "/bots/" + botId }
-        var threadRoute: String { botRoute + "/sessions/" + sessionId }
+        var destination: String { conversation == true ? botRoute : botRoute + "/sessions/" + sessionId }
 
         var url: URL? {
             guard var parts = URLComponents(string: origin), parts.scheme == "https",
@@ -60,17 +61,17 @@ final class LGBotDirect {
 
     func updateRoute(_ next: String) -> Bool {
         guard next != route else { return false }
-        let keep = offer?.threadRoute == next
+        let keep = offer?.destination == next
         route = next
         if !keep { close() }
         lastAttempt = nil
-        return next.contains("/sessions/")
+        return next.hasPrefix("/bots/")
     }
 
     func connect(_ body: String, deliver: @escaping @MainActor (String) async -> Void) {
         guard foreground, body.contains("\"direct\""),
               let next = (try? JSONDecoder().decode(Envelope.self, from: Data(body.utf8)))?.direct,
-              next.botRoute == route || next.threadRoute == route,
+              next.botRoute == route || next.destination == route,
               offer?.runId != next.runId, let url = next.url,
               (1...600).contains(next.ticket.count) else { return }
         if let lastAttempt, lastAttempt.runId == next.runId, Date().timeIntervalSince(lastAttempt.time) < 10 {

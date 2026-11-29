@@ -115,6 +115,7 @@ fun logseqExtensionRegistry(
     registerNodeIcon()
     registerProperties()
     registerTaskDateSheet()
+    registerBotControls()
     registerReactionSearchInput()
     registerFilterSearchField()
     registerComposerTaskToggle()

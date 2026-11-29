@@ -665,6 +665,7 @@ type logseq_action =
   | SelectTasks
   | ShowNotifications
   | ShowBots
+  | OpenBotAttachment of string * string
   | ChooseBotAttachment of string
   | BotsAction of Bot_chat.action
   | SyncBots of Bot_store.sync

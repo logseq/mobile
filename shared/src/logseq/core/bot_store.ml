@@ -15,6 +15,16 @@ let seq name json = match field name json with
 
 let seq_json seq = `String (Int64.to_string seq)
 
+let decode_attachment hex =
+  let digit = function
+    | '0' .. '9' as c -> Char.code c - Char.code '0'
+    | 'a' .. 'f' as c -> Char.code c - Char.code 'a' + 10
+    | _ -> invalid_arg "Invalid attachment payload" in
+  if hex = "" || String.length hex mod 2 <> 0 || String.length hex > 20 * 1024 * 1024 then
+    invalid_arg "Invalid attachment size";
+  String.init (String.length hex / 2) (fun i ->
+    Char.chr ((digit hex.[2 * i] lsl 4) lor digit hex.[2 * i + 1]))
+
 let object_fields = function `Assoc fields -> fields | _ -> []
 
 let schema = {|
@@ -36,6 +46,10 @@ CREATE TABLE IF NOT EXISTS bot_message_sync (
 CREATE TABLE IF NOT EXISTS bot_outbox (
   scope TEXT NOT NULL, id TEXT NOT NULL, method TEXT NOT NULL, path TEXT NOT NULL,
   body TEXT NOT NULL, PRIMARY KEY(scope,id));
+CREATE TABLE IF NOT EXISTS bot_failed_messages (
+  scope TEXT NOT NULL, id TEXT NOT NULL, route TEXT NOT NULL, body TEXT NOT NULL,
+  PRIMARY KEY(scope,id));
+CREATE INDEX IF NOT EXISTS bot_failures_route ON bot_failed_messages(scope,route);
 |}
 
 let query db sql args collect =
@@ -77,7 +91,8 @@ let purge_bot db scope bot =
   exec db "DELETE FROM messages WHERE scope=? AND bot_id=?" args;
   let routes = [text scope; text ("/bots/" ^ bot); text ("/bots/" ^ bot ^ "/%")] in
   exec db "DELETE FROM bot_route_config WHERE scope=? AND (route=? OR route LIKE ?)" routes;
-  exec db "DELETE FROM bot_message_sync WHERE scope=? AND (route=? OR route LIKE ?)" routes
+  exec db "DELETE FROM bot_message_sync WHERE scope=? AND (route=? OR route LIKE ?)" routes;
+  exec db "DELETE FROM bot_failed_messages WHERE scope=? AND (route=? OR route LIKE ?)" routes
 
 let store_rows db scope view =
   let save_one name save = match field name view with
@@ -105,7 +120,8 @@ let pending db scope =
       Sqlite3.column_text stmt 2, Sqlite3.column_text stmt 3)
 
 type sync = Account | Changed of string * string option | History of string * int64 | Foreground of string | Open_thread of string
-  | Agents of string
+  | Agents of string | Session_page of string * bool * string * string option
+  | Attachment of string * string * string
 
 type route = Index | Main of string | Thread of string * string
 
@@ -219,7 +235,9 @@ let read db scope route destination before ~allow_history =
       | _ -> [] in
     let more = List.length rows > 40 || (more_remote && (saved <> None || rows <> [] || before <> None)) in
     ["messages", `List (rows |> List.take 40 |> List.rev); "more", `Bool more;
-      "pending", `List (queued_messages db scope route metadata)] @ history in
+      "pending", `List (queued_messages db scope route metadata);
+      "failedMessages", `List (row "SELECT body FROM bot_failed_messages WHERE scope=? AND route=? ORDER BY rowid"
+        [text scope; text route])] @ history in
   let find_bot id =
     match row "SELECT value FROM bots WHERE scope=? AND id=?" [text scope; text id] with
     | [] -> pending_bots db scope |> List.find_opt (fun bot -> string "id" bot = id)
@@ -249,7 +267,8 @@ let read db scope route destination before ~allow_history =
   let pending_controls = match destination with
     | Index -> []
     | Main _ ->
-      query db "SELECT path FROM bot_outbox WHERE scope=? AND path LIKE ?" [text scope; text (route ^ "/automations/%")]
+      query db "SELECT path FROM bot_outbox WHERE scope=? AND (path=? OR path LIKE ? OR path LIKE ?)"
+        [text scope; text (route ^ "/automations"); text (route ^ "/automations/%"); text (route ^ "/conversation/%")]
         (fun stmt -> `String (Sqlite3.column_text stmt 0))
     | Thread _ ->
       query db "SELECT path FROM bot_outbox WHERE scope=? AND path=?" [text scope; text (route ^ "/approval")]
@@ -266,6 +285,7 @@ let valid_write destination method_ path =
   | Index, "POST" -> path = "/bots"
   | Main bot, "POST" ->
     path = bot_path bot ^ "/messages" || path = bot_path bot ^ "/automations" ||
+    path = bot_path bot ^ "/conversation/reset" || path = bot_path bot ^ "/conversation/approval" ||
     (match String.split_on_char '/' path with
      | [""; "bots"; id; "automations"; rule; "run"] -> id = bot && Ref_text.is_uuid rule
      | _ -> false)
@@ -283,15 +303,22 @@ let run ?account db ~config ~fresh_id command =
   let method_ = string "method" command in
   match scope ?account config, parse_route route with
   | None, _ -> Error "Sign in to open Bots"
-  | Some scope, Some destination when method_ = "GET" || valid_write destination method_ path ->
+  | Some scope, Some destination when method_ = "GET" || (method_ = "DISCARD" && valid_write destination "POST" path && String.ends_with ~suffix:"/messages" path) || valid_write destination method_ path ->
     Sqlite.execute db schema;
     if method_ <> "GET" then (
       let supplied = field "body" command in
       let id = match field "id" supplied with
         | `String id when Ref_text.is_uuid id -> id | _ -> fresh_id () in
       let data = to_json (`Assoc (("id", `String id) :: List.remove_assoc "id" (object_fields supplied))) in
-      exec db "INSERT INTO bot_outbox VALUES(?,?,?,?,?) ON CONFLICT(scope,id) DO NOTHING"
-        [text scope; text id; text method_; text path; text data]);
+      Sqlite.transaction db (fun () ->
+        List.iter (fun key -> match field key supplied with
+          | `String failure when Ref_text.is_uuid failure ->
+            exec db "DELETE FROM bot_failed_messages WHERE scope=? AND route=? AND id=?"
+              [text scope; text route; text failure]
+          | _ -> ()) ["discardFailure"; "retryFailure"];
+        if method_ <> "DISCARD" then
+          exec db "INSERT INTO bot_outbox VALUES(?,?,?,?,?) ON CONFLICT(scope,id) DO NOTHING"
+            [text scope; text id; text method_; text path; text data]));
     Ok (read db scope route destination (seq "before" command)
       ~allow_history:(field "historyFetched" command <> `Bool true))
   | _ -> Error "Invalid Bots request"
@@ -325,6 +352,9 @@ let sync db ~(config : Api.api_config) scope reason ~changed =
   let report route feedback rejected =
     reports := `Assoc ["route", `String route; "feedback", `String feedback;
       "rejected", `List rejected] :: !reports in
+  let save_report route id error =
+    reports := `Assoc ["route", `String route; "automationSave", `String id;
+      "automationError", error] :: !reports in
   let route_for_write path =
     match String.split_on_char '/' path with
     | [""; "bots"; bot; "sessions"; thread; ("messages" | "approval")] -> thread_path bot thread
@@ -354,9 +384,12 @@ let sync db ~(config : Api.api_config) scope reason ~changed =
     | (id, method_, path, raw) :: rest ->
       let route = route_for_write path in
       let request = J.from_string raw in
+      let automation = String.starts_with ~prefix:(route ^ "/automations") path
+        && string "prompt" request <> "" in
       let settle = function
         | Ok result ->
           Sqlite.transaction db (fun () -> store_rows db scope result; forget id);
+          if automation then save_report route id `Null;
           Hashtbl.replace settled route ();
           (match parse_route route with
            | Some (Main bot | Thread (bot, _)) -> Hashtbl.replace dirty bot ()
@@ -367,9 +400,18 @@ let sync db ~(config : Api.api_config) scope reason ~changed =
           if Ref_text.is_uuid target then Hashtbl.replace dirty target ();
           flush rest
         | Error (permanent, message) ->
-          let rejected = if permanent && path = route ^ "/messages" then [request] else [] in
-          report route message rejected;
-          if permanent then (forget id; flush rest) else Done false in
+          let rejected = if permanent && path = route ^ "/messages" then
+            [`Assoc (("failure", `String message) :: List.remove_assoc "failure" (object_fields request))]
+            else [] in
+          if automation && permanent then save_report route id (`String message)
+          else report route (if rejected = [] then message else "") rejected;
+          if permanent then (
+            Sqlite.transaction db (fun () ->
+              List.iter (fun failure ->
+                exec db "INSERT OR REPLACE INTO bot_failed_messages VALUES(?,?,?,?)"
+                  [text scope; text id; text route; text (to_json failure)]) rejected;
+              forget id);
+            flush rest) else Done false in
       let send body = fetch method_ path (Some body) None (fun reply -> settle (response reply)) in
       (match list "attachments" request with
        | [] -> send raw
@@ -384,7 +426,7 @@ let sync db ~(config : Api.api_config) scope reason ~changed =
       store_rows db scope view;
       (* Bot detail has no activity preview. Keep the value from the index. *)
       let keys = ["agents"; "graphIds"; "shareableGraphs"; "canManage"; "participants";
-        "mentionableBots"; "automations"; "live"] in
+        "mentionableBots"; "automations"; "conversation"; "conversationRuns"; "live"; "attentionCount"] in
       let fields = List.filter (fun (key, _) -> List.mem key keys) (object_fields view) in
       let fields = match field "bots" view with
         | `List bots -> ("botOrder", `List (List.map (field "id") bots)) :: fields
@@ -481,6 +523,42 @@ let sync db ~(config : Api.api_config) scope reason ~changed =
            reports := `Assoc ["route", `String route;
              "agentRefreshError", `String "Could not refresh agents."] :: !reports);
         Done ())
+    | Session_page (route, needs, query, cursor) ->
+      let suffix = "?q=" ^ Api.url_encode query ^ (if needs then "&needs=1" else "") ^
+        Option.fold ~none:"" ~some:(fun id -> "&after=" ^ Api.url_encode id) cursor in
+      fetch "GET" (route ^ "/sessions" ^ suffix) None None (fun reply ->
+        let report values = reports := `Assoc (["route", `String route; "sessionQuery", `String query;
+          "sessionNeeds", `Bool needs; "sessionAppend", `Bool (cursor <> None)] @ values) :: !reports in
+        (match response reply with
+         | Ok result ->
+           let rows = list "sessions" result in
+           Sqlite.transaction db (fun () -> List.iter (save_session db scope) rows);
+           report ["sessionMatches", `List rows; "sessionHasMore", field "more" result]
+         | Error (_, message) -> report ["sessionSearchError", `String message]);
+        Done ())
+    | Attachment (route, id, name) ->
+      let destination = match parse_route route with
+        | Some (Main bot | Thread (bot, _)) -> Some (bot_path bot ^ "/uploads/" ^ id)
+        | _ -> None in
+      let publish fields = reports := `Assoc (("route", `String route) :: fields) :: !reports in
+      (match destination with
+       | Some path when Ref_text.is_uuid id ->
+         fetch "GET" path None None (fun reply ->
+           (match response reply with
+            | Ok result ->
+              let suffix = Filename.extension name in
+              let suffix = if String.length suffix <= 12 && String.for_all (fun c ->
+                c = '.' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) suffix
+                then suffix else "" in
+              (try
+                let payload = decode_attachment (string "payload" result) in
+                let path = Filename.temp_file "logseq-bot-file-" suffix in
+                Out_channel.with_open_bin path (fun output -> Out_channel.output_string output payload);
+                publish ["attachmentPath", `String path; "attachmentName", `String name]
+               with _ -> publish ["feedback", `String "Could not open this attachment."])
+            | Error (_, message) -> publish ["feedback", `String message]);
+           Done ())
+       | _ -> Done ())
     | Foreground route ->
       let* _ = refresh ~follow:true route in
       Done ()
@@ -506,7 +584,7 @@ let sync db ~(config : Api.api_config) scope reason ~changed =
                if id <> bot && (Hashtbl.mem dirty id || coverage db scope (bot_path id) = None)
                then Some (id, None) else None) in
              refresh_bots (if List.mem bot bots then (bot, thread) :: other_bots else other_bots)
-           | History _ | Foreground _ | Agents _ | Open_thread _ -> assert false)
+           | History _ | Foreground _ | Agents _ | Open_thread _ | Session_page _ | Attachment _ -> assert false)
         | _ -> Done ()) in
   let* () = work in
   let reports = Hashtbl.fold (fun route () reports ->

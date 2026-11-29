@@ -10,9 +10,9 @@ import java.net.URI
 import java.util.concurrent.TimeUnit
 
 internal class AndroidBotDirect(private val deliver: (String) -> Unit) {
-    private data class Offer(val bot: String, val thread: String, val run: String) {
+    private data class Offer(val bot: String, val thread: String, val run: String, val conversation: Boolean) {
         val botRoute = "/bots/$bot"
-        val threadRoute = "$botRoute/sessions/$thread"
+        val destination = if (conversation) botRoute else "$botRoute/sessions/$thread"
     }
 
     private val hostPattern = Regex("""(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2}ts\.net""")
@@ -37,16 +37,17 @@ internal class AndroidBotDirect(private val deliver: (String) -> Unit) {
     @Synchronized fun updateRoute(next: String): Boolean {
         if (next == route) return false
         route = next
-        if (offer?.threadRoute != next) close()
+        if (offer?.destination != next) close()
         lastRun = null
-        return next.contains("/sessions/")
+        return next.startsWith("/bots/")
     }
 
     @Synchronized fun connect(body: String) {
         if (!foreground || !body.contains("\"direct\"")) return
         val data = runCatching { JSONObject(body).optJSONObject("direct") }.getOrNull() ?: return
-        val next = Offer(data.optString("botId"), data.optString("sessionId"), data.optString("runId"))
-        if (next.botRoute != route && next.threadRoute != route || offer?.run == next.run) return
+        val next = Offer(data.optString("botId"), data.optString("sessionId"), data.optString("runId"),
+            data.optBoolean("conversation"))
+        if (next.botRoute != route && next.destination != route || offer?.run == next.run) return
         val now = android.os.SystemClock.elapsedRealtime()
         if (lastRun == next.run && now - lastAttempt < 10_000) return
         val url = runCatching { URI(data.optString("origin")) }.getOrNull() ?: return

@@ -3,6 +3,9 @@
 - Status · Accepted
 - Date · 2026-11-28
 
+[ADR 009](009-bot-conversations-and-task-sessions.md) updates how ordinary
+messages in a Bot's main conversation reach the Default Agent.
+
 ## Context
 
 People need to start and follow agent work from Logseq Mobile. A Bot is a

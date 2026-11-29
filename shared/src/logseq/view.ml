@@ -418,11 +418,19 @@ let extension_registry () =
        true [] [Lui_extension.property "kind" Lui_extension.StringScalar true None] []);
   Lui_extension.register_component registry (let open Lui_protocol in
     let open Lui_extension in
-    component "native-bot-composer" [profile IOS SwiftUIHost] false []
-      [property "text" StringScalar true None; property "text-revision" IntScalar true None;
+    component "native-bot-composer" [profile IOS SwiftUIHost; profile AndroidOS KotlinHost] false []
+      [property "caret" IntScalar true None; property "text" StringScalar true None; property "text-revision" IntScalar true None;
        property "focus-request" BoolScalar true None; property "placeholder" StringScalar true None;
        property "label" StringScalar true None]
-      [event "change" [event_field "value" StringScalar true]]);
+      [event "change" [event_field "value" StringScalar true]; event "caret" [event_field "offset" IntScalar true]]);
+  Lui_extension.register_component registry (let open Lui_protocol in
+    let open Lui_extension in
+    component "bot-time-picker" [profile IOS SwiftUIHost; profile AndroidOS KotlinHost] false []
+      [property "hour" IntScalar true None; property "minute" IntScalar true None;
+        property "label" StringScalar true None; property "disabled" BoolScalar true None;
+        property "weekday" IntScalar true None; property "zone" StringScalar true None;
+        property "preview-label" StringScalar true None]
+      [event "choose" [event_field "hour" IntScalar true; event_field "minute" IntScalar true]]);
   Lui_extension.register_component registry (pdf_workspace_schema ());
   Lui_extension.register_component registry (node_icon_schema ());
   Lui_extension.register_component registry (property_row_schema ());

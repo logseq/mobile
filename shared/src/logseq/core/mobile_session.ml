@@ -261,7 +261,7 @@ let bot_sync_response host db scope id changed direct_route step =
       match Bot_store.parse_route direct_route, request.method_ with
       | Some (Bot_store.Main _ | Bot_store.Thread _), "POST"
         when String.ends_with ~suffix:(direct_route ^ "/messages") url -> ["x-logseq-bot-direct", "1"]
-      | Some (Bot_store.Thread _), "GET" when String.ends_with ~suffix:direct_route url
+      | Some (Bot_store.Main _ | Bot_store.Thread _), "GET" when String.ends_with ~suffix:direct_route url
           && not (String.starts_with ~prefix:"before=" query) -> ["x-logseq-bot-direct", "1"]
       | _ -> [] in
     Rpc_wire.success (`Assoc ["changedRoutes", routes;
@@ -278,9 +278,16 @@ let start_bot_sync host session payload =
          let bot = Bot_store.string "botId" json and thread = Bot_store.string "sessionId" json in
          let route = Bot_store.string "route" json in
          match Bot_store.parse_route route, Bot_store.seq "before" json with
+         | Some (Bot_store.Main _), None when Bot_store.field "sessionQuery" json <> `Null ->
+           let cursor = Bot_store.string "cursor" json in
+           Bot_store.Session_page (route, Bot_store.field "sessionNeeds" json = `Bool true,
+             Bot_store.string "sessionQuery" json, if Ref_text.is_uuid cursor then Some cursor else None)
+         | Some (Bot_store.Main _ | Bot_store.Thread _), None
+             when Ref_text.is_uuid (Bot_store.string "attachmentId" json) ->
+           Bot_store.Attachment (route, Bot_store.string "attachmentId" json, Bot_store.string "attachmentName" json)
          | Some (Bot_store.Main _), None when Bot_store.field "agents" json = `Bool true ->
            Bot_store.Agents route
-         | Some (Bot_store.Thread _), None when Bot_store.field "openThread" json = `Bool true ->
+         | Some (Bot_store.Main _ | Bot_store.Thread _), None when Bot_store.field "openThread" json = `Bool true ->
            Bot_store.Open_thread route
          | Some (Bot_store.Thread _), None when Bot_store.field "follow" json = `Bool true ->
            Bot_store.Foreground route

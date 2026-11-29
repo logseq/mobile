@@ -168,7 +168,7 @@ let refresh_agents_preserves_the_bot_and_its_settings_draft () =
     check_eq ["devin"; "codex"] (Bot_chat.configured_agents updated);
     check_eq "Could not refresh agents." (Bot_store.string "agentRefreshError" updated.view)))
 
-let dispatch_requires_an_explicit_agent () =
+let main_chat_and_tasks_use_distinct_routes () =
   let send state draft =
     let drafted, _ = Bot_chat.update state (Bot_chat.Draft draft) in
     match snd (Bot_chat.update drafted Bot_chat.Send) with
@@ -177,12 +177,20 @@ let dispatch_requires_an_explicit_agent () =
   let main = open_bot () in
   let request = send main "Fix navigation" in
   check_eq `Null (Bot_store.field "agent" (Bot_store.field "body" request));
+  check_eq "conversation" (Bot_store.string "mode" (Bot_store.field "body" request));
   let unconfigured = Bot_store.field "body" (send main "@Pi Fix navigation") in
   check_eq `Null (Bot_store.field "agent" unconfigured);
   check_eq "@Pi Fix navigation" (Bot_store.string "body" unconfigured);
   let request = send main "@Pi triage; @codex Fix navigation" in
   check_eq "@Pi triage; Fix navigation" (Bot_store.string "body" (Bot_store.field "body" request));
   check_eq "codex" (Bot_store.string "agent" (Bot_store.field "body" request));
+  check_eq "task" (Bot_store.string "mode" (Bot_store.field "body" request));
+  let task, _ = Bot_chat.update main Bot_chat.New_task in
+  let task = Bot_chat.receive task (`Assoc ["route", `String route;
+    "bot", `Assoc ["id", `String bot_id; "default_agent", `String "codex"]]) in
+  let default_task = Bot_store.field "body" (send task "Run without an explicit mention") in
+  check_eq "task" (Bot_store.string "mode" default_task);
+  check_eq "codex" (Bot_store.string "agent" default_task);
   let workflow = Bot_store.field "body" (send main "@Codex @Devin @codex Review navigation") in
   check_eq [`String "codex"; `String "devin"] (Bot_store.list "agents" workflow);
   check_eq "Review navigation" (Bot_store.string "body" workflow);
@@ -381,17 +389,103 @@ let streaming_reply_stays_out_of_messages () =
   let late, _ = update finished (Preview sent) in
   check_eq `Null late.preview
 
+let main_previews_and_automation_controls () =
+  let open Bot_chat in
+  let main = open_bot () in
+  let route = route main.page in
+  let conversation = `Assoc ["id", `String message_id] in
+  let run state = `Assoc ["id", `String message_id; "state", `String state] in
+  let view = `Assoc ["route", `String route; "canManage", `Bool true;
+    "conversation", conversation; "conversationRuns", `List [run "working"]] in
+  let main = receive main view in
+  let event = `Assoc ["botId", `String bot_id; "runId", `String message_id; "conversation", `Bool true;
+    "agent", `String "codex"; "parts", `List [`String "First"; `String "Second"]; "revision", `Int 2] in
+  let streamed, _ = update main (Preview event) in
+  check_eq [(message_id, event)] streamed.conversation_previews;
+  check_eq [] (messages streamed);
+  let completed = receive streamed (`Assoc ["route", `String route; "conversationRuns", `List [run "done"]]) in
+  check_eq [] completed.conversation_previews;
+  check_eq [] (fst (update completed (Preview event))).conversation_previews;
+  let reset = snd (update main Start_fresh) |> Option.get |> Yojson.Basic.from_string in
+  check_eq (route ^ "/conversation/reset") (Bot_store.string "path" reset);
+  check_eq message_id (Bot_store.string "contextId" (Bot_store.field "body" reset));
+  let settings, _ = update main (Open (Settings bot_id)) in
+  let form, _ = update settings Add_automation in
+  check_eq (Automation bot_id) form.page;
+  check_eq (Some (Settings bot_id)) (parent_page form form.page);
+  check_eq "UTC" (Bot_store.string "timeZone" form.proposal)
+
+let rejected_send_survives_reopen_and_keeps_new_draft () =
+  let open Bot_chat in
+  let initial_draft, _ = update (open_bot ()) (Draft "First request") in
+  let sent, wire_command = update initial_draft Send in
+  let wire_command = Yojson.Basic.from_string (Option.get wire_command) in
+  let next, _ = update sent (Draft "Keep typing") in
+  let main_route = Bot_chat.route sent.page in
+  with_store (fun store ->
+    let request = Data.field "body" wire_command in
+    let error = "Choose an available Default Agent" in
+    let failure = with_db store (fun db ->
+      ignore (Bot_store.run db ~config ~fresh_id:(fun () -> message_id) wire_command);
+      let result = sync db config Data.Account (fun (request : Api.api_request) ->
+        if request.method_ = "POST" then Some (Api.response 409 (Data.to_json (`Assoc ["error", `String error])))
+        else None) in
+      Data.list "reports" result |> List.find (fun report -> Data.list "rejected" report <> [])) in
+    let failed = receive next failure in
+    check_eq "Keep typing" (Bot_chat.draft failed);
+    check_eq ["First request"] (List.map (Data.string "body") (messages failed));
+    let id = Data.string "id" request in
+    let editing = fst (update failed (Edit_failed id)) in
+    check_eq "First request" (Bot_chat.draft editing);
+    check_eq "Keep typing" (Bot_chat.draft (fst (update editing Cancel_failed_edit)));
+    let edited, edit = update (fst (update editing (Draft "Edited first request"))) Send in
+    let edited_request = Data.field "body" (Yojson.Basic.from_string (Option.get edit)) in
+    check_eq "Edited first request" (Data.string "body" edited_request);
+    check_eq id (Data.string "retryFailure" edited_request);
+    check_eq "Keep typing" (Bot_chat.draft edited);
+    with_db store (fun db ->
+      let cached = command db config main_route in
+      let id = Data.string "id" request in
+      check_eq [id] (List.map (Data.string "id") (Data.list "failedMessages" cached));
+      let retried, wire = update failed (Retry_failed id) in
+      check_eq "Keep typing" (Bot_chat.draft retried);
+      let wire = Yojson.Basic.from_string (Option.get wire) in
+      let cache = Bot_store.run db ~config ~fresh_id:(fun () -> message_id) wire |> Result.get_ok in
+      check_eq [] (Data.list "failedMessages" cache);
+      check_eq [id] (List.map (Data.string "id") (Data.list "pending" cache))))
+
+let automation_form_waits_for_confirmation () =
+  let open Bot_chat in
+  let state = open_bot () in
+  let main_route = Bot_chat.route state.page in
+  let state = receive state (`Assoc ["route", `String main_route; "canManage", `Bool true;
+      "bot", `Assoc ["id", `String bot_id; "default_agent", `String "codex"]]) in
+  let step state event = fst (update state event) in
+  let form = step (step (step state (Time_zone "Asia/Shanghai")) (Open (Settings bot_id))) Add_automation in
+  check_eq "Asia/Shanghai" (Data.string "timeZone" form.proposal);
+  let pending = step (step form (Rule_field ("prompt", `String "Summarize new issues"))) Save_automation in
+  check_eq (Automation bot_id) pending.page;
+  let report error = `Assoc ["route", `String main_route;
+    "automationSave", `String (Option.get pending.automation_save); "automationError", error] in
+  let invalid = receive pending (report (`String "Invalid time zone")) in
+  check_eq (Automation bot_id) invalid.page;
+  check_eq "Invalid time zone" invalid.automation_error;
+  check_eq (Settings bot_id) (receive pending (report `Null)).page
+
 let cases =
-  [case "offline send replays the same ID after reopening SQLite" offline_send_survives_reopen;
+  [case "a rejected send survives reopen and preserves the next draft" rejected_send_survives_reopen_and_keeps_new_draft;
+   case "automation creation keeps the draft until the server confirms" automation_form_waits_for_confirmation;
+   case "offline send replays the same ID after reopening SQLite" offline_send_survives_reopen;
    case "account sync fills unopened routes and keeps earlier messages in SQLite" account_sync_populates_unopened_routes;
    case "Bot, Session and thread navigation uses local data" navigation_uses_only_local_effects;
    case "manual Agent refresh reads one Bot without changing its settings draft" refresh_agents_preserves_the_bot_and_its_settings_draft;
    case "foreground sync follows only the open Devin thread" foreground_sync_only_follows_the_open_devin_thread;
-   case "dispatch uses an explicit Agent and thread replies use their session" dispatch_requires_an_explicit_agent;
+   case "plain chat, new tasks and thread replies use the intended routes" main_chat_and_tasks_use_distinct_routes;
    case "selecting an inline Agent replaces the query and preserves the rest of the draft" mentions_complete_inside_the_draft;
    case "handoffs and late attachment results stay in their own draft" bot_handoff_and_attachment_are_bound_to_the_draft;
    case "outgoing messages render immediately and reconcile with a stable ID" sending_is_visible_before_acknowledgement;
    case "streaming replies use transient state and late previews cannot replace a reply" streaming_reply_stays_out_of_messages;
+   case "main chat previews stay transient and settings can open the automation form" main_previews_and_automation_controls;
    case "session title search preserves the selected scope" sessions_filter_by_title_within_scope;
    case "Back preserves the loaded Bot views and earlier message rows" returning_reuses_the_loaded_bot_pages;
    case "creating a Bot binds it to the current Graph" bot_creation_uses_the_current_graph]

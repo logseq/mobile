@@ -60,11 +60,11 @@ internal fun extensionText(values: Map<String, Any?>): String {
     for (key in listOf("uuid", "title", "query", "value", "payload", "priority")) {
         (values[key] as? String)?.let { return it }
     }
-    return (values["offset"] as? Number)?.toLong()?.toString() ?: ""
+    return ((values["offset"] ?: values["hour"]) as? Number)?.toLong()?.toString() ?: ""
 }
 
 internal fun extensionValue(values: Map<String, Any?>): Long {
-    for (key in listOf("caret-utf16-offset", "selection-length", "count", "width", "index")) {
+    for (key in listOf("caret-utf16-offset", "selection-length", "count", "width", "index", "minute")) {
         (values[key] as? Number)?.let { return it.toLong() }
     }
     return when (values["placement"]) {

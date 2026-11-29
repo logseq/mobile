@@ -225,6 +225,7 @@ internal val logseqAppIcons: Map<String, ImageVector> = mapOf(
     "bots-sessions" to Icons.Outlined.List,
     "bots-next" to Icons.AutoMirrored.Filled.KeyboardArrowRight,
     "bots-history" to Icons.Outlined.History,
+    "bots-new-task" to Icons.Outlined.Edit,
     "bots-attention" to Icons.Outlined.WarningAmber,
     "bots-external" to Icons.AutoMirrored.Outlined.OpenInNew,
     "bots-pause" to Icons.Filled.Pause,

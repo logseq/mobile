@@ -508,6 +508,7 @@ public struct LogseqRootView : View {
                 kind: "settings",
                 payload: try Self.settingsHostPayload()
             )
+            try lgRuntime.applyHostUpdate(kind: "bots-time-zone", payload: TimeZone.current.identifier)
             let persistedDraft = UserDefaults.standard.string(
                 forKey: "logseq.composerDraft"
             ) ?? ""

@@ -82,6 +82,7 @@ enum LGIconPolicy {
             "bots-sessions": .systemName("list.bullet"),
             "bots-next": .systemName("chevron.forward"),
             "bots-history": .systemName("clock"),
+            "bots-new-task": .systemName("square.and.pencil"),
             "bots-attention": .systemName("exclamationmark.triangle"),
             "bots-external": .systemName("arrow.up.right"),
             "bots-pause": .systemName("pause.fill"),

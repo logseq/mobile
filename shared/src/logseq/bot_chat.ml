@@ -23,10 +23,12 @@ type t =
   { page : page
   ; view : J.t
   ; preview : J.t
+  ; conversation_previews : (string * J.t) list
   ; covered_views : (string * J.t) list
   ; sync_queue : Data.sync list
   ; drafts : (string * draft) list
   ; optimistic : (string * J.t list) list
+  ; editing_failure : (string * J.t * draft * attachment list * bool) option
   ; last_send : (string * string) option
   ; bot_references : (string * (string * string)) list
   ; graph_ids : string list
@@ -41,26 +43,46 @@ type t =
   ; graph_target : string
   ; default_agent : string
   ; proposal : J.t
+  ; automation_from_settings : bool
+  ; automation_edit : string option
+  ; automation_save : string option
+  ; automation_error : string
+  ; time_zone : string
+  ; caret : int option
+  ; sessions_query : string
+  ; sessions_result : (string * bool * J.t list * bool) option
+  ; sessions_searching : bool
+  ; sessions_error : string
+  ; sessions_anchor : string option
+  ; task_route : string option
   ; thread_origin : page option
   }
 
 type action =
   | Open of page | Back | Back_steps of int | Reload of int64 option | Retry | Older | Receive of J.t
-  | Draft of string | Pick_agent | Select_agent of string | Select_bot of string | Dismiss_mentions
+  | Draft of string | Caret of int | Pick_agent | Select_agent of string | Select_bot of string | Dismiss_mentions
   | Share_graph of bool
   | Stage_attachment of string * attachment | Remove_attachment of string
-  | Send | Name of string | Repository of string | Graph_target of string | Default_agent of string
-  | Save_bot | Edit_automation of J.t | Rule_field of string * J.t
+  | Send | Edit_failed of string | Cancel_failed_edit | Retry_failed of string | Dismiss_failed of string
+  | Session_query of string | Search_sessions of bool | Session_anchor of string
+  | Time_zone of string | Rule_time of int * int
+  | New_task | Cancel_task | Start_fresh
+  | Name of string | Repository of string | Graph_target of string | Default_agent of string
+  | Save_bot | Add_automation | Edit_automation of J.t | Rule_field of string * J.t
   | Save_automation | Toggle_automation of string * bool | Reuse_automation of string * bool
   | Run_automation of string | Decide_permission of string * bool | Preview of J.t
 
-let empty = {page = Index; view = `Null; preview = `Null; covered_views = []; sync_queue = []; drafts = []; optimistic = []; last_send = None; bot_references = []; graph_ids = []; graph_id = None; shareable_graphs = []; shared_graph = None; attachments = []; active_mention = None; focus_request = false;
+let empty = {page = Index; view = `Null; preview = `Null; conversation_previews = []; covered_views = []; sync_queue = []; drafts = []; optimistic = []; last_send = None; bot_references = []; graph_ids = []; graph_id = None; shareable_graphs = []; shared_graph = None; attachments = []; editing_failure = None; active_mention = None; focus_request = false;
   name = ""; repository = ""; graph_target = ""; default_agent = ""; proposal = `Null;
-  thread_origin = None}
+  thread_origin = None; automation_from_settings = false; automation_edit = None; automation_save = None;
+  automation_error = ""; time_zone = "UTC"; caret = None;
+  sessions_query = ""; sessions_result = None; sessions_searching = false; sessions_error = "";
+  sessions_anchor = None; task_route = None}
 
 let parent_page state = function
   | Index -> None
   | Create | Main _ -> Some Index
+  | Automation id when state.automation_from_settings -> Some (Settings id)
   | Settings id | Sessions (id, _) | Automation id -> Some (Main id)
   | Thread (id, _) -> Some (Option.value ~default:(Main id) state.thread_origin)
 
@@ -103,6 +125,19 @@ let set_attachments state key items =
   let drafts = List.remove_assoc key state.attachments in
   {state with attachments = if items = [] then drafts else (key, items) :: drafts}
 
+let editing_failed state =
+  match state.editing_failure with
+  | Some (key, failure, _, _, _) when key = route state.page -> Some failure
+  | _ -> None
+
+let leave_failed_editor state =
+  match state.editing_failure with
+  | Some (key, _, draft, files, was_task) when key = route state.page ->
+    let restored = {state with editing_failure = None; active_mention = None; caret = None;
+      task_route = (if was_task then Some key else None)} in
+    set_attachments (set_draft ~replace_mention:true draft.text restored) key files
+  | _ -> state
+
 let attachment_json attachment =
   `Assoc ["id", `String attachment.uuid; "name", `String attachment.title;
     "localPath", `String attachment.local_path; "payload", `String attachment.payload]
@@ -112,6 +147,12 @@ let label agent = Option.value ~default:agent (List.assoc_opt agent labels)
 let selected_bot state = Data.field "bot" state.view
 let session state = Data.field "session" state.view
 let approval state = Data.field "approval" (Data.field "live" state.view)
+let approval_suffix state = match state.page with
+  | Main _ -> "/conversation/approval" | _ -> "/approval"
+let task_mode state = state.task_route = Some (route state.page)
+let conversation_id state = Data.string "id" (Data.field "conversation" state.view)
+let conversation_runs state = Data.list "conversationRuns" state.view
+let active_run run = List.mem (Data.string "state" run) ["queued"; "leased"; "working"; "poll"]
 let control_pending state suffix =
   let path = route state.page ^ suffix in
   List.mem (`String path) (Data.list "pendingControls" state.view)
@@ -129,6 +170,10 @@ let working session = List.mem (Data.string "status" session) ["queued"; "runnin
 let has_reply preview messages =
   let run_id = Data.string "runId" preview in
   run_id <> "" && List.exists (fun message -> Data.string "in_reply_to" message = run_id) messages
+
+let preview_older previous event =
+  Data.string "runId" previous = Data.string "runId" event && Data.seq "revision" previous <> None
+  && Data.seq "revision" event <= Data.seq "revision" previous
 
 let session_matches ~needs ~query =
   let query = String.lowercase_ascii (String.trim query) in
@@ -257,9 +302,32 @@ let latest_send state =
   | Some (key, id) when key = route state.page -> Some id
   | _ -> None
 
+let failed_messages state = Data.list "failedMessages" state.view
+
+let failed_row request =
+  `Assoc ["id", Data.field "id" request; "author", `String "user"; "is_mine", `Bool true;
+    "body", Data.field "body" request; "failure", Data.field "failure" request;
+    "clientAfter", Data.field "clientAfter" request;
+    "requested_agent", Data.field "agent" request; "requested_agents", Data.field "agents" request;
+    "attachments", `List (List.map (fun file -> `Assoc ["name", Data.field "name" file])
+      (Data.list "attachments" request))]
+
 let messages state =
   let saved = Data.list "messages" state.view in
   let queued = Data.list "pending" state.view in
+  let failures = List.map failed_row (failed_messages state) in
+  let saved = if failures = [] then saved else
+    let anchored = Hashtbl.create (List.length failures) in
+    List.iter (fun row ->
+      let key = Data.string "clientAfter" row in
+      Hashtbl.replace anchored key (row :: Option.value ~default:[] (Hashtbl.find_opt anchored key))) failures;
+    let take key =
+      let rows = Hashtbl.find_opt anchored key in
+      Hashtbl.remove anchored key;
+      Option.fold ~none:[] ~some:List.rev rows in
+    let head = take "" in
+    let body = List.concat_map (fun row -> row :: take (Data.string "id" row)) saved in
+    head @ body @ List.filter (fun row -> Hashtbl.mem anchored (Data.string "clientAfter" row)) failures in
   match queued, unsent state with
   | [], [] -> saved
   | queued, local ->
@@ -279,7 +347,35 @@ let merge_messages fresh prior =
   List.iter (fun message -> Hashtbl.replace seen (Data.string "id" message) message) fresh;
   Hashtbl.to_seq_values seen |> List.of_seq |> List.sort (fun a b -> compare (seq a) (seq b))
 
+let receive_session_page state json =
+  let destination = match state.page with
+    | Thread _ -> Option.value ~default:state.page state.thread_origin
+    | page -> page in
+  match destination with
+      | Sessions (bot, needs) when Data.string "route" json = bot_path bot
+          && Data.field "sessionQuery" json = `String (String.trim state.sessions_query)
+          && Data.field "sessionNeeds" json = `Bool needs ->
+        let query = String.trim state.sessions_query in
+        let state = {state with sessions_searching = false; sessions_error = Data.string "sessionSearchError" json} in
+        (match Data.field "sessionMatches" json with
+         | `List rows ->
+           let previous = match state.sessions_result with
+             | Some (key, prior_needs, rows, _) when key = query && prior_needs = needs
+                 && Data.field "sessionAppend" json = `Bool true -> rows
+             | _ when Data.field "sessionAppend" json = `Bool true ->
+               let view = if state.page = destination then state.view else
+                 Option.value ~default:`Null (List.assoc_opt (route destination) state.covered_views) in
+               Data.list "sessions" view |> List.filter (session_matches ~needs ~query)
+             | _ -> [] in
+           let seen = Hashtbl.create (List.length previous) in
+           List.iter (fun row -> Hashtbl.replace seen (Data.string "id" row) ()) previous;
+           let rows = previous @ List.filter (fun row -> not (Hashtbl.mem seen (Data.string "id" row))) rows in
+           {state with sessions_result = Some (query, needs, rows, Data.field "sessionHasMore" json = `Bool true)}
+         | _ -> state)
+      | _ -> state
+
 let receive state json =
+  let state = receive_session_page state json in
   let key = Data.string "route" json in
   let acknowledged = Data.list "acknowledged" json in
   let state = match List.assoc_opt key state.optimistic with
@@ -315,21 +411,25 @@ let receive state json =
       | _ -> prior in
     let previous = match current with `Assoc fields -> fields | _ -> [] in
     let keep = List.filter (fun (key, _) -> not (List.mem_assoc key fields)) previous in
-    let state = match Data.list "rejected" json with
-      | [rejected] when draft state = "" && attachments state = [] ->
-        let target = Data.string "targetBotId" rejected in
-        let bot_prefix = match List.assoc_opt target (mentionable_bots state) with
-          | Some name -> "@" ^ J.to_string (`String name) ^ " " | None -> "" in
-        let agents = match Data.list "agents" rejected with
-          | [] -> (match Data.string "agent" rejected with "" -> [] | name -> [`String name])
-          | names -> names in
-        let agent_prefix = agents |> List.filter_map (function
-          | `String name -> Some ("@" ^ label name ^ " ") | _ -> None) |> String.concat "" in
-        let files = Data.list "attachments" rejected |> List.map (fun file -> {
-          uuid = Data.string "id" file; title = Data.string "name" file;
-          local_path = Data.string "localPath" file; payload = Data.string "payload" file }) in
-        set_attachments (set_draft (bot_prefix ^ agent_prefix ^ Data.string "body" rejected) state)
-          (route state.page) files
+    let failures = match Data.field "failedMessages" json with
+      | `List failures -> failures
+      | _ -> Data.list "failedMessages" current in
+    let failures = List.fold_left (fun failures request ->
+      let lookup = Data.string "id" request in
+      let request = if Data.string "failure" request <> "" then request else
+        let feedback = Data.string "feedback" json in
+        `Assoc (("failure", `String (if feedback = "" then "Bots request rejected" else feedback)) ::
+          List.remove_assoc "failure" (Data.object_fields request)) in
+      if List.exists (fun failure -> Data.string "id" failure = lookup) failures then failures
+      else failures @ [request]) failures (Data.list "rejected" json) in
+    let fields = ("failedMessages", `List failures) :: List.remove_assoc "failedMessages" fields in
+    let keep = List.remove_assoc "failedMessages" keep in
+    let state = match state.page, state.automation_save with
+      | Automation id, Some pending when pending = Data.string "automationSave" json ->
+        let message = Data.string "automationError" json in
+        if message <> "" then {state with automation_save = None; automation_error = message}
+        else {state with page = (if state.automation_from_settings then Settings id else Main id);
+          automation_save = None; automation_error = ""}
       | _ -> state in
     let graph_list field fallback = match Data.field field json with
       | `List graphs -> List.filter_map (function `String graph -> Some graph | _ -> None) graphs
@@ -339,7 +439,12 @@ let receive state json =
       @ List.remove_assoc "messages" (List.remove_assoc "more" (fields @ keep))) in
     let preview = if working (Data.field "session" view) && not (has_reply state.preview fresh)
       then state.preview else `Null in
-    {state with graph_ids; view; preview;
+    let runs = Data.list "conversationRuns" view in
+    let conversation_previews = List.filter (fun (id, event) ->
+      not (has_reply event merged) && not (List.exists (fun run ->
+        Data.string "id" run = id && not (active_run run)) runs))
+      state.conversation_previews in
+    {state with graph_ids; view; preview; conversation_previews;
       shareable_graphs = graph_list "shareableGraphs" state.shareable_graphs}
 
 let update ?selected_graph state action =
@@ -347,12 +452,18 @@ let update ?selected_graph state action =
   let open_page page =
     let previous_route = route state.page and next_route = route page in
     let same = previous_route = next_route in
+    let state = if same then state else leave_failed_editor state in
     let thread_origin = match page, state.page with
       | Thread (id, _), Thread (previous, _) when id = previous -> state.thread_origin
       | Thread _, Thread _ -> None
       | Thread _, origin -> Some origin
       | _ -> None in
-    let updated = {state with page; thread_origin; active_mention = None; focus_request = false} in
+    let reset_sessions = match page, state.page with
+      | Sessions _, Main _ -> true
+      | _ -> false in
+    let updated = {state with page; thread_origin; active_mention = None; focus_request = false; caret = None} in
+    let updated = if reset_sessions then {updated with sessions_query = ""; sessions_result = None;
+      sessions_searching = false; sessions_error = ""; sessions_anchor = None} else updated in
     let updated = if same then updated else
       let views = if state.view = `Null then state.covered_views
         else (previous_route, state.view) :: List.remove_assoc previous_route state.covered_views in
@@ -361,7 +472,7 @@ let update ?selected_graph state action =
          with the rows already loaded, including any earlier message pages. *)
       let ancestors = route Index :: List.map route (navigation_path updated) in
       let covered_views = List.filter (fun (key, _) -> key <> next_route && List.mem key ancestors) views in
-      {updated with view; covered_views; preview = `Null} in
+      {updated with view; covered_views; preview = `Null; conversation_previews = []} in
     if same && page <> Index && state.view <> `Null then stay updated else updated, request updated in
   let select_mention state token =
     match state.active_mention with
@@ -371,7 +482,8 @@ let update ?selected_graph state action =
       let before = String.sub value 0 start and after = String.sub value stop (String.length value - stop) in
       let separator = if after = "" || not (space after.[0]) then " " else "" in
       set_draft ~replace_mention:true (before ^ "@" ^ token ^ separator ^ after)
-        {state with active_mention = None; focus_request = not state.focus_request} in
+        {state with active_mention = None; focus_request = not state.focus_request;
+          caret = Some (String.length before + 1 + String.length token + String.length separator)} in
   match action with
   | Open Create ->
     let graph_id = selected_graph in
@@ -403,21 +515,32 @@ let update ?selected_graph state action =
     | None -> stay state)
   | Receive json -> stay (receive state json)
   | Preview event ->
+    let id = Data.string "runId" event in
+    let conversation = Data.field "conversation" event = `Bool true in
+    let messages = Data.list "messages" state.view in
     (match state.page with
+     | Main bot when conversation && bot = Data.string "botId" event && Ref_text.is_uuid id
+         && not (has_reply event messages) &&
+         (List.exists (fun run -> Data.string "id" run = id && active_run run) (conversation_runs state)
+          || List.exists (fun message -> Data.string "id" message = id) (unsent state @ messages)) ->
+       let previous = List.assoc_opt id state.conversation_previews in
+       if Option.fold ~none:false ~some:(fun previous -> previous = event || preview_older previous event) previous ||
+          List.exists (fun run -> Data.string "id" run = id && not (active_run run)) (conversation_runs state)
+       then stay state
+       else stay {state with conversation_previews =
+         List.take 8 ((id, event) :: List.remove_assoc id state.conversation_previews)}
      | Thread (bot, thread) when bot = Data.string "botId" event
-         && thread = Data.string "sessionId" event && Ref_text.is_uuid (Data.string "runId" event)
-         && (working (session state) || unsent state <> []) && not (has_reply event (Data.list "messages" state.view))
+         && not conversation && thread = Data.string "sessionId" event && Ref_text.is_uuid id
+         && (working (session state) || unsent state <> []) && not (has_reply event messages)
          && state.preview <> event ->
-       let older = Data.string "runId" state.preview = Data.string "runId" event &&
-         Data.seq "revision" state.preview <> None && Data.seq "revision" event <= Data.seq "revision" state.preview in
-       if older then stay state else stay {state with preview = event}
+       if preview_older state.preview event then stay state else stay {state with preview = event}
      | _ -> stay state)
   | Decide_permission (id, approved) ->
     (match state.page with
-     | Thread _ when Ref_text.is_uuid id && id = Data.string "id" (approval state) ->
+     | (Main _ | Thread _) when Ref_text.is_uuid id && id = Data.string "id" (approval state) ->
        let decision = if approved then "approve" else "deny" in
        let body = `Assoc ["permissionId", `String id; "decision", `String decision] in
-       control_write ~suffix:"/approval" ~method_:"POST" ~body state
+       control_write ~suffix:(approval_suffix state) ~method_:"POST" ~body state
      | _ -> stay state)
   | Draft value ->
     let previous = draft state in
@@ -426,18 +549,27 @@ let update ?selected_graph state action =
       let active_mention = match state.page with
         | Main _ | Thread _ -> mention_at value (edited_caret previous value)
         | _ -> None in
-      stay (set_draft value {state with active_mention})
+      let caret = edited_caret previous value in
+      stay (set_draft value {state with active_mention; caret = Some caret})
+  | Caret caret -> if state.caret = Some caret then stay state else stay {state with caret = Some caret}
   | Pick_agent ->
     let value = draft state in
     let length = String.length value in
+    let caret = Option.value ~default:length state.caret |> max 0 |> min length in
+    let caret = let rec boundary i =
+      if i > 0 && i < length && Char.code value.[i] land 0xc0 = 0x80 then boundary (i - 1) else i in
+      boundary caret in
     let updated = {state with focus_request = not state.focus_request} in
-    (match state.active_mention, mention_at value length with
+    (match state.active_mention, mention_at value caret with
     | Some _, _ -> stay {state with active_mention = None}
     | None, Some mention -> stay {updated with active_mention = Some mention}
     | None, None ->
-      let value = value ^ (if length = 0 || space value.[length - 1] then "@" else " @") in
+      let before = String.sub value 0 caret and after = String.sub value caret (length - caret) in
+      let before = before ^ (if caret = 0 || space value.[caret - 1] then "@" else " @") in
+      let stop = String.length before in
+      let value = before ^ (if after = "" || space after.[0] then "" else " ") ^ after in
       stay (set_draft ~replace_mention:true value
-        {updated with active_mention = mention_at value (String.length value)}))
+        {updated with caret = Some stop; active_mention = mention_at value stop}))
   | Dismiss_mentions ->
     if state.active_mention = None then stay state else stay {state with active_mention = None}
   | Select_agent agent when is_configured state agent ->
@@ -460,10 +592,24 @@ let update ?selected_graph state action =
     else stay (set_attachments state key (items @ [attachment]))
   | Remove_attachment uuid ->
     stay (set_attachments state (route state.page) (List.filter (fun item -> item.uuid <> uuid) (attachments state)))
+  | New_task ->
+    (match state.page with Main _ ->
+      stay {state with task_route = Some (route state.page); focus_request = not state.focus_request}
+    | _ -> stay state)
+  | Cancel_task -> stay {state with task_route = None}
+  | Start_fresh ->
+    (match state.page, conversation_id state with
+     | Main _, context when Ref_text.is_uuid context ->
+       control_write ~suffix:"/conversation/reset" ~method_:"POST"
+         ~body:(`Assoc ["contextId", `String context]) state
+     | _ -> stay state)
+  | Cancel_failed_edit -> stay (leave_failed_editor state)
   | Send when (match state.page with Main _ | Thread _ -> true | _ -> false) ->
     let agents, target, body = recipients state in
+    let agents = if task_mode state && agents = [] && target = None && is_configured state (bot_default state)
+      then [bot_default state] else agents in
     let files = attachments state in
-    if body = "" && files = [] then stay state
+    if (body = "" && files = []) || (task_mode state && agents = [] && target = None) then stay state
     else
       let key = route state.page in
       let id = Session_types.fresh_squuid () in
@@ -478,15 +624,83 @@ let update ?selected_graph state action =
         "requested_agent", agent; "requested_agents", workflow;
         "attachments", `List (List.map (fun file -> `Assoc ["name", `String file.title]) files)] in
       let optimistic = (key, pending :: unsent state) :: List.remove_assoc key state.optimistic in
+      let edited = editing_failed state in
+      let state_before_send = state in
       let updated = set_attachments (set_draft "" {state with active_mention = None;
         optimistic; last_send = Some (key, id);
+        task_route = (if task_mode state then None else state.task_route);
         bot_references = List.remove_assoc key state.bot_references}) key [] in
-      let body = `Assoc ["id", `String id;
+      let after = Data.list "messages" state.view |> List.rev |> List.find_map (fun row ->
+        let id = Data.string "id" row in if id = "" then None else Some id) in
+      let mode = match state.page with
+        | Main _ -> ["mode", `String (if agents = [] && target = None then "conversation" else "task")]
+        | _ -> [] in
+      let updated = leave_failed_editor updated in
+      let edited_fields = match edited with
+        | Some failure -> ["retryFailure", Data.field "id" failure; "clientAfter", Data.field "clientAfter" failure]
+        | None -> ["clientAfter", Option.fold ~none:`Null ~some:(fun id -> `String id) after] in
+      let updated = match edited with
+        | None -> updated
+        | Some failure ->
+          let failed = List.filter (fun row -> Data.string "id" row <> Data.string "id" failure)
+            (failed_messages state_before_send) in
+          {updated with view = `Assoc (("failedMessages", `List failed) ::
+            List.remove_assoc "failedMessages" (Data.object_fields updated.view))} in
+      let body = `Assoc (["id", `String id;
         "targetBotId", Option.fold ~none:`Null ~some:(fun id -> `String id) target;
         "body", `String body; "attachments", `List (List.map attachment_json files);
-        "agent", agent; "agents", workflow] in
+        "agent", agent; "agents", workflow; "timeZone", `String state.time_zone] @ mode @ edited_fields) in
       updated, request ~path:(key ^ "/messages") ~method_:"POST" ~body state
   | Send -> stay state
+  | (Edit_failed id | Retry_failed id | Dismiss_failed id) as action ->
+    (match List.find_opt (fun failure -> Data.string "id" failure = id) (failed_messages state) with
+     | None -> stay state
+     | Some failure ->
+       let key = route state.page in
+       let path = key ^ "/messages" in
+       let fields = Data.object_fields failure in
+       let view = `Assoc (("failedMessages", `List (List.filter
+         (fun request -> Data.string "id" request <> id) (failed_messages state))) ::
+         List.remove_assoc "failedMessages" (Data.object_fields state.view)) in
+       match action with
+       | Retry_failed _ ->
+         let pending = `Assoc (("pending", `Bool true) :: List.remove_assoc "failure" (Data.object_fields (failed_row failure))) in
+         let optimistic = (key, pending :: unsent state) :: List.remove_assoc key state.optimistic in
+         let updated = {state with view; optimistic; last_send = Some (key, id)} in
+         let body = `Assoc (("retryFailure", `String id) :: List.remove_assoc "failure" fields) in
+         updated, request ~path ~method_:"POST" ~body updated
+       | Edit_failed _ when editing_failed state = None ->
+         let target = List.assoc_opt (Data.string "targetBotId" failure) (mentionable_bots state) in
+         let bot = Option.fold ~none:"" ~some:(fun name -> "@" ^ J.to_string (`String name) ^ " ") target in
+         let agents = match Data.list "agents" failure with
+           | [] -> (match Data.string "agent" failure with "" -> [] | name -> [`String name])
+           | names -> names in
+         let prefix = List.filter_map (function `String agent -> Some ("@" ^ label agent ^ " ") | _ -> None) agents
+           |> String.concat "" in
+         let files = Data.list "attachments" failure |> List.map (fun file ->
+           {uuid = Data.string "id" file; title = Data.string "name" file;
+            local_path = Data.string "localPath" file; payload = Data.string "payload" file}) in
+         let draft = draft_entry state in
+         let editing = key, failure, draft, attachments state, task_mode state in
+         let task_route = if Data.string "mode" failure = "task" then Some key else None in
+         let updated = set_draft ~replace_mention:true (bot ^ prefix ^ Data.string "body" failure)
+           {state with focus_request = not state.focus_request; editing_failure = Some editing;
+             task_route; caret = None; active_mention = None} in
+         stay (set_attachments updated key files)
+       | Dismiss_failed _ ->
+         let updated = {state with view} in
+         updated, request ~path ~method_:"DISCARD" ~body:(`Assoc ["discardFailure", `String id]) updated
+       | _ -> stay state)
+  | Session_query value ->
+    stay {state with sessions_query = value; sessions_searching = false; sessions_error = ""; sessions_anchor = None}
+  | Search_sessions _ -> stay {state with sessions_searching = true; sessions_error = ""}
+  | Session_anchor id -> stay {state with sessions_anchor = Some id}
+  | Time_zone zone -> stay {state with time_zone = zone}
+  | Rule_time _ | Rule_field _ when state.automation_save <> None -> stay state
+  | Rule_time (hour, minute) ->
+    let fields = Data.object_fields state.proposal in
+    stay {state with proposal = `Assoc (["hour", `Int hour; "minute", `Int minute] @
+      List.remove_assoc "hour" (List.remove_assoc "minute" fields)); automation_error = ""}
   | Name name -> stay {state with name}
   | Repository repository -> stay {state with repository}
   | Graph_target graph_target -> stay {state with graph_target}
@@ -508,18 +722,41 @@ let update ?selected_graph state action =
       let main = {state with page = Main id} in
       main, request ~method_:"PATCH" ~body:(`Assoc [shared; "defaultAgent", `String state.default_agent]) main
     | _ -> stay state)
+  | Add_automation ->
+    (match state.page with
+     | Settings id when Data.field "canManage" state.view = `Bool true ->
+       let proposal = `Assoc ["weekday", `Int 1; "hour", `Int 9; "minute", `Int 0;
+         "timeZone", `String state.time_zone; "agent", `Null] in
+       stay {state with page = Automation id; proposal; automation_from_settings = true;
+         automation_save = None; automation_edit = None; automation_error = ""}
+     | _ -> stay state)
   | Edit_automation proposal ->
-    (match state.page with Main id -> stay {state with page = Automation id; proposal}
-    | _ -> stay state)
+    (match state.page with
+     | (Main id | Settings id) when Data.field "canManage" state.view = `Bool true ->
+       let from_settings = state.page = Settings id in
+       let edit = if from_settings then Some (Data.string "id" proposal) else None in
+       let proposal = if not from_settings then proposal else
+         `Assoc (("timeZone", Data.field "time_zone" proposal) :: Data.object_fields proposal) in
+       stay {state with page = Automation id; proposal; automation_from_settings = from_settings;
+         automation_edit = edit; automation_save = None; automation_error = ""}
+     | _ -> stay state)
   | Rule_field (key, value) ->
     (match state.proposal with `Assoc fields ->
-      stay {state with proposal = `Assoc ((key, value) :: List.remove_assoc key fields)}
+      stay {state with proposal = `Assoc ((key, value) :: List.remove_assoc key fields); automation_error = ""}
     | _ -> stay state)
   | Save_automation ->
     (match state.page with
-    | Automation id when is_configured state (automation_agent state) ->
-      let main = {state with page = Main id} in
-      main, request ~path:(bot_path id ^ "/automations") ~method_:"POST" ~body:state.proposal main
+    | Automation id when state.automation_save = None && is_configured state (automation_agent state) ->
+      let write_id = Session_types.fresh_squuid () in
+      let path, method_ = match state.automation_edit with
+        | Some rule -> bot_path id ^ "/automations/" ^ rule, "PATCH"
+        | None -> bot_path id ^ "/automations", "POST" in
+      let fields = Data.object_fields state.proposal in
+      let rule_id = match Data.string "id" state.proposal with "" -> write_id | existing -> existing in
+      let body = `Assoc (["id", `String write_id; "ruleId", `String rule_id] @
+        List.remove_assoc "id" (List.remove_assoc "ruleId" fields)) in
+      let updated = {state with automation_save = Some write_id; automation_error = ""} in
+      updated, request ~path ~method_ ~body updated
     | _ -> stay state)
   | Toggle_automation (id, _) | Reuse_automation (id, _) | Run_automation id ->
     (match state.page with

@@ -5061,11 +5061,9 @@ let bot_detail_owns_the_bottom_composer () =
       let composer = scoped active "surface.bots.composer" in
       check ~msg:"the Bot composer uses the shared composer controls"
         (scoped composer "row.composer.controls" <> -1);
-      if pushes_destinations then
-        check (List.exists (fun id ->
-          Hashtbl.find_opt renderer.Lui_runtime.runtime_extension_nodes id = Some "native-bot-composer")
-          (children renderer composer))
-      else check (scoped composer "bots.composer" <> -1);
+      check (List.exists (fun id ->
+        Hashtbl.find_opt renderer.Lui_runtime.runtime_extension_nodes id = Some "native-bot-composer")
+        (children renderer composer));
       check (scoped composer "bots.send" <> -1) in
     check ~msg:"the Bots list retains the global bottom dock" (dock () <> -1);
     check_navigation 0;
