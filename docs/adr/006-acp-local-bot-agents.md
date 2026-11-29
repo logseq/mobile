@@ -48,11 +48,12 @@ reloads that list.
    The runner reuses the configured working directory and treats history replay
    as local session state. [ACP v1 session setup](https://agentclientprotocol.com/protocol/v1/session-setup)
 3. Use the existing per-thread, per-Agent binding in `bot_thread_agents` to
-   keep the runner ID and opaque provider session ID. Add a transport marker
-   so existing CLI-bound conversations continue on their recorded backend and
-   new ACP-bound conversations continue on ACP. A reply without an `@`
-   continues the thread's primary Agent. Mentioning another configured Agent
-   creates or resumes that Agent's own binding within the same Logseq thread.
+   keep the runner ID and opaque provider session ID. ACP-bound conversations
+   continue on ACP. A Codex runner advertising ACP loads the original Codex
+   session even when the CLI created it, then records the ACP binding when it
+   completes the turn. A load failure surfaces the turn for review. A reply
+   without an `@` continues the thread's primary Agent. Mentioning another
+   configured Agent creates or resumes its binding in the same Logseq thread.
 4. On completion, commit the final reply once using the run ID and active
    lease. Atomically enqueue the next Agent in an ordered workflow on success.
    A missing session, a disconnected adapter after submission, or an expired
@@ -100,8 +101,8 @@ provider exposes a usable, documented ACP endpoint. [Devin API](https://docs.dev
 2. Enable ACP for new Codex and Pi bindings on an opted-in staging runner.
    For each Agent, dispatch one benign task from the phone, receive the reply,
    and follow up in the same thread after restarting the runner. Test a
-   Codex → Pi handoff in one Logseq thread. Check that a legacy thread still
-   resumes with its original backend.
+   Codex → Pi handoff in one Logseq thread. Check that a CLI-created Codex
+   session keeps its original ID when resumed through ACP.
 3. Verify phone reconnect, offline runners, workspace isolation, and both
    server entrypoints with fixtures. Use deterministic agents for repeatable
    tests and keep live Agent sessions to the staging acceptance checks.
