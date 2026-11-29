@@ -273,7 +273,9 @@ internal class LogseqRuntime(
                             withContext(Dispatchers.Main) { platformEffects.execute(effect) }
                         }
                     },
-                    executeGraphEffect = NativeEffectExecutor(lifecycle::execute),
+                    executeGraphEffect = NativeEffectExecutor { effect ->
+                        withContext(Dispatchers.Main) { lifecycle.execute(effect) }
+                    },
                 )
                 coreEffects = executor
                 graphCatalogAutoRefresh = GraphCatalogAutoRefresh(
