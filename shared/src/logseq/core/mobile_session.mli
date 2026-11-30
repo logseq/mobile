@@ -19,7 +19,7 @@ val host_options :
   Session_types.host_options
 val create :
   ?show_journal_tasks:(unit -> bool) ->
-  ?show_all_tasks:(unit -> bool) ->
+  ?all_tasks_request:(unit -> Journal_task_dates.all_request) ->
   ?task_lookback:(unit -> Journal_task_dates.lookback) ->
   ?show_notifications:(unit -> bool) ->
   (string -> string) ->
@@ -27,7 +27,7 @@ val create :
 val call : mobile_session -> string -> string
 val start :
   ?show_journal_tasks:(unit -> bool) ->
-  ?show_all_tasks:(unit -> bool) ->
+  ?all_tasks_request:(unit -> Journal_task_dates.all_request) ->
   ?task_lookback:(unit -> Journal_task_dates.lookback) ->
   ?show_notifications:(unit -> bool) ->
   (string -> string) ->

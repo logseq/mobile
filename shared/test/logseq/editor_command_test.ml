@@ -1611,6 +1611,12 @@ let all_tasks_include_undated_and_out_of_range_blocks () = R.with_runtime (fun _
   check_eq (ids "all" all)
     (List.sort compare [`String Q.alpha; `String Q.beta; `String Q.definition; `String Q.owner]);
   List.iter (fun section -> check_eq (ids section all) (ids section agenda)) ["today"; "upcoming"];
+  let payload known = Journal_task_dates.projection_payload (Journal_task_dates.All_visible known)
+    (Journal_task_dates.read_projection ~include_all:true cache ~graph:"tasks"
+      ~now:(Int64.to_int (local 20261123)) ~force:false (Graph_runtime.db runtime)) in
+  let full = payload None in
+  let revision = Journal_task_dates.projection_revision full in
+  check_eq (payload revision) `Null;
   let before = Graph_runtime.db runtime in
   rebase runtime conn [
     Ds.Retract (Q.ref_uuid Q.beta, Journal_task_dates.scheduled, None);
@@ -1623,6 +1629,15 @@ let all_tasks_include_undated_and_out_of_range_blocks () = R.with_runtime (fun _
   check_eq (member "error" refreshed) (`Bool false);
   check_eq (ids "all" refreshed)
     (List.sort compare [`String Q.alpha; `String Q.definition; `String Q.owner; `String R.gamma]);
+  let delta = payload revision in
+  check_eq (Journal_task_dates.delta_base delta) revision;
+  check_eq (member "all" delta) `Null;
+  let merged = Journal_task_dates.apply_delta full delta in
+  List.iter (fun section -> check_eq (member section merged) (member section refreshed))
+    ["today"; "upcoming"; "all"];
+  check_eq (Journal_task_dates.apply_delta merged delta) merged;
+  check_eq (Journal_task_dates.apply_delta merged full) merged;
+  check_eq (member "all" (payload (Some 0))) (member "all" merged);
   let failed = project ~include_all:true ~force:true ~read_rows:(fun _ _ _ -> failwith "query failed") () in
   check_eq (ids "all" failed) (ids "all" refreshed);
   check_eq (member "all" (project ~include_all:false ())) `Null)

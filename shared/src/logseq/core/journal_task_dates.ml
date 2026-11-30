@@ -2,6 +2,7 @@ module Ds = Datascript
 module Read = Graph_read
 module Json = Yojson.Basic
 module Uuids = Set.Make (String)
+module Task_rows = Map.Make (String)
 
 let scheduled = Task_recurrence.scheduled
 let deadline = Task_recurrence.deadline
@@ -261,13 +262,20 @@ let rows ?actor ?on_comment_reference ?eids ~lookback ~include_all db today look
     else `Null in
   `List today, `List upcoming, all
 
+type all_request = All_hidden | All_visible of int option
+
+type all_projection = {
+  revision : int;
+  rows_by_uuid : Json.t Task_rows.t;
+  delta : (int * Json.t) option;
+}
+
 type cached_projection = {
   day : int;
   timezone : string;
   actor : string option;
   lookback : lookback;
-  include_all : bool;
-  all_uuids : Uuids.t;
+  all : all_projection option;
   db : Ds.db Weak.t;
   result : Json.t;
   comment_references : Uuids.t;
@@ -279,12 +287,65 @@ let create_cache () : cache = ref []
 let remove_cached_graph cache graph = cache := List.remove_assoc graph !cache
 let clear_cache cache = cache := []
 
-let task_uuids = function
-  | `List rows -> List.filter_map (fun row -> match task_field "uuid" row with
-      | `String uuid -> Some uuid | _ -> None) rows |> Uuids.of_list
-  | _ -> Uuids.empty
+let next_revision = Atomic.make 1
+let new_revision () = Atomic.fetch_and_add next_revision 1
+let row_uuid row = task_field "uuid" row
+let rows_by_uuid = function
+  | `List rows -> List.fold_left (fun indexed row -> match row_uuid row with
+      | `String uuid -> Task_rows.add uuid row indexed
+      | _ -> indexed) Task_rows.empty rows
+  | _ -> Task_rows.empty
 
-let project ?read_rows ?actor ?(lookback = OneWeek) ?(include_all = false) cache ~graph ~now ~force db =
+let replace_rows uuids previous updated =
+  match previous, updated with
+  | `List previous, `List updated ->
+    let previous = List.filter (fun row -> match row_uuid row with
+      | `String uuid -> not (Uuids.mem uuid uuids) | _ -> true) previous in
+    `List (List.merge (fun left right -> compare (row_uuid left) (row_uuid right)) previous updated)
+  | _ -> updated
+
+let full_projection_fields projection =
+  let fields = Json.Util.to_assoc projection.result in
+  let all = match projection.all with
+    | None -> `Null
+    | Some all -> `List (Task_rows.bindings all.rows_by_uuid |> List.map snd) in
+  fields @ ["all", all]
+
+let projection_payload request projection =
+  match request, projection.all with
+  | All_visible (Some known), Some all when known = all.revision -> `Null
+  | All_visible known, Some all ->
+    let revision = "allRevision", `Int all.revision in
+    (match all.delta with
+     | Some (base, delta) when known = Some base ->
+       let metadata = Json.Util.to_assoc projection.result |> List.filter (fun (key, _) ->
+         key <> "today" && key <> "upcoming") in
+       `Assoc (revision :: ("allDelta", delta) :: metadata)
+     | _ -> `Assoc (revision :: full_projection_fields projection))
+  | _ -> `Assoc (full_projection_fields projection)
+
+let projection_revision agenda =
+  match task_field "allRevision" agenda with `Int id -> Some id | _ -> None
+
+let delta_base agenda =
+  match task_field "from" (task_field "allDelta" agenda) with `Int id -> Some id | _ -> None
+
+let apply_delta previous incoming =
+  let previous_revision = projection_revision previous in
+  match delta_base incoming, projection_revision incoming with
+  | _, Some revision when Option.exists (fun known -> known > revision) previous_revision -> previous
+  | None, _ -> incoming
+  | Some base, _ when previous_revision = Some base ->
+    let delta = task_field "allDelta" incoming in
+    let uuids = match task_field "uuids" delta with
+      | `List ids -> List.filter_map (function `String uuid -> Some uuid | _ -> None) ids |> Uuids.of_list
+      | _ -> Uuids.empty in
+    let merged section = section, replace_rows uuids (task_field section previous) (task_field section delta) in
+    `Assoc (List.filter (fun (key, _) -> key <> "allDelta") (Json.Util.to_assoc incoming)
+      @ List.map merged ["today"; "upcoming"; "all"])
+  | Some _, _ -> previous
+
+let read_projection ?read_rows ?actor ?(lookback = OneWeek) ~include_all cache ~graph ~now ~force db =
   let comment_references = ref Uuids.empty in
   let on_comment_reference uuid = comment_references := Uuids.add uuid !comment_references in
   let read_rows = Option.value ~default:(fun db day days ->
@@ -299,30 +360,43 @@ let project ?read_rows ?actor ?(lookback = OneWeek) ?(include_all = false) cache
     let remaining = List.remove_assoc graph !cache in
     (* Keep up to four recently viewed graphs. *)
     cache := (graph, value) :: List.filteri (fun index _ -> index < 3) remaining;
-    value.result in
+    value in
   match previous with
-  | Some value when not force && value.include_all = include_all
+  | Some value when not force && Option.is_some value.all = include_all
       && Option.exists ((==) db) (Weak.get value.db 0) ->
     remember value
   | _ ->
     let range = "lookback", `String (lookback_to_string lookback) in
-    let result =
+    let result, all_rows =
       try
         let disabled, days = configuration db in
         let today, upcoming, all = read_rows db day (if disabled then None else Some days) in
         `Assoc ["graphId", `String graph; "day", `Int day; "error", `Bool false; "success", `Bool true;
-          "retained", `Bool false; range; "today", today; "upcoming", upcoming; "all", all]
+          "retained", `Bool false; range; "today", today; "upcoming", upcoming], rows_by_uuid all
       with error ->
         prerr_endline ("journal task query: " ^ Printexc.to_string error);
         let prior name = match previous with Some value -> member name value.result | None -> `List [] in
         `Assoc ["graphId", `String graph; "day", `Int day; "error", `Bool true;
           "retained", `Bool (Option.exists (fun value -> member "success" value.result = `Bool true || member "retained" value.result = `Bool true) previous);
-          range; "today", prior "today"; "upcoming", prior "upcoming";
-          "all", (if include_all then prior "all" else `Null)] in
+          range; "today", prior "today"; "upcoming", prior "upcoming"],
+        (match Option.bind previous (fun projection -> projection.all) with
+         | Some all -> all.rows_by_uuid
+         | None -> Task_rows.empty) in
+    let all = if include_all then Some {revision = new_revision (); rows_by_uuid = all_rows; delta = None}
+      else None in
     let source = Weak.create 1 in
     Weak.set source 0 (Some db);
-    remember {day; timezone; actor; lookback; include_all; db = source; result;
-      all_uuids = task_uuids (member "all" result); comment_references = !comment_references}
+    remember {day; timezone; actor; lookback; db = source; result; all;
+      comment_references = !comment_references}
+
+let project ?read_rows ?actor ?lookback ?(include_all = false) cache ~graph ~now ~force db =
+  `Assoc (full_projection_fields (read_projection ?read_rows ?actor ?lookback ~include_all cache ~graph ~now ~force db))
+
+let projection_task_is_visible projection ~section ~disclosed_groups ~group_by_page ~show_completed ~show_past uuid =
+  let agenda = if section <> "all" then projection.result else
+    let row = Option.bind projection.all (fun all -> Task_rows.find_opt uuid all.rows_by_uuid) in
+    `Assoc ["all", `List (Option.to_list row)] in
+  task_is_visible agenda ~section ~disclosed_groups ~group_by_page ~show_completed ~show_past uuid
 
 let refreshable_attr = function
   | "block/title" | "block/updated-at" | "block/tx-id"
@@ -362,34 +436,34 @@ let refresh_blocks cache ~before ~after eids =
            conservative entries until the next full projection. *)
         let comment_references = ref cached.comment_references in
         let on_comment_reference uuid = comment_references := Uuids.add uuid !comment_references in
-        let result, all_uuids = if eids = [] then cached.result, cached.all_uuids else
+        let result, all = if eids = [] then cached.result, cached.all else
           let disabled, days = configuration after in
           let uuids = List.filter_map (Read.uuid_for_eid after) eids |> Uuids.of_list in
           let today, upcoming, all = rows ?actor:cached.actor ~on_comment_reference ~eids
-            ~lookback:cached.lookback ~include_all:cached.include_all
+            ~lookback:cached.lookback ~include_all:(Option.is_some cached.all)
             after cached.day (if disabled then None else Some days) in
-          let uuid row = task_field "uuid" row in
-          let compare_rows left right = compare (uuid left) (uuid right) in
-          let replace old updated = match old, updated with
-            | `List old, `List updated ->
-              let old = List.filter (fun row -> match uuid row with
-                | `String id -> not (Uuids.mem id uuids) | _ -> true) old in
-              `List (List.merge compare_rows old updated)
-            | _ -> updated in
-          let updated_all = task_uuids all in
-          (* A change to a non-task never needs to walk the All list. *)
-          let all_changed = not (Uuids.is_empty updated_all)
-            || Uuids.exists (fun id -> Uuids.mem id cached.all_uuids) uuids in
-          let all_uuids = if all_changed then Uuids.union (Uuids.diff cached.all_uuids uuids) updated_all
-            else cached.all_uuids in
-          `Assoc (List.map (function
+          let replace = replace_rows uuids in
+          let result = `Assoc (List.map (function
             | "today", old -> "today", replace old today
             | "upcoming", old -> "upcoming", replace old upcoming
-            | "all", old when all_changed -> "all", replace old all
-            | field -> field) fields), all_uuids in
+            | field -> field) fields) in
+          let all_projection = Option.map (fun previous ->
+            let updated = rows_by_uuid all in
+            let rows_by_uuid = Uuids.fold (fun uuid rows ->
+              Task_rows.update uuid (fun _ -> Task_rows.find_opt uuid updated) rows) uuids previous.rows_by_uuid in
+            let unchanged = Uuids.for_all (fun uuid ->
+              Task_rows.find_opt uuid rows_by_uuid = Task_rows.find_opt uuid previous.rows_by_uuid) uuids in
+            if unchanged && result = cached.result then previous
+            else
+              let revision = new_revision () in
+              let delta = `Assoc ["from", `Int previous.revision;
+                "uuids", `List (List.map (fun uuid -> `String uuid) (Uuids.elements uuids));
+                "today", today; "upcoming", upcoming; "all", all] in
+              {revision; rows_by_uuid; delta = Some (previous.revision, delta)}) cached.all in
+          result, all_projection in
         let source = Weak.create 1 in
         Weak.set source 0 (Some after);
-        {cached with db = source; result; all_uuids; comment_references = !comment_references}
+        {cached with db = source; result; all; comment_references = !comment_references}
     | _ -> cached in
   (* An unreadable row can be handled by the normal full query and its
      retained-result fallback. The edit is already staged. *)

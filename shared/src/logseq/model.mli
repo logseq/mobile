@@ -822,6 +822,7 @@ val string_vector_contains_ : string list -> string -> bool
 val graph_local_ : logseq_model -> string -> bool
 val remove_string : string list -> string -> string list
 val journal_task_disclosed_groups : logseq_model -> string list
+val task_group_toggle_allowed : logseq_model -> string -> bool
 val journal_task_retry_available_ : logseq_model -> bool
 val outliner_task_selection_ : logseq_model -> bool
 val bounded_url_delimiter : int -> int -> int

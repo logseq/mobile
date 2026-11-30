@@ -2078,8 +2078,9 @@ let task_heading ~page context model_source send group (label, count) =
     let disabled = Signal.map View_base.outliner_selection_active_ model_source in
     box ~padding_horizontal:16 ~margin_top:12 (match count with
     | Some count ->
+      let disclosure_disabled = Signal.map (fun model -> not (Model.task_group_toggle_allowed model group)) model_source in
       [button ~variant:`ghost ~padding_horizontal:0 ~min_height:44 ~text:"" ~label
-        ~disabled_signal:disabled ~accessibility_identifier:group ~on_press:(fun _ -> toggle ()) [
+        ~disabled_signal:disclosure_disabled ~accessibility_identifier:group ~on_press:(fun _ -> toggle ()) [
           row ~grow:1.0 ~gap:8 ~cross:`center [
             box ~grow:1.0 [title];
             text ~value:(string_of_int count) ~style_class:"footnote" ~foreground:"muted-foreground" [];

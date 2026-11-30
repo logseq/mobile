@@ -1201,6 +1201,12 @@ let tasks_selection_active current =
   && (current.tasks_selection_mode || current.outliner_selected_block_ids <> []
       || List.exists selecting current.pending_effects || List.exists selecting current.in_flight_effects)
 
+let task_group_toggle_allowed current group =
+  not (tasks_selection_active current)
+  || (current.tasks_view.tab = TasksAll
+      && String.starts_with ~prefix:(Journal_task_dates.task_group_key "all" "") group
+      && not (List.mem group (journal_task_disclosed_groups current)))
+
 let graph_refresh_active_ current = graph_effect_active_ current "refresh"
 let graph_create_active_ current = graph_effect_active_ current "create"
 let graph_unlock_active_ current = graph_effect_active_ current "unlock"
@@ -2419,7 +2425,7 @@ let rec update (current : logseq_model) action =
       | _ -> None in
     if field = "scheduled" || field = "deadline" then open_task_date_editor current [uuid] editing field
     else current
-  | ToggleJournalTaskSection _ when tasks_selection_active current -> current
+  | ToggleJournalTaskSection group when not (task_group_toggle_allowed current group) -> current
   | ToggleJournalTaskSection section ->
     let groups = journal_task_disclosed_groups current in
     let updated = set_journal_task_disclosed_groups current
@@ -2523,6 +2529,22 @@ let rec update (current : logseq_model) action =
     let applied = if projection.is_pdf_patch || projection.is_collaboration_patch then current
       else apply_core_snapshot current projection in
     let graph_changed = applied.selected_graph_id <> current.selected_graph_id in
+    let applied =
+      match applied.destination, applied.tasks_view.tab, applied.selected_graph_id,
+            Journal_task_dates.delta_base projection.journal_tasks,
+            Journal_task_dates.projection_revision projection.journal_tasks with
+      | TasksDestination, TasksAll, Some graph, Some _, Some incoming
+        when not graph_changed && journal_task_field "graphId" projection.journal_tasks = `String graph
+          && Option.fold ~none:true ~some:(fun revision -> revision < incoming)
+               (Journal_task_dates.projection_revision applied.journal_tasks) ->
+        let key = "journal-tasks.refresh" in
+        let scheduled = List.exists (function NodePropertyEffect (_, name, _) -> name = key | _ -> false)
+          applied.pending_effects in
+        if scheduled then applied else
+          let request = `Assoc ["action", `String "refreshJournalTasks"; "graphId", `String graph;
+            "day", journal_task_field "day" projection.journal_tasks] in
+          update applied (SubmitNodeProperty (key, Yojson.Basic.to_string request))
+      | _ -> applied in
     let applied =
       let lookback model = journal_task_field "lookback" model.journal_tasks in
       if not graph_changed && lookback applied <> lookback current
@@ -3831,7 +3853,8 @@ and apply_core_snapshot (current : logseq_model)
     | `Assoc fields as tasks when
         (match List.assoc_opt "graphId" fields with
          | Some (`String graph) -> graph_id = Some graph
-         | _ -> true) -> tasks
+         | _ -> true) ->
+      Journal_task_dates.apply_delta (if same_graph then current.journal_tasks else `Null) tasks
     | _ when same_graph -> current.journal_tasks
     | _ -> `Null in
   if Option.is_some projection.reference_candidates_update then

@@ -6,7 +6,7 @@ val app :
   unit -> (Model.logseq_model, Model.logseq_action) Lui_app.reducer_app
 
 val show_journal_tasks : unit -> bool
-val show_all_tasks : unit -> bool
+val all_tasks_request : unit -> Journal_task_dates.all_request
 val task_lookback : unit -> Journal_task_dates.lookback
 val show_notifications : unit -> bool
 

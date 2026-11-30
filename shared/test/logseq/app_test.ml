@@ -7663,6 +7663,29 @@ let journal_agenda_is_retained_across_navigation () =
     check (all_task () <> -1);
     tap root all_group;
     check_eq (all_task ()) (-1);
+    let group_enabled () = property renderer (find root all_group) Lui_protocol.Enabled <> Some (Lui_protocol.BoolValue false) in
+    tap root "tasks.menu.select";
+    check (App.model app).tasks_selection_mode;
+    check (group_enabled ());
+    tap root all_group;
+    check (all_task () <> -1);
+    check (not (group_enabled ()));
+    let task_row = descendant_with_extension renderer app (all_task ()) "outliner-block-row" in
+    check (task_row <> -1);
+    dispatch app (Lui_protocol.ExtensionEvent (task_row, "outliner-block-row", "toggle-selection",
+      Lui_protocol.String_map.singleton "uuid" (Lui_protocol.StringValue "work-all-only")));
+    flush app;
+    check (List.exists (function Model.EditorOutlinerEventEffect (_, payload) ->
+      Yojson.Basic.Util.member "type" (Yojson.Basic.from_string payload) = `String "toggleBlockSelection"
+      | _ -> false) (App.model app).pending_effects);
+    let selection = (App.model app).pending_effects |> List.find_map (function
+      | Model.EditorOutlinerEventEffect (id, _) -> Some id | _ -> None) in
+    let id = Option.get selection in
+    apply (Model.DequeueEffect id);
+    apply (Model.ResolveEffect (id, true, ""));
+    apply (Model.PerformOutlinerToolbarAction "unselect");
+    tap root all_group;
+    check_eq (all_task ()) (-1);
     tap root "tasks.tab.today";
     check_eq (chip_text "today") (Some (Lui_protocol.StringValue "Today"));
     check_eq (all_task ()) (-1);
