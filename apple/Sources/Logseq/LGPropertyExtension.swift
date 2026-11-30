@@ -74,6 +74,15 @@ enum LGPropertyExtension {
             properties: [.init(name: "selected", kind: .string, isRequired: true)]
         ) { AnyView(LGTaskFilterStrip(context: $0)) })
         try registry.register(LUIAppleExtension(
+            identifier: "task-filter-label",
+            fingerprint: "lui-extension-v1|17:task-filter-label|profiles:android/kotlin,ios/swiftui|standard-children:1|children:|properties:8:selected:bool:required:none|events:",
+            acceptsStandardChildren: true,
+            properties: [.init(name: "selected", kind: .bool, isRequired: true)]
+        ) { context in
+            AnyView(LGTaskFilterLabel(context: context,
+                progress: context.property("selected") == .bool(true) ? 1 : 0))
+        })
+        try registry.register(LUIAppleExtension(
             identifier: "outliner-bottom-spacer",
             fingerprint: "lui-extension-v1|22:outliner-bottom-spacer|profiles:ios/swiftui|standard-children:0|children:|properties:6:height:int:required:none|events:",
             properties: [.init(name: "height", kind: .int, isRequired: true)]
@@ -140,6 +149,62 @@ private struct LGTaskFilterStrip: View {
         .animation(reduceMotion ? nil : journalDisclosureAnimation, value: selected)
         .sensoryFeedback(.selection, trigger: selected)
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private struct LGTaskFilterLabel: View, Animatable {
+    let context: LUIAppleExtensionViewContext
+    nonisolated var progress: CGFloat
+
+    nonisolated var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        let _ = context.revision
+        let labelOpacity = Double(min(max((progress - 0.32) / 0.68, 0), 1))
+        LGTaskFilterLabelLayout(progress: progress) {
+            ForEach(Array(context.childIDs.enumerated()), id: \.element) { index, id in
+                context.content(for: id)
+                    .transaction { $0.animation = nil }
+                    .opacity(index == 0 ? 1 : labelOpacity)
+            }
+        }
+        .clipped()
+    }
+}
+
+private struct LGTaskFilterLabelLayout: Layout {
+    let progress: CGFloat
+    private let collapsedWidth: CGFloat = 44
+    private let expandedMinimum: CGFloat = 76
+    private let gap: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let icon = subviews[0].sizeThatFits(.unspecified)
+        let label = subviews[1].sizeThatFits(.unspecified)
+        let expandedWidth = max(expandedMinimum, icon.width + gap + label.width)
+        let width = collapsedWidth + (expandedWidth - collapsedWidth) * progress
+        return CGSize(width: min(width, proposal.width ?? width), height: max(icon.height, label.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let icon = subviews[0].sizeThatFits(.unspecified)
+        let inset = max(0, (collapsedWidth - icon.width) / 2) * (1 - progress)
+        let layoutDirection = subviews.layoutDirection
+        let origin = layoutDirection == .leftToRight ? bounds.minX : bounds.maxX
+        let direction: CGFloat = layoutDirection == .leftToRight ? 1 : -1
+        let anchor: UnitPoint = layoutDirection == .leftToRight ? .leading : .trailing
+        subviews[0].place(at: CGPoint(x: origin + direction * inset, y: bounds.midY),
+            anchor: anchor, proposal: ProposedViewSize(icon))
+        let labelLeading = inset + icon.width + gap
+        let labelWidth = progress < 1 ? subviews[1].sizeThatFits(.unspecified).width
+            : max(0, bounds.width - labelLeading)
+        subviews[1].place(at: CGPoint(x: origin + direction * labelLeading, y: bounds.midY),
+            anchor: anchor, proposal: ProposedViewSize(width: labelWidth, height: bounds.height))
     }
 }
 

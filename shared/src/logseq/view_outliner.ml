@@ -2269,30 +2269,39 @@ let tasks_screen context model_source send : t = custom @@ fun mount_context par
     | Model.TasksUpcoming -> "calendar"
     | Model.TasksAll -> "toolbar-task" in
   let disabled = own (Signal.map View_base.outliner_selection_active_ model_source) in
+  let native_filters = match Lui_ui.platform mount_context, Lui_ui.host mount_context with
+    | IOS, SwiftUIHost | AndroidOS, KotlinHost -> true
+    | _ -> false in
   let tab_button value name =
     let label = View_base.tr (Signal.sample model_source) name in
     let selected = own (Signal.map ((=) value) tab) in
     let background = own (Signal.map (fun selected ->
       if selected then "task-tab-selected-background" else "task-tab-background") selected) in
-    let foreground = own (Signal.map (fun selected -> if selected then "link" else "foreground") selected) in
     let identifier = "tasks.tab." ^ Model.tasks_view_section value in
     let on_press _ = update_tasks_view model_source send (fun options -> { options with tab = value }) in
+    let glyph = icon ~name:(`app (tab_icon value)) ~width:16 ~height:16 ~foreground:"foreground" [] in
+    let title = text ~value:label ~line_clamp:1 ~truncate:true ~foreground:"link" [] in
+    let content =
+      if native_filters then
+        custom (fun context parent ->
+          let node = Lui_ui.extension context "task-filter-label" in
+          attach context parent node;
+          Lui_ui.extension_property_signal context node "selected"
+            (own (Signal.map (fun selected -> BoolValue selected) selected));
+          ignore (mount context ~parent:node glyph);
+          ignore (mount context ~parent:node title);
+          node)
+      else row ~gap:8 ~cross:`center [glyph; if_ ~test:selected title] in
     box ~background_signal:background ~corner_radius:22 [
       button ~text:"" ~label ~variant:`ghost
-        ~min_width:44 ~min_height:44 ~padding_horizontal:14 ~corner_radius:22
-        ~selected_signal:selected ~disabled_signal:disabled ~foreground_signal:foreground
-        ~accessibility_identifier:identifier ~on_press [
-          icon ~name:(`app (tab_icon value)) ~width:16 ~height:16 ~foreground_signal:foreground [];
-          if_ ~test:selected
-            (text ~value:label ~line_clamp:1 ~truncate:true ~foreground_signal:foreground
-              ?margin_left:(if Lui_ui.host mount_context = KotlinHost then None else Some 8)
-              ~accessibility_identifier:(identifier ^ ".label") []);
-        ];
+        ~min_width:72 ~min_height:44 ~padding_horizontal:14 ~corner_radius:22
+        ~selected_signal:selected ~disabled_signal:disabled
+        ~accessibility_identifier:identifier ~on_press [content];
     ] in
   let buttons = [tab_button Model.TasksToday "Today"; tab_button Model.TasksUpcoming "Upcoming";
     tab_button Model.TasksAll "All"] in
-  let filters = match Lui_ui.platform mount_context, Lui_ui.host mount_context with
-    | IOS, SwiftUIHost | AndroidOS, KotlinHost ->
+  let filters =
+    if native_filters then
       custom (fun context parent ->
         let node = Lui_ui.extension context "task-filter-strip" in
         attach context parent node;
@@ -2300,7 +2309,7 @@ let tasks_screen context model_source send : t = custom @@ fun mount_context par
           (own (Signal.map (fun tab -> StringValue (Model.tasks_view_section tab)) tab));
         List.iter (fun button -> ignore (mount context ~parent:node button)) buttons;
         node)
-    | _ -> row ~gap:8 ~cross:`center buttons in
+    else row ~gap:8 ~cross:`center buttons in
   let window =
     keyed ~source:(own (Signal.map (fun tab -> [tab]) tab)) ~key:Fun.id ~cmp:compare
       ~mount:(fun _ ->

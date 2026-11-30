@@ -7641,9 +7641,9 @@ let journal_agenda_is_retained_across_navigation () =
     check_eq (find root "tasks.tab.all") all_chip;
     check_eq (find root "tasks.menu.past") (-1);
     let chip_property section = property renderer (find root ("tasks.tab." ^ section)) in
-    let chip_text section = property renderer (find root ("tasks.tab." ^ section ^ ".label")) Lui_protocol.TextValue in
-    check_eq (chip_text "upcoming") (Some (Lui_protocol.StringValue "Upcoming"));
-    check_eq (chip_text "all") None;
+    let chip_selected section = chip_property section Lui_protocol.Selected = Some (Lui_protocol.BoolValue true) in
+    check (chip_selected "upcoming");
+    check (not (chip_selected "all"));
     check_eq (chip_property "all" Lui_protocol.AccessibilityLabel) (Some (Lui_protocol.StringValue "All"));
     tap root "tasks.tab.all";
     let refresh_id = match List.find_map (function
@@ -7654,8 +7654,8 @@ let journal_agenda_is_retained_across_navigation () =
     apply (Model.DequeueEffect refresh_id);
     snapshot work;
     apply (Model.ResolveEffect (refresh_id, true, ""));
-    check_eq (chip_text "all") (Some (Lui_protocol.StringValue "All"));
-    check_eq (chip_text "upcoming") None;
+    check (chip_selected "all");
+    check (not (chip_selected "upcoming"));
     check_eq (find root "tasks.menu.past") (-1);
     let all_group = Journal_task_dates.task_group_key "all" "project" in
     let all_task () = find root "journal-task.work-all-only" in
@@ -7689,7 +7689,7 @@ let journal_agenda_is_retained_across_navigation () =
     tap root all_group;
     check_eq (all_task ()) (-1);
     tap root "tasks.tab.today";
-    check_eq (chip_text "today") (Some (Lui_protocol.StringValue "Today"));
+    check (chip_selected "today");
     check_eq (all_task ()) (-1);
     check (find root "tasks.menu.past" <> -1);
     let pane () = find root "screen.tasks" in

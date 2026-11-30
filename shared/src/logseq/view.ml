@@ -367,6 +367,12 @@ let task_filter_strip_schema () =
   component "task-filter-strip" [profile IOS SwiftUIHost; profile AndroidOS KotlinHost]
     true [] [property "selected" StringScalar true None] []
 
+let task_filter_label_schema () =
+  let open Lui_protocol in
+  let open Lui_extension in
+  component "task-filter-label" [profile IOS SwiftUIHost; profile AndroidOS KotlinHost]
+    true [] [property "selected" BoolScalar true None] []
+
 let outliner_bottom_spacer_schema () =
   let open Lui_protocol in
   let open Lui_extension in
@@ -451,6 +457,7 @@ let extension_registry () =
       [Lui_extension.event "query-changed" [Lui_extension.event_field "query" Lui_extension.StringScalar true]]);
   Lui_extension.register_component registry (journal_task_transition_schema ());
   Lui_extension.register_component registry (task_filter_strip_schema ());
+  Lui_extension.register_component registry (task_filter_label_schema ());
   Lui_extension.register_component registry (outliner_bottom_spacer_schema ());
   Lui_extension.register_component registry (journal_task_chevron_schema ());
   Lui_extension.register_component registry (outliner_continuation_schema ());
