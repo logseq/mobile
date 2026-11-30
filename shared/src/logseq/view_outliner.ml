@@ -2279,7 +2279,8 @@ let tasks_screen context model_source send : t = custom @@ fun mount_context par
       if selected then "task-tab-selected-background" else "task-tab-background") selected) in
     let identifier = "tasks.tab." ^ Model.tasks_view_section value in
     let on_press _ = update_tasks_view model_source send (fun options -> { options with tab = value }) in
-    let glyph = icon ~name:(`app (tab_icon value)) ~width:16 ~height:16 ~foreground:"foreground" [] in
+    let glyph_color = own (Signal.map (fun selected -> if selected then "link" else "foreground") selected) in
+    let glyph = icon ~name:(`app (tab_icon value)) ~width:16 ~height:16 ~foreground_signal:glyph_color [] in
     let title = text ~value:label ~line_clamp:1 ~truncate:true ~foreground:"link" [] in
     let content =
       if native_filters then

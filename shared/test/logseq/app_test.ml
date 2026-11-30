@@ -7642,8 +7642,13 @@ let journal_agenda_is_retained_across_navigation () =
     check_eq (find root "tasks.menu.past") (-1);
     let chip_property section = property renderer (find root ("tasks.tab." ^ section)) in
     let chip_selected section = chip_property section Lui_protocol.Selected = Some (Lui_protocol.BoolValue true) in
+    let chip_icon_color section =
+      let glyph = descendant_with_node_kind renderer (find root ("tasks.tab." ^ section)) Lui_protocol.Icon in
+      property_string renderer glyph Lui_protocol.ForegroundValue in
     check (chip_selected "upcoming");
     check (not (chip_selected "all"));
+    check_eq (chip_icon_color "upcoming") "link";
+    check_eq (chip_icon_color "all") "foreground";
     check_eq (chip_property "all" Lui_protocol.AccessibilityLabel) (Some (Lui_protocol.StringValue "All"));
     tap root "tasks.tab.all";
     let refresh_id = match List.find_map (function
@@ -7656,6 +7661,8 @@ let journal_agenda_is_retained_across_navigation () =
     apply (Model.ResolveEffect (refresh_id, true, ""));
     check (chip_selected "all");
     check (not (chip_selected "upcoming"));
+    check_eq (chip_icon_color "all") "link";
+    check_eq (chip_icon_color "upcoming") "foreground";
     check_eq (find root "tasks.menu.past") (-1);
     let all_group = Journal_task_dates.task_group_key "all" "project" in
     let all_task () = find root "journal-task.work-all-only" in
