@@ -46,6 +46,7 @@ private struct LGPDFSplitContent: View {
     @State private var fraction = 0.5
     @State private var isResizing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
         GeometryReader { geometry in
@@ -92,6 +93,12 @@ private struct LGPDFSplitContent: View {
                 .opacity(fullScreen ? 0 : 1)
                 .allowsHitTesting(!fullScreen)
                 .accessibilityHidden(fullScreen)
+                #if os(iOS)
+                // The phone's PDF workspace owns the split. A second adaptive
+                // split inside its narrower main pane can loop during resize.
+                .environment(\.horizontalSizeClass,
+                    open && UIDevice.current.userInterfaceIdiom == .phone ? .compact : horizontalSizeClass)
+                #endif
                 .environment(\.lgPDFWorkspaceOpen, open)
                 .environment(\.lgPDFMainHidden, fullScreen)
                 .environment(\.lgOpenPDF, { uuid, title, url in

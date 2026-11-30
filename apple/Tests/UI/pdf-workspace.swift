@@ -60,6 +60,9 @@ import UIKit
         try runtime.applyHostUpdate(kind: "graph-loading", payload: "false")
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first!
         let window = UIWindow(windowScene: scene)
+        if ProcessInfo.processInfo.environment["LOGSEQ_DUO_REGULAR_WIDTH"] == "1" {
+            window.traitOverrides.horizontalSizeClass = .regular
+        }
         let host = UIHostingController(rootView: LGRendererRoot(renderer: runtime.renderer))
         window.rootViewController = host
         window.makeKeyAndVisible()
@@ -92,21 +95,22 @@ import UIKit
             guard let fullScreenButton = views(window).compactMap({ $0 as? UIButton }).first(where: { $0.accessibilityIdentifier == "pdf.toggle-fullscreen" }) else {
                 throw failure("The PDF reader needs a visible full-screen and split-view switch")
             }
-            let compact = window.bounds.width < 600
+            let contentFrame = window.safeAreaLayoutGuide.layoutFrame
+            let compact = contentFrame.width < 600
             let initialFrame = pdf.convert(pdf.bounds, to: window)
-            guard compact ? initialFrame.width > window.bounds.width - 12 : initialFrame.maxX < window.bounds.width - 100 else {
+            guard compact ? initialFrame.width > contentFrame.width - 12 : initialFrame.maxX < contentFrame.maxX - 100 else {
                 throw failure("PDFs must open full-screen on narrow windows and split on wide windows")
             }
             if compact {
                 fullScreenButton.sendActions(for: .touchUpInside)
-                try await wait("A narrow screen must still allow explicit split view") { pdf.bounds.width < window.bounds.width * 0.7 }
+                try await wait("A narrow screen must still allow explicit split view") { pdf.bounds.width < contentFrame.width * 0.7 }
             }
             let splitWidth = pdf.bounds.width
             let originalDocument = pdf.document
             let originalMain = views(window).first { $0.accessibilityIdentifier == "outliner.block-action.main-note" }
             let originalPage = pdf.currentPage
             fullScreenButton.sendActions(for: .touchUpInside)
-            try await wait("Full-screen PDF must occupy the entire content width") { pdf.bounds.width > window.bounds.width - 12 }
+            try await wait("Full-screen PDF must occupy the entire content width") { pdf.bounds.width > contentFrame.width - 12 }
             guard pdf.document === originalDocument, pdf.currentPage === originalPage else {
                 throw failure("Full-screen reading must preserve the document and reading page")
             }
@@ -132,7 +136,7 @@ import UIKit
             try await wait("Resizing back must preserve the original split") { abs(pdf.bounds.width - beforeResize) < 1 }
             guard pdf.document === documentBeforeResize else { throw failure("Resizing must retain the PDF document") }
             let frame = pdf.convert(pdf.bounds, to: window)
-            guard frame.width > 100, frame.maxX < window.bounds.width - 100 else {
+            guard frame.width > 100, frame.maxX < contentFrame.maxX - 100 else {
                 throw failure("The PDF must occupy the left column and leave main on the right: \(frame)")
             }
             guard host.presentedViewController == nil else { throw failure("PDF opening must not present Quick Look or a modal") }
