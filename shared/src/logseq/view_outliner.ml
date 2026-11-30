@@ -2267,7 +2267,7 @@ let tasks_screen context model_source send : t = custom @@ fun mount_context par
   let tab_icon = function
     | Model.TasksToday -> "tasks-today"
     | Model.TasksUpcoming -> "calendar"
-    | Model.TasksAll -> "toolbar-task" in
+    | Model.TasksAll -> "tasks-all" in
   let disabled = own (Signal.map View_base.outliner_selection_active_ model_source) in
   let native_filters = match Lui_ui.platform mount_context, Lui_ui.host mount_context with
     | IOS, SwiftUIHost | AndroidOS, KotlinHost -> true
