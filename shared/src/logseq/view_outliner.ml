@@ -2312,9 +2312,11 @@ let tasks_screen context model_source send : t = custom @@ fun mount_context par
         node)
     else row ~gap:8 ~cross:`center buttons in
   let window =
+    (* On SwiftUI, keep the same scroll stack and filter header while a tab has no rows yet. *)
+    let keep_empty = Lui_ui.host mount_context = SwiftUIHost in
     keyed ~source:(own (Signal.map (fun tab -> [tab]) tab)) ~key:Fun.id ~cmp:compare
       ~mount:(fun _ ->
-        View_rows.windowed_keyed ~identifier:"tasks.window" ~source:entries ~key:View_rows.page_entry_identifier ~cmp:compare
+        View_rows.windowed_keyed ~keep_empty ~identifier:"tasks.window" ~source:entries ~key:View_rows.page_entry_identifier ~cmp:compare
           ~is_pinned:View_rows.page_entry_pinned_
           ~mount:(fun entry -> box [mount_journal_task_entry context model_source send entry]) ()) in
   let list = with_journal_task_transition model_source

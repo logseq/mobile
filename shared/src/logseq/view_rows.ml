@@ -140,7 +140,7 @@ let paged_keyed ~identifier ~item_extent ~count ~offset ~on_visible_range ~sourc
       [Lui_elements.keyed ~source:(reactive (fun offset rows viewport -> snd (window offset rows viewport))
         offset source (Signal.value viewport)) ~key ~cmp ~mount]))
 
-let windowed_keyed ?scroll_target ?first_section ?reset_key
+let windowed_keyed ?scroll_target ?first_section ?reset_key ?(keep_empty = false)
     ?(window_size = 32) ?(identifier = "outliner.window") ?(item_extent = 32)
     ?(on_visible_range = fun _ _ -> ()) ?(on_window = fun _ -> ())
     ?(on_prefetch = fun _ -> ()) ?(is_pinned = fun _ -> false)
@@ -216,9 +216,8 @@ let windowed_keyed ?scroll_target ?first_section ?reset_key
       let following = Array.sub items after (min 16 (Array.length items - after)) |> Array.to_list in
       preceding @ following) window))) in
     ignore (Signal.own context.ui_scope (Signal.observe adjacent on_prefetch));
-    let content =
-      Lui_elements.if_ ~test:(own (Signal.cutoff Bool.equal (own (Signal.map (fun items -> Array.length items > 0) items))))
-        (Lui_elements.list ~accessibility_identifier:identifier
+    let window_list =
+        Lui_elements.list ~accessibility_identifier:identifier
           ~data_attrs_signal:metadata ~track_visible_range:true
           ~on_visible_range:(function
             | Lui_elements.Range { first; last } ->
@@ -245,7 +244,12 @@ let windowed_keyed ?scroll_target ?first_section ?reset_key
                     Signal.set range (next_start, window_size)
               end
             | _ -> ())
-          [Lui_elements.keyed ~source:visible ~key ~cmp ~mount]) in
+          [Lui_elements.keyed ~source:visible ~key ~cmp ~mount] in
+    let content =
+      if keep_empty then window_list
+      else
+        Lui_elements.if_ ~test:(own (Signal.cutoff Bool.equal (own (Signal.map (fun items -> Array.length items > 0) items))))
+          window_list in
     Lui_elements.mount context ?parent content)
 
 type reference_entry =

@@ -25,7 +25,7 @@ val paged_keyed : identifier:string -> item_extent:int -> count:int Signal.signa
 val windowed_keyed :
   ?scroll_target:string option Signal.signal ->
   ?first_section:int Signal.signal ->
-  ?reset_key:string Signal.signal -> ?window_size:int -> ?identifier:string -> ?item_extent:int ->
+  ?reset_key:string Signal.signal -> ?keep_empty:bool -> ?window_size:int -> ?identifier:string -> ?item_extent:int ->
   ?on_visible_range:(int -> int -> unit) -> ?on_window:('a list -> unit) ->
   ?on_prefetch:('a list -> unit) -> ?is_pinned:('a -> bool) ->
   ?item_equal:('a -> 'a -> bool) ->

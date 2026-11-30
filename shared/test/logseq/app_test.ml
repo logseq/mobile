@@ -7596,7 +7596,7 @@ let graph_switch_rearms_journal_pagination () =
   ) [ios_backend; kotlin_backend]
 
 let journal_agenda_is_retained_across_navigation () =
-  List.iter (fun backend ->
+  List.iter (fun (ios, backend) ->
     let app = App.create (backend ()) in
     let renderer = Lui_app.runtime app in
     let apply action = send app action; flush app in
@@ -7640,6 +7640,7 @@ let journal_agenda_is_retained_across_navigation () =
     tap root "tasks.tab.upcoming";
     check_eq (find root "tasks.tab.all") all_chip;
     check_eq (find root "tasks.menu.past") (-1);
+    if ios then check (find root "tasks.window" <> -1);
     let chip_property section = property renderer (find root ("tasks.tab." ^ section)) in
     let chip_selected section = chip_property section Lui_protocol.Selected = Some (Lui_protocol.BoolValue true) in
     let chip_icon_color section =
@@ -7651,6 +7652,8 @@ let journal_agenda_is_retained_across_navigation () =
     check_eq (chip_icon_color "all") "foreground";
     check_eq (chip_property "all" Lui_protocol.AccessibilityLabel) (Some (Lui_protocol.StringValue "All"));
     tap root "tasks.tab.all";
+    let loading_window = find root "tasks.window" in
+    if ios then check (loading_window <> -1);
     let refresh_id = match List.find_map (function
       | Model.NodePropertyEffect (id, "journal-tasks.refresh", _) -> Some id
       | _ -> None) (App.model app).pending_effects with
@@ -7659,6 +7662,9 @@ let journal_agenda_is_retained_across_navigation () =
     apply (Model.DequeueEffect refresh_id);
     snapshot work;
     apply (Model.ResolveEffect (refresh_id, true, ""));
+    if ios then
+      check_eq ~msg:"keep the SwiftUI list window mounted while All loads"
+        (find root "tasks.window") loading_window;
     check (chip_selected "all");
     check (not (chip_selected "upcoming"));
     check_eq (chip_icon_color "all") "link";
@@ -7751,7 +7757,7 @@ let journal_agenda_is_retained_across_navigation () =
     apply (Model.ResolveEffect (id, true, ""));
     check_eq (retry ()) (-1);
     check_eq (due ()) (-1)
-  ) [ios_backend; kotlin_backend]
+  ) [true, ios_backend; false, kotlin_backend]
 
 let journal_task_results_edit_and_select_the_source_block () =
   List.iter (fun (ios, backend) ->
