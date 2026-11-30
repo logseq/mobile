@@ -41,6 +41,10 @@ let show_journal_tasks () =
     let current = App.model app in
     View_base.tasks_destination_ current && View_base.node_navigation_inactive_ current) !current_app
 
+let show_all_tasks () =
+  show_journal_tasks ()
+  && (App.model (app ())).Model.tasks_view.tab = Model.TasksAll
+
 let show_notifications () =
   Option.exists (fun app ->
     let current = App.model app in

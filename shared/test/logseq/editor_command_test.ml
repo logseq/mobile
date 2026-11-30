@@ -1497,7 +1497,7 @@ let journal_task_dates_partition_and_recover () = R.with_runtime (fun _ runtime 
   check ~msg:"dated blocks without status still render the graph's default status"
     (member "status" display <> `Null);
   let other_graph = project ~graph:"other"
-    ~read_rows:(fun _ _ _ -> `List [], `List []) () in
+    ~read_rows:(fun _ _ _ -> `List [], `List [], `Null) () in
   check_eq (uuids "today" other_graph) [];
   check_eq ~msg:"revisiting an unchanged resident graph reuses its task projection"
     (project ~read_rows:(fun _ _ _ -> failwith "cache miss") ()) successful;
@@ -1586,6 +1586,46 @@ let task_tabs_follow_status_and_due_dates () = R.with_runtime (fun _ runtime con
   let changed = project false in
   check_eq (uuids "today" changed) [`String Q.owner];
   check_eq (uuids "upcoming" changed) [])
+
+let all_tasks_include_undated_and_out_of_range_blocks () = R.with_runtime (fun _ runtime conn ->
+  let local = Dev_query.Date_time_util.journal_day_to_local_ms in
+  let status uuid choice = put uuid "logseq.property/status"
+    (Ds.Ref_to (Ds.Ident ("logseq.property/status." ^ choice))) in
+  rebase runtime conn [
+    put Q.page "block/journal-day" (Ds.Int64 20261123L);
+    put Q.alpha "block/tags" (Ds.Ref_to (Ds.Ident "logseq.class/Task"));
+    put Q.beta Journal_task_dates.scheduled (Ds.Int64 (local 20270101));
+    put Q.beta Journal_task_dates.deadline (Ds.Int64 (local 20240101));
+    status Q.owner "done";
+    put Q.definition Journal_task_dates.scheduled (Ds.Int64 (local 20261124))];
+  let cache = Journal_task_dates.create_cache () in
+  let project ?read_rows ?(force = false) ~include_all () =
+    Journal_task_dates.project ?read_rows ~include_all cache ~graph:"tasks"
+      ~now:(Int64.to_int (local 20261123)) ~force (Graph_runtime.db runtime) in
+  let ids section snapshot = List.map (member "uuid") (items section snapshot) in
+  let agenda = project ~include_all:false () in
+  check_eq (member "all" agenda) `Null;
+  check (List.mem (`String Q.alpha) (ids "today" agenda));
+  check_eq (ids "upcoming" agenda) [`String Q.definition];
+  let all = project ~include_all:true () in
+  check_eq (ids "all" all)
+    (List.sort compare [`String Q.alpha; `String Q.beta; `String Q.definition; `String Q.owner]);
+  List.iter (fun section -> check_eq (ids section all) (ids section agenda)) ["today"; "upcoming"];
+  let before = Graph_runtime.db runtime in
+  rebase runtime conn [
+    Ds.Retract (Q.ref_uuid Q.beta, Journal_task_dates.scheduled, None);
+    Ds.Retract (Q.ref_uuid Q.beta, Journal_task_dates.deadline, None);
+    status R.gamma "canceled"];
+  let after = Graph_runtime.db runtime in
+  let eids = List.filter_map (fun uuid -> Ds.entid after "block/uuid" (Ds.Uuid uuid)) [Q.beta; R.gamma] in
+  Journal_task_dates.refresh_blocks cache ~before ~after eids;
+  let refreshed = project ~include_all:true ~read_rows:(fun _ _ _ -> fail "expected incremental reuse") () in
+  check_eq (member "error" refreshed) (`Bool false);
+  check_eq (ids "all" refreshed)
+    (List.sort compare [`String Q.alpha; `String Q.definition; `String Q.owner; `String R.gamma]);
+  let failed = project ~include_all:true ~force:true ~read_rows:(fun _ _ _ -> failwith "query failed") () in
+  check_eq (ids "all" failed) (ids "all" refreshed);
+  check_eq (member "all" (project ~include_all:false ())) `Null)
 
 let journal_tasks_use_a_bounded_date_window () = R.with_runtime (fun _ runtime conn ->
   let local = Dev_query.Date_time_util.journal_day_to_local_ms in
@@ -1911,6 +1951,7 @@ let cases = [
   case "block selection toggles with haptic feedback" block_selection_toggles_with_haptic_feedback;
   case "block menu targets the pressed selection" block_menu_targets_the_pressed_selection;
   case "journal Doing tasks follow status and due dates" task_tabs_follow_status_and_due_dates;
+  case "All tasks include undated and out-of-range blocks" all_tasks_include_undated_and_out_of_range_blocks;
   case "journal tasks use a bounded date window" journal_tasks_use_a_bounded_date_window;
   case "Tasks includes tasks from journal pages" tasks_tab_includes_tasks_from_journal_pages;
   case "journal task projection survives page navigation" journal_task_projection_survives_page_navigation;

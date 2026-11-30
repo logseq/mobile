@@ -126,7 +126,8 @@ let journal_tasks_json ?(force = false) session =
        let cache = session.Types.journal_tasks in
        let actor = Option.map snd (collaboration_identity session) in
        let lookback = Option.map (fun read -> read ()) (host session).Types.task_lookback in
-       Journal_task_dates.project ?actor ?lookback cache ~graph:graph_id ~now:(now_ms ()) ~force db
+       let include_all = Option.exists (fun read -> read ()) (host session).Types.show_all_tasks in
+       Journal_task_dates.project ?actor ?lookback ~include_all cache ~graph:graph_id ~now:(now_ms ()) ~force db
      | None -> `Null)
   | _ -> `Null
 
@@ -2845,16 +2846,18 @@ let rec dispatch session action payload =
               | Ok (), Some intent ->
                 let after_stage () =
                   let current = state session in
-                  match Json.Util.member "agendaCollapsedSections" input,
-                        Json.Util.member "editingUuid" input, current.outliner_state.editing,
-                        Json.Util.member "tasksView" input with
-                  | `List collapsed, `String uuid, Some editing, (`Assoc _ as view) when editing.uuid = uuid ->
+                  let disclosed = match Json.Util.member "agendaDisclosedGroups" input with
+                    | `Null -> Json.Util.member "agendaCollapsedSections" input
+                    | groups -> groups in
+                  match disclosed, Json.Util.member "editingUuid" input,
+                        current.outliner_state.editing, Json.Util.member "tasksView" input with
+                  | `List groups, `String uuid, Some editing, (`Assoc _ as view) when editing.uuid = uuid ->
                     let boolean key = Json.Util.member key view = `Bool true in
                     let visible =
                       match Json.Util.member "section" view with
-                      | `String ("today" | "upcoming" as section) ->
+                      | `String ("today" | "upcoming" | "all" as section) ->
                         Journal_task_dates.task_is_visible (journal_tasks_json session) ~section
-                          ~collapsed:(List.filter_map (function `String key -> Some key | _ -> None) collapsed)
+                          ~disclosed_groups:(List.filter_map (function `String key -> Some key | _ -> None) groups)
                           ~group_by_page:(boolean "groupByPage") ~show_completed:(boolean "showCompleted")
                           ~show_past:(boolean "showPast") uuid
                       | _ -> false in

@@ -28,16 +28,20 @@ let lookback_of_string = function
 
 let task_group_key section page = "task-page:" ^ section ^ ":" ^ page
 
+let task_group_is_collapsed ~section ~disclosed_groups page =
+  List.mem (task_group_key section page) disclosed_groups <> (section = "all")
+
 let task_field key = function
   | `Assoc fields -> Option.value ~default:`Null (List.assoc_opt key fields)
   | _ -> `Null
 
 let visible_in_tasks ~section ~show_completed ~show_past task =
-  let status = task_field "ident" (task_field "status" (task_field "block" task)) in
-  (show_completed || status <> `String Task_recurrence.done_ident)
-  && (section = "upcoming" || show_past || task_field "past" task <> `Bool true)
+  if section = "all" then true else
+    let status = task_field "ident" (task_field "status" (task_field "block" task)) in
+    (show_completed || status <> `String Task_recurrence.done_ident)
+    && (section = "upcoming" || show_past || task_field "past" task <> `Bool true)
 
-let task_is_visible agenda ~section ~collapsed ~group_by_page ~show_completed ~show_past uuid =
+let task_is_visible agenda ~section ~disclosed_groups ~group_by_page ~show_completed ~show_past uuid =
   match task_field section agenda with
   | `List tasks ->
     List.exists (fun task ->
@@ -45,7 +49,7 @@ let task_is_visible agenda ~section ~collapsed ~group_by_page ~show_completed ~s
       && visible_in_tasks ~section ~show_completed ~show_past task
       && (not group_by_page ||
         match task_field "pageId" (task_field "block" task) with
-        | `String page -> not (List.mem (task_group_key section page) collapsed)
+        | `String page -> not (task_group_is_collapsed ~section ~disclosed_groups page)
         | _ -> true)) tasks
   | _ -> false
 
@@ -69,7 +73,7 @@ let date = Task_recurrence.date
 let status_attr = "logseq.property/status"
 let doing_ident = "logseq.property/status.doing"
 
-let rows ?actor ?on_comment_reference ?eids ?(lookback = OneWeek) db today lookahead =
+let rows ?actor ?on_comment_reference ?eids ~lookback ~include_all db today lookahead =
   let offset_day days =
     Option.value ~default:today (Dev_query.Date_time_util.journal_day_plus today days) in
   let first_upcoming = offset_day 1 in
@@ -111,13 +115,23 @@ let rows ?actor ?on_comment_reference ?eids ?(lookback = OneWeek) db today looka
   let eids_with_ref attr value =
     Datascript_value.datoms_by_ref db Ds.Aevt attr value |> Seq.map (fun datom -> datom.Ds.e) in
   let doing = Ds.entid db "db/ident" (Ds.Keyword doing_ident) in
+  let task_classes () =
+    Option.fold ~none:[] ~some:(Read.class_descendants db)
+      (Ds.entid db "db/ident" (Ds.Keyword "logseq.class/Task")) in
+  let all_task_classes = if not include_all then [] else
+    let status_classes =
+      match Ds.entid db "db/ident" (Ds.Keyword status_attr) with
+      | None -> []
+      | Some property ->
+        eids_with_ref "logseq.property.class/properties" property
+        |> Seq.flat_map (fun eid -> List.to_seq (Read.class_descendants db eid))
+        |> List.of_seq in
+    List.sort_uniq Int.compare (task_classes () @ status_classes) in
+  let all_class_set = Hashtbl.create (List.length all_task_classes) in
+  List.iter (fun eid -> Hashtbl.add all_class_set eid ()) all_task_classes;
+  let has_task_class eid = List.exists (Hashtbl.mem all_class_set) (Read.ref_eids db eid "block/tags") in
   let doing_classes =
-    match doing with
-    | Some eid when default_status_eid = Some eid ->
-      (match Ds.entid db "db/ident" (Ds.Keyword "logseq.class/Task") with
-       | Some task -> Read.class_descendants db task
-       | None -> [])
-    | _ -> [] in
+    if Option.exists (fun eid -> default_status_eid = Some eid) doing then task_classes () else [] in
   let start = Date.journal_day_to_local_ms first_today in
   let next_after_upcoming = Option.value ~default:last_upcoming (Date.journal_day_plus last_upcoming 1) in
   let stop = Int64.pred (Date.journal_day_to_local_ms next_after_upcoming) in
@@ -145,7 +159,7 @@ let rows ?actor ?on_comment_reference ?eids ?(lookback = OneWeek) db today looka
         Some datom.e
       | _ -> None) in
   let in_today day = day >= first_today && day <= today in
-  let candidates = match eids with
+  let agenda_candidates = match eids with
     | None ->
       let doing_eids = Option.fold ~none:Seq.empty ~some:(eids_with_ref status_attr) doing in
       let doing_class_eids = List.to_seq doing_classes |> Seq.flat_map (eids_with_ref "block/tags") in
@@ -170,6 +184,18 @@ let rows ?actor ?on_comment_reference ?eids ?(lookback = OneWeek) db today looka
         || Option.exists (Read.has_ref db eid status_attr) doing
         || List.exists (Read.has_ref db eid "block/tags") doing_classes
         || List.exists on_recent_journal (Read.ref_eids db eid "block/page")) in
+  let candidates, in_agenda =
+    if not include_all then agenda_candidates, (fun _ -> true)
+    else
+      let agenda_eids = Hashtbl.create 32 in
+      Seq.iter (fun eid -> Hashtbl.replace agenda_eids eid ()) agenda_candidates;
+      let all_candidates = match eids with
+        | Some eids -> List.to_seq eids
+        | None ->
+          let with_attr attr = Ds.Db.datoms db Ds.Aevt ~a:attr () |> Seq.map (fun datom -> datom.Ds.e) in
+          let class_eids = List.to_seq all_task_classes |> Seq.flat_map (eids_with_ref "block/tags") in
+          Seq.concat (List.to_seq [with_attr status_attr; with_attr scheduled; with_attr deadline; class_eids]) in
+      Seq.append (Hashtbl.to_seq_keys agenda_eids) all_candidates, Hashtbl.mem agenda_eids in
   let order_path eid page =
     let rec collect seen path eid =
       if eid = page || List.mem eid seen then path
@@ -180,6 +206,14 @@ let rows ?actor ?on_comment_reference ?eids ?(lookback = OneWeek) db today looka
         | parent :: _ -> collect (eid :: seen) path parent
         | [] -> path in
     collect [] [] eid in
+  let all_page_visibility = Hashtbl.create 16 in
+  let all_page_visible page =
+    match Hashtbl.find_opt all_page_visibility page with
+    | Some visible -> visible
+    | None ->
+      let visible = not (Read.page_is_hidden db page) in
+      Hashtbl.add all_page_visibility page visible;
+      visible in
   let candidates = Seq.filter_map (fun eid ->
     if Hashtbl.mem seen eid then None else (
       Hashtbl.add seen eid ();
@@ -195,19 +229,21 @@ let rows ?actor ?on_comment_reference ?eids ?(lookback = OneWeek) db today looka
         else match Read.ref_eids db eid "block/page" with
           | page :: _ ->
             let day = Read.int_value (Read.value db page "block/journal-day") in
+            let all_row = include_all && (dates <> [] || status <> None || has_task_class eid)
+              && all_page_visible page in
             let visible = ident <> Some "logseq.property/status.canceled" in
             let journal_task = dates = [] && status <> None && Option.exists in_today day in
             let recently_active = dates = [] && ident = Some doing_ident
               && Option.exists (fun date -> in_today (Cache_model.journal_day_for_ms date)) (last_activity eid) in
             let past = (due && not (List.mem today dates)) || (journal_task && day <> Some today) in
-            let today_row = visible && (due || journal_task || recently_active) in
-            let upcoming_row = visible && upcoming && ident <> Some "logseq.property/status.done" in
-            if not today_row && not upcoming_row then None else
+            let today_row = in_agenda eid && visible && (due || journal_task || recently_active) in
+            let upcoming_row = in_agenda eid && visible && upcoming && ident <> Some "logseq.property/status.done" in
+            if not today_row && not upcoming_row && not all_row then None else
             Option.map (fun block ->
               let status = match status with Some _ -> status | None -> default_status in
               let render_block = {block with Cache_model.status} in
               let title, created, updated = page_details page in
-              (today_row, upcoming_row, block.uuid,
+              (today_row, upcoming_row, all_row, block.uuid,
                 `Assoc ["uuid", `String block.uuid; "block", decorate block.uuid (Rpc_encode.block_json render_block);
                   "page", `String title; "pageJournalDay", json_int day;
                   "pageCreated", json_int created; "pageUpdated", json_int updated;
@@ -217,16 +253,21 @@ let rows ?actor ?on_comment_reference ?eids ?(lookback = OneWeek) db today looka
               (Read.block ~with_breadcrumbs:false identity db eid)
           | _ -> None)) candidates
     |> List.of_seq
-    |> List.sort (fun (_, _, left, _) (_, _, right, _) -> String.compare left right) in
-  let today = List.filter_map (fun (today, _, _, row) -> if today then Some row else None) candidates in
-  let upcoming = List.filter_map (fun (_, upcoming, _, row) -> if upcoming then Some row else None) candidates in
-  `List today, `List upcoming
+    |> List.sort (fun (_, _, _, left, _) (_, _, _, right, _) -> String.compare left right) in
+  let today = List.filter_map (fun (today, _, _, _, row) -> if today then Some row else None) candidates in
+  let upcoming = List.filter_map (fun (_, upcoming, _, _, row) -> if upcoming then Some row else None) candidates in
+  let all = if include_all then
+      `List (List.filter_map (fun (_, _, all, _, row) -> if all then Some row else None) candidates)
+    else `Null in
+  `List today, `List upcoming, all
 
 type cached_projection = {
   day : int;
   timezone : string;
   actor : string option;
   lookback : lookback;
+  include_all : bool;
+  all_uuids : Uuids.t;
   db : Ds.db Weak.t;
   result : Json.t;
   comment_references : Uuids.t;
@@ -238,11 +279,16 @@ let create_cache () : cache = ref []
 let remove_cached_graph cache graph = cache := List.remove_assoc graph !cache
 let clear_cache cache = cache := []
 
-let project ?read_rows ?actor ?(lookback = OneWeek) cache ~graph ~now ~force db =
+let task_uuids = function
+  | `List rows -> List.filter_map (fun row -> match task_field "uuid" row with
+      | `String uuid -> Some uuid | _ -> None) rows |> Uuids.of_list
+  | _ -> Uuids.empty
+
+let project ?read_rows ?actor ?(lookback = OneWeek) ?(include_all = false) cache ~graph ~now ~force db =
   let comment_references = ref Uuids.empty in
   let on_comment_reference uuid = comment_references := Uuids.add uuid !comment_references in
   let read_rows = Option.value ~default:(fun db day days ->
-    rows ?actor ~on_comment_reference ~lookback db day days) read_rows in
+    rows ?actor ~on_comment_reference ~lookback ~include_all db day days) read_rows in
   let day = Cache_model.journal_day_for_ms now in
   let timezone = Int64.to_string (Dev_query.Date_time_util.journal_day_to_local_ms day) in
   let previous = match List.assoc_opt graph !cache with
@@ -255,25 +301,28 @@ let project ?read_rows ?actor ?(lookback = OneWeek) cache ~graph ~now ~force db 
     cache := (graph, value) :: List.filteri (fun index _ -> index < 3) remaining;
     value.result in
   match previous with
-  | Some value when not force && Option.exists ((==) db) (Weak.get value.db 0) ->
+  | Some value when not force && value.include_all = include_all
+      && Option.exists ((==) db) (Weak.get value.db 0) ->
     remember value
   | _ ->
     let range = "lookback", `String (lookback_to_string lookback) in
     let result =
       try
         let disabled, days = configuration db in
-        let today, upcoming = read_rows db day (if disabled then None else Some days) in
+        let today, upcoming, all = read_rows db day (if disabled then None else Some days) in
         `Assoc ["graphId", `String graph; "day", `Int day; "error", `Bool false; "success", `Bool true;
-          "retained", `Bool false; range; "today", today; "upcoming", upcoming]
+          "retained", `Bool false; range; "today", today; "upcoming", upcoming; "all", all]
       with error ->
         prerr_endline ("journal task query: " ^ Printexc.to_string error);
         let prior name = match previous with Some value -> member name value.result | None -> `List [] in
         `Assoc ["graphId", `String graph; "day", `Int day; "error", `Bool true;
           "retained", `Bool (Option.exists (fun value -> member "success" value.result = `Bool true || member "retained" value.result = `Bool true) previous);
-          range; "today", prior "today"; "upcoming", prior "upcoming"] in
+          range; "today", prior "today"; "upcoming", prior "upcoming";
+          "all", (if include_all then prior "all" else `Null)] in
     let source = Weak.create 1 in
     Weak.set source 0 (Some db);
-    remember {day; timezone; actor; lookback; db = source; result; comment_references = !comment_references}
+    remember {day; timezone; actor; lookback; include_all; db = source; result;
+      all_uuids = task_uuids (member "all" result); comment_references = !comment_references}
 
 let refreshable_attr = function
   | "block/title" | "block/updated-at" | "block/tx-id"
@@ -313,27 +362,34 @@ let refresh_blocks cache ~before ~after eids =
            conservative entries until the next full projection. *)
         let comment_references = ref cached.comment_references in
         let on_comment_reference uuid = comment_references := Uuids.add uuid !comment_references in
-        let result = if eids = [] then cached.result else
+        let result, all_uuids = if eids = [] then cached.result, cached.all_uuids else
           let disabled, days = configuration after in
-          let uuids = Hashtbl.create (List.length eids) in
-          List.iter (fun eid ->
-            Option.iter (fun uuid -> Hashtbl.replace uuids (`String uuid) ()) (Read.uuid_for_eid after eid)) eids;
-          let today, upcoming = rows ?actor:cached.actor ~on_comment_reference ~eids
-            ~lookback:cached.lookback after cached.day (if disabled then None else Some days) in
+          let uuids = List.filter_map (Read.uuid_for_eid after) eids |> Uuids.of_list in
+          let today, upcoming, all = rows ?actor:cached.actor ~on_comment_reference ~eids
+            ~lookback:cached.lookback ~include_all:cached.include_all
+            after cached.day (if disabled then None else Some days) in
           let uuid row = task_field "uuid" row in
           let compare_rows left right = compare (uuid left) (uuid right) in
           let replace old updated = match old, updated with
             | `List old, `List updated ->
-              let old = List.filter (fun row -> not (Hashtbl.mem uuids (uuid row))) old in
+              let old = List.filter (fun row -> match uuid row with
+                | `String id -> not (Uuids.mem id uuids) | _ -> true) old in
               `List (List.merge compare_rows old updated)
             | _ -> updated in
+          let updated_all = task_uuids all in
+          (* A change to a non-task never needs to walk the All list. *)
+          let all_changed = not (Uuids.is_empty updated_all)
+            || Uuids.exists (fun id -> Uuids.mem id cached.all_uuids) uuids in
+          let all_uuids = if all_changed then Uuids.union (Uuids.diff cached.all_uuids uuids) updated_all
+            else cached.all_uuids in
           `Assoc (List.map (function
             | "today", old -> "today", replace old today
             | "upcoming", old -> "upcoming", replace old upcoming
-            | field -> field) fields) in
+            | "all", old when all_changed -> "all", replace old all
+            | field -> field) fields), all_uuids in
         let source = Weak.create 1 in
         Weak.set source 0 (Some after);
-        {cached with db = source; result; comment_references = !comment_references}
+        {cached with db = source; result; all_uuids; comment_references = !comment_references}
     | _ -> cached in
   (* An unreadable row can be handled by the normal full query and its
      retained-result fallback. The edit is already staged. *)

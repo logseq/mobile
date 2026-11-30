@@ -7614,7 +7614,7 @@ let journal_agenda_is_retained_across_navigation () =
         graphs; outliner_rows = [row]; journal_outliner_rows = [row];
         journal_tasks = `Assoc ["graphId", `String id; "day", `Int day;
           "today", `List [task (id ^ "-overdue") "inbox" 20261122; task (id ^ "-due") "project" day];
-          "upcoming", `List []] } in
+          "upcoming", `List []; "all", `List [task (id ^ "-all-only") "project" 20260901]] } in
     let snapshot data = apply (Model.ApplyCoreSnapshot data) in
     let root = Lui_app.root_node app in
     let find parent id = descendant_with_identifier renderer parent id in
@@ -7638,7 +7638,34 @@ let journal_agenda_is_retained_across_navigation () =
     tap root "tasks.menu.expanded";
     tap root "tasks.tab.upcoming";
     check_eq (find root "tasks.menu.past") (-1);
+    let chip_property section = property renderer (find root ("tasks.tab." ^ section)) in
+    let chip_text section = chip_property section Lui_protocol.TextValue in
+    check_eq (chip_text "upcoming") (Some (Lui_protocol.StringValue "Upcoming"));
+    check_eq (chip_text "all") None;
+    check_eq (chip_property "all" Lui_protocol.AccessibilityLabel) (Some (Lui_protocol.StringValue "All"));
+    tap root "tasks.tab.all";
+    let refresh_id = match List.find_map (function
+      | Model.NodePropertyEffect (id, "journal-tasks.refresh", _) -> Some id
+      | _ -> None) (App.model app).pending_effects with
+      | Some id -> id
+      | None -> fail "Expected All to load its task projection" in
+    apply (Model.DequeueEffect refresh_id);
+    snapshot work;
+    apply (Model.ResolveEffect (refresh_id, true, ""));
+    check_eq (chip_text "all") (Some (Lui_protocol.StringValue "All"));
+    check_eq (chip_text "upcoming") None;
+    check_eq (find root "tasks.menu.past") (-1);
+    let all_group = Journal_task_dates.task_group_key "all" "project" in
+    let all_task () = find root "journal-task.work-all-only" in
+    check (find root all_group <> -1);
+    check_eq (all_task ()) (-1);
+    tap root all_group;
+    check (all_task () <> -1);
+    tap root all_group;
+    check_eq (all_task ()) (-1);
     tap root "tasks.tab.today";
+    check_eq (chip_text "today") (Some (Lui_protocol.StringValue "Today"));
+    check_eq (all_task ()) (-1);
     check (find root "tasks.menu.past" <> -1);
     let pane () = find root "screen.tasks" in
     let group = Journal_task_dates.task_group_key "today" "project" in
@@ -7673,10 +7700,10 @@ let journal_agenda_is_retained_across_navigation () =
       (App.model app).journal_tasks `Null;
     snapshot notes;
     apply (Model.ApplyGraphLoading false);
-    check_eq (Model.journal_tasks_collapsed (App.model app)) [];
+    check_eq (Model.journal_task_disclosed_groups (App.model app)) [];
     check_eq (overdue ()) (-1);
     snapshot work;
-    check_eq (Model.journal_tasks_collapsed (App.model app)) [group];
+    check_eq (Model.journal_task_disclosed_groups (App.model app)) [group];
     let failure = `Assoc (["error", `Bool true; "retained", `Bool true] @
       Yojson.Basic.Util.to_assoc work.journal_tasks) in
     snapshot {work with journal_tasks = failure};
