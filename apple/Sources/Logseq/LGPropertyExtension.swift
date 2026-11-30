@@ -68,6 +68,12 @@ enum LGPropertyExtension {
             properties: [.init(name: "collapsed", kind: .string, isRequired: true)]
         ) { AnyView(LGJournalTaskTransition(context: $0)) })
         try registry.register(LUIAppleExtension(
+            identifier: "task-filter-strip",
+            fingerprint: "lui-extension-v1|17:task-filter-strip|profiles:android/kotlin,ios/swiftui|standard-children:1|children:|properties:8:selected:string:required:none|events:",
+            acceptsStandardChildren: true,
+            properties: [.init(name: "selected", kind: .string, isRequired: true)]
+        ) { AnyView(LGTaskFilterStrip(context: $0)) })
+        try registry.register(LUIAppleExtension(
             identifier: "outliner-bottom-spacer",
             fingerprint: "lui-extension-v1|22:outliner-bottom-spacer|profiles:ios/swiftui|standard-children:0|children:|properties:6:height:int:required:none|events:",
             properties: [.init(name: "height", kind: .int, isRequired: true)]
@@ -114,6 +120,26 @@ private struct LGJournalTaskTransition: View {
             reduceMotion ? nil : journalDisclosureAnimation,
             value: context.property("collapsed")
         )
+    }
+}
+
+private struct LGTaskFilterStrip: View {
+    let context: LUIAppleExtensionViewContext
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let _ = context.revision
+        let selected = context.property("selected")
+        HStack(spacing: 8) {
+            ForEach(context.childIDs, id: \.self) { id in
+                context.content(for: id)
+                    .fixedSize(horizontal: !dynamicTypeSize.isAccessibilitySize, vertical: false)
+            }
+        }
+        .animation(reduceMotion ? nil : journalDisclosureAnimation, value: selected)
+        .sensoryFeedback(.selection, trigger: selected)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

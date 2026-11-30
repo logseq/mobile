@@ -7636,10 +7636,12 @@ let journal_agenda_is_retained_across_navigation () =
     tap root "tasks.menu.compact";
     check (App.model app).tasks_view.compact;
     tap root "tasks.menu.expanded";
+    let all_chip = find root "tasks.tab.all" in
     tap root "tasks.tab.upcoming";
+    check_eq (find root "tasks.tab.all") all_chip;
     check_eq (find root "tasks.menu.past") (-1);
     let chip_property section = property renderer (find root ("tasks.tab." ^ section)) in
-    let chip_text section = chip_property section Lui_protocol.TextValue in
+    let chip_text section = property renderer (find root ("tasks.tab." ^ section ^ ".label")) Lui_protocol.TextValue in
     check_eq (chip_text "upcoming") (Some (Lui_protocol.StringValue "Upcoming"));
     check_eq (chip_text "all") None;
     check_eq (chip_property "all" Lui_protocol.AccessibilityLabel) (Some (Lui_protocol.StringValue "All"));
