@@ -84,6 +84,7 @@ enum LGIconPolicy {
             "tab-tasks": .systemName("checkmark.square"),
             "tab-tasks-selected": .systemName("checkmark.square.fill"),
             "tasks-today": .systemName("sun.max"),
+            "tasks-all": .systemName("checklist"),
             "composer-file": .systemName("doc"),
             "arrow-up": .systemName("arrow.up"),
             "close": .assetName("close"),

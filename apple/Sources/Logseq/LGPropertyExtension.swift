@@ -68,6 +68,18 @@ enum LGPropertyExtension {
             properties: [.init(name: "collapsed", kind: .string, isRequired: true)]
         ) { AnyView(LGJournalTaskTransition(context: $0)) })
         try registry.register(LUIAppleExtension(
+            identifier: "task-filter-strip",
+            fingerprint: "lui-extension-v1|17:task-filter-strip|profiles:android/kotlin,ios/swiftui|standard-children:1|children:|properties:8:selected:string:required:none|events:",
+            acceptsStandardChildren: true,
+            properties: [.init(name: "selected", kind: .string, isRequired: true)]
+        ) { AnyView(LGTaskFilterStrip(context: $0)) })
+        try registry.register(LUIAppleExtension(
+            identifier: "task-filter-label",
+            fingerprint: "lui-extension-v1|17:task-filter-label|profiles:android/kotlin,ios/swiftui|standard-children:1|children:|properties:8:selected:bool:required:none|events:",
+            acceptsStandardChildren: true,
+            properties: [.init(name: "selected", kind: .bool, isRequired: true)]
+        ) { AnyView(LGTaskFilterLabel(context: $0)) })
+        try registry.register(LUIAppleExtension(
             identifier: "outliner-bottom-spacer",
             fingerprint: "lui-extension-v1|22:outliner-bottom-spacer|profiles:ios/swiftui|standard-children:0|children:|properties:6:height:int:required:none|events:",
             properties: [.init(name: "height", kind: .int, isRequired: true)]
@@ -114,6 +126,117 @@ private struct LGJournalTaskTransition: View {
             reduceMotion ? nil : journalDisclosureAnimation,
             value: context.property("collapsed")
         )
+    }
+}
+
+private struct LGTaskFilterStrip: View {
+    let context: LUIAppleExtensionViewContext
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var animatedSelection: LUIExtensionValue?
+
+    init(context: LUIAppleExtensionViewContext) {
+        self.context = context
+        _animatedSelection = State(initialValue: context.property("selected"))
+    }
+
+    var body: some View {
+        let _ = context.revision
+        let selected = context.property("selected")
+        // The shared screen mounts the three filters in this order.
+        LGTaskFilterStripContent(context: context, fixedWidth: !dynamicTypeSize.isAccessibilitySize,
+            progress: AnimatablePair(
+                animatedSelection == .string("today") ? 1 : 0,
+                AnimatablePair(animatedSelection == .string("upcoming") ? 1 : 0,
+                    animatedSelection == .string("all") ? 1 : 0)))
+        .onChange(of: selected) { _, selection in
+            withAnimation(reduceMotion ? nil : journalDisclosureAnimation) {
+                animatedSelection = selection
+            }
+        }
+        .sensoryFeedback(.selection, trigger: selected)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+private extension EnvironmentValues {
+    @Entry var lgTaskFilterProgress: CGFloat? = nil
+}
+
+private struct LGTaskFilterStripContent: View, Animatable {
+    typealias Progress = AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>
+    let context: LUIAppleExtensionViewContext
+    let fixedWidth: Bool
+    nonisolated var progress: Progress
+
+    nonisolated var animatableData: Progress {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    var body: some View {
+        let progresses = [progress.first, progress.second.first, progress.second.second]
+        HStack(spacing: 8) {
+            ForEach(Array(context.childIDs.enumerated()), id: \.element) { index, id in
+                context.content(for: id)
+                    .fixedSize(horizontal: fixedWidth, vertical: false)
+                    .environment(\.lgTaskFilterProgress, progresses.indices.contains(index) ? progresses[index] : nil)
+            }
+        }
+        // The shared progress drives all positions and opacities. Do not animate
+        // each of their intermediate values again as a separate layout change.
+        .transaction { $0.animation = nil }
+    }
+}
+
+private struct LGTaskFilterLabel: View {
+    let context: LUIAppleExtensionViewContext
+    @Environment(\.lgTaskFilterProgress) private var animatedProgress
+
+    var body: some View {
+        let _ = context.revision
+        let progress = animatedProgress ?? (context.property("selected") == .bool(true) ? 1 : 0)
+        let labelOpacity = Double(min(max((progress - 0.32) / 0.68, 0), 1))
+        LGTaskFilterLabelLayout(progress: progress) {
+            ForEach(Array(context.childIDs.enumerated()), id: \.element) { index, id in
+                context.content(for: id)
+                    .opacity(index == 0 ? 1 : labelOpacity)
+            }
+        }
+        .clipped()
+    }
+}
+
+private struct LGTaskFilterLabelLayout: Layout {
+    let progress: CGFloat
+    private let collapsedWidth: CGFloat = 44
+    private let expandedMinimum: CGFloat = 76
+    private let gap: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let icon = subviews[0].sizeThatFits(.unspecified)
+        let label = subviews[1].sizeThatFits(.unspecified)
+        let expandedWidth = max(expandedMinimum, icon.width + gap + label.width)
+        let width = collapsedWidth + (expandedWidth - collapsedWidth) * progress
+        return CGSize(width: min(width, proposal.width ?? width), height: max(icon.height, label.height))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let icon = subviews[0].sizeThatFits(.unspecified)
+        let inset = max(0, (collapsedWidth - icon.width) / 2) * (1 - progress)
+        let layoutDirection = subviews.layoutDirection
+        let origin = layoutDirection == .leftToRight ? bounds.minX : bounds.maxX
+        let direction: CGFloat = layoutDirection == .leftToRight ? 1 : -1
+        let anchor: UnitPoint = layoutDirection == .leftToRight ? .leading : .trailing
+        subviews[0].place(at: CGPoint(x: origin + direction * inset, y: bounds.midY),
+            anchor: anchor, proposal: ProposedViewSize(icon))
+        let labelLeading = inset + icon.width + gap
+        let labelWidth = progress < 1 ? subviews[1].sizeThatFits(.unspecified).width
+            : max(0, bounds.width - labelLeading)
+        subviews[1].place(at: CGPoint(x: origin + direction * labelLeading, y: bounds.midY),
+            anchor: anchor, proposal: ProposedViewSize(width: labelWidth, height: bounds.height))
     }
 }
 

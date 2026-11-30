@@ -110,6 +110,7 @@ fun logseqExtensionRegistry(
     val youtubeStarts = androidx.compose.runtime.mutableStateMapOf<String, Int>()
     registerNodeIcon()
     registerProperties()
+    registerTaskFilterStrip()
     registerTaskDateSheet()
     registerReactionSearchInput()
     registerFilterSearchField()

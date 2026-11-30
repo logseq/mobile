@@ -98,7 +98,7 @@ let task_dates_dialog model_source send : t =
           let current = Signal.sample model_source in
           let collapsed = match editing, current.outliner_edit_scope with
             | Some uuid, Some (scope, target) when target = uuid && scope = View_rows.journal_task_scope uuid ->
-              `List (List.map (fun name -> `String name) (Model.journal_tasks_collapsed current))
+              `List (List.map (fun name -> `String name) (Model.journal_task_disclosed_groups current))
             | _ -> `Null in
           let task_view = match current.destination, collapsed with
             | Model.TasksDestination, `List _ ->
@@ -110,7 +110,7 @@ let task_dates_dialog model_source send : t =
           let payload = Yojson.Basic.to_string (`Assoc [
             "action", `String "saveTaskDates"; "graphId", `String graph;
             "editingUuid", Option.fold ~none:`Null ~some:(fun uuid -> `String uuid) editing;
-            "agendaCollapsedSections", collapsed;
+            "agendaDisclosedGroups", collapsed;
             "tasksView", task_view;
             "targets", `List targets; "changes", `Assoc changes; "repeat", repeat]) in
           ignore (send (Model.SubmitNodeProperty (key, payload)))
@@ -2054,9 +2054,11 @@ let journal_task_row context model_source task_source send =
         outliner_discussion context view_model source send_block;
       ])
 
-let task_heading ?page context model_source send section ~identifier label =
+let task_heading ~page context model_source send group (label, count) =
     let collapsed = Signal.map (fun (model : Model.logseq_model) ->
-      List.mem section (Model.journal_tasks_collapsed model)) model_source in
+      let section = Model.tasks_view_section model.tasks_view.tab in
+      Journal_task_dates.task_group_is_collapsed ~section
+        ~disclosed_groups:(Model.journal_task_disclosed_groups model) page) model_source in
     let title = text ~value:label ~style_class:"semibold" ~foreground:"muted-foreground" [] in
     let chevron =
       if Lui_ui.platform context = IOS && Lui_ui.host context = SwiftUIHost then
@@ -2071,33 +2073,38 @@ let task_heading ?page context model_source send section ~identifier label =
       else icon ~name:(`app "chevron-down")
         ~name_signal:(Signal.map (fun collapsed -> `app (if collapsed then "chevron-right" else "chevron-down")) collapsed)
         ~width:14 ~height:14 ~foreground:"muted-foreground" [] in
-    let contents = if Lui_ui.host context = KotlinHost then
-        [row ~gap:6 ~cross:`center [title; chevron]]
-      else [title; box ~width:6 []; chevron] in
-    let toggle () = ignore (send (Model.ToggleJournalTaskSection section)) in
+    let toggle () = ignore (send (Model.ToggleJournalTaskSection group)) in
     let current = Signal.sample model_source in
-    box ~padding_horizontal:16 ~margin_top:12 (match page with
-    | Some page when page <> "" ->
+    let disabled = Signal.map View_base.outliner_selection_active_ model_source in
+    box ~padding_horizontal:16 ~margin_top:12 (match count with
+    | Some count ->
+      let disclosure_disabled = Signal.map (fun model -> not (Model.task_group_toggle_allowed model group)) model_source in
+      [button ~variant:`ghost ~padding_horizontal:0 ~min_height:44 ~text:"" ~label
+        ~disabled_signal:disclosure_disabled ~accessibility_identifier:group ~on_press:(fun _ -> toggle ()) [
+          row ~grow:1.0 ~gap:8 ~cross:`center [
+            box ~grow:1.0 [title];
+            text ~value:(string_of_int count) ~style_class:"footnote" ~foreground:"muted-foreground" [];
+            chevron;
+          ]
+        ]]
+    | None when page <> "" ->
       let disclosure_label = Signal.map (fun collapsed ->
         View_base.tr current (if collapsed then "Expand" else "Collapse")) collapsed in
       [row ~gap:0 ~cross:`center [
         button ~variant:`ghost ~padding_horizontal:0 ~foreground:"muted-foreground"
           ~min_height:44 ~text_alignment:`start ~text:label
           ~label:(View_base.tr_named current "Open {1}" label)
-          ~disabled_signal:(Signal.map View_base.outliner_selection_active_ model_source)
-          ~accessibility_identifier:(identifier ^ ".open")
+          ~disabled_signal:disabled ~accessibility_identifier:(group ^ ".open")
           ~on_press:(fun _ -> ignore (send (View_base.request_node_action (Signal.sample model_source) page))) [title];
         View_base.with_string_prop_signal AccessibilityLabel disclosure_label
           (button ~variant:`ghost ~width:44 ~min_height:44 ~text:""
-            ~disabled_signal:(Signal.map View_base.outliner_selection_active_ model_source)
-            ~accessibility_identifier:identifier ~on_press:(fun _ -> toggle ()) [chevron]);
+            ~disabled_signal:disabled ~accessibility_identifier:group ~on_press:(fun _ -> toggle ()) [chevron]);
       ]]
-    | _ ->
-      (if page = None then [separator []] else []) @
+    | None ->
       [button ~variant:`ghost ~padding_horizontal:0 ~foreground:"muted-foreground"
         ~min_height:44 ~text_alignment:`start ~text:label ~label
-        ~accessibility_identifier:identifier
-        ~on_press:(fun _ -> toggle ()) contents])
+        ~disabled_signal:disabled ~accessibility_identifier:group
+        ~on_press:(fun _ -> toggle ()) [row ~gap:6 ~cross:`center [title; chevron]]])
 
 let journal_task_entry context model_source send = function
   | View_rows.Journal_task_error ->
@@ -2122,7 +2129,7 @@ let with_journal_task_transition model_source content =
       attach context parent node;
       Lui_ui.extension_property_signal context node "collapsed"
         (Signal.map (fun model ->
-          StringValue (String.concat "," (List.sort String.compare (Model.journal_tasks_collapsed model)))) model_source);
+          StringValue (String.concat "," (List.sort String.compare (Model.journal_task_disclosed_groups model)))) model_source);
       ignore (mount context ~parent:node content);
       node
     | _ -> mount context ?parent content
@@ -2132,9 +2139,10 @@ let mount_journal_task_entry context model_source send entry_source =
   | View_rows.Journal_task_row (initial, _) ->
     journal_task_row context model_source (Signal.map (function
       | View_rows.Journal_task_row (task, _) -> task | _ -> initial) entry_source) send
-  | View_rows.Tasks_page_heading (section, page, initial) ->
-    reactive (task_heading ~page context model_source send section ~identifier:section)
-      (Signal.map (function View_rows.Tasks_page_heading (_, _, title) -> title | _ -> initial) entry_source)
+  | View_rows.Tasks_page_heading (group, page, label, count) ->
+    reactive (task_heading ~page context model_source send group)
+      (Signal.map (function View_rows.Tasks_page_heading (_, _, label, count) -> label, count
+        | _ -> label, count) entry_source)
   | entry -> journal_task_entry context model_source send entry
 
 let outliner_bottom_spacer () =
@@ -2233,66 +2241,113 @@ let tasks_screen context model_source send : t = custom @@ fun mount_context par
   let own signal = Signal.own_signal mount_context.ui_scope signal in
   let tab = own (Signal.map (fun (current : Model.logseq_model) -> current.tasks_view.tab) model_source) in
   let entry_inputs_equal (left : Model.logseq_model) (right : Model.logseq_model) =
-    left.journal_tasks = right.journal_tasks
-    && left.tasks_view = right.tasks_view
+    let section = Model.tasks_view_section left.tasks_view.tab in
+    let task_input field =
+      let previous = journal_task_field field left.journal_tasks in
+      let next = journal_task_field field right.journal_tasks in
+      previous == next || previous = next in
+    left.tasks_view = right.tasks_view
+    && task_input section
+    && task_input "error"
     && left.journal_title_format = right.journal_title_format
     && left.language = right.language
     && left.system_language = right.system_language
     && left.selected_graph_id = right.selected_graph_id
-    && Model.journal_tasks_collapsed left = Model.journal_tasks_collapsed right
+    && Model.journal_task_disclosed_groups left = Model.journal_task_disclosed_groups right
     && left.outliner_edit_scope = right.outliner_edit_scope
     && Option.map (fun (edit : Model.outliner_editing) -> edit.editing_uuid) left.outliner_editing =
        Option.map (fun (edit : Model.outliner_editing) -> edit.editing_uuid) right.outliner_editing in
   let entry_inputs = own (Signal.cutoff entry_inputs_equal model_source) in
   let entries = own (Signal.map View_rows.tasks_view_rows entry_inputs) in
   let empty = own (Signal.map ((=) []) entries) in
-  let tab_button id name image value =
+  let loading = own (Signal.map (fun (current : Model.logseq_model) ->
+    current.tasks_view.tab = Model.TasksAll
+    && journal_task_field "all" current.journal_tasks = `Null
+    && task_effect_active "journal-tasks.refresh" current) model_source) in
+  let tab_icon = function
+    | Model.TasksToday -> "tasks-today"
+    | Model.TasksUpcoming -> "calendar"
+    | Model.TasksAll -> "tasks-all" in
+  let disabled = own (Signal.map View_base.outliner_selection_active_ model_source) in
+  let native_filters = match Lui_ui.platform mount_context, Lui_ui.host mount_context with
+    | IOS, SwiftUIHost | AndroidOS, KotlinHost -> true
+    | _ -> false in
+  let tab_button value name =
     let label = View_base.tr (Signal.sample model_source) name in
     let selected = own (Signal.map ((=) value) tab) in
     let background = own (Signal.map (fun selected ->
       if selected then "task-tab-selected-background" else "task-tab-background") selected) in
-    View_base.with_string_prop_signal BackgroundValue background (box ~corner_radius:22 [
-      button ~text:label ~label ~icon:(`app image) ~variant:`ghost ~min_height:44
-        ~padding_horizontal:15 ~corner_radius:22 ~selected_signal:selected
-        ~disabled_signal:(own (Signal.map View_base.outliner_selection_active_ model_source))
-        ~foreground_signal:(own (Signal.map (fun selected -> if selected then "link" else "foreground") selected))
-        ~accessibility_identifier:("tasks.tab." ^ id)
-        ~on_press:(fun _ -> update_tasks_view model_source send (fun options -> { options with tab = value })) [];
+    let identifier = "tasks.tab." ^ Model.tasks_view_section value in
+    let on_press _ = update_tasks_view model_source send (fun options -> { options with tab = value }) in
+    let glyph_color = own (Signal.map (fun selected -> if selected then "link" else "foreground") selected) in
+    let glyph = icon ~name:(`app (tab_icon value)) ~width:16 ~height:16 ~foreground_signal:glyph_color [] in
+    let title = text ~value:label ~line_clamp:1 ~truncate:true ~foreground:"link" [] in
+    let content =
+      if native_filters then
+        custom (fun context parent ->
+          let node = Lui_ui.extension context "task-filter-label" in
+          attach context parent node;
+          Lui_ui.extension_property_signal context node "selected"
+            (own (Signal.map (fun selected -> BoolValue selected) selected));
+          ignore (mount context ~parent:node glyph);
+          ignore (mount context ~parent:node title);
+          node)
+      else row ~gap:8 ~cross:`center [glyph; if_ ~test:selected title] in
+    box ~background_signal:background ~corner_radius:22 [
+      button ~text:"" ~label ~variant:`ghost
+        ~min_width:72 ~min_height:44 ~padding_horizontal:14 ~corner_radius:22
+        ~selected_signal:selected ~disabled_signal:disabled
+        ~accessibility_identifier:identifier ~on_press [content];
+    ] in
+  let buttons = [tab_button Model.TasksToday "Today"; tab_button Model.TasksUpcoming "Upcoming";
+    tab_button Model.TasksAll "All"] in
+  let filters =
+    if native_filters then
+      custom (fun context parent ->
+        let node = Lui_ui.extension context "task-filter-strip" in
+        attach context parent node;
+        Lui_ui.extension_property_signal context node "selected"
+          (own (Signal.map (fun tab -> StringValue (Model.tasks_view_section tab)) tab));
+        List.iter (fun button -> ignore (mount context ~parent:node button)) buttons;
+        node)
+    else row ~gap:8 ~cross:`center buttons in
+  let window =
+    (* On SwiftUI, keep the same scroll stack and filter header while a tab has no rows yet. *)
+    let keep_empty = Lui_ui.host mount_context = SwiftUIHost in
+    keyed ~source:(own (Signal.map (fun tab -> [tab]) tab)) ~key:Fun.id ~cmp:compare
+      ~mount:(fun _ ->
+        View_rows.windowed_keyed ~keep_empty ~identifier:"tasks.window" ~source:entries ~key:View_rows.page_entry_identifier ~cmp:compare
+          ~is_pinned:View_rows.page_entry_pinned_
+          ~mount:(fun entry -> box [mount_journal_task_entry context model_source send entry]) ()) in
+  let list = with_journal_task_transition model_source
+    (virtual_list ~grow:1.0 ~gap:0 ~accessibility_identifier:"list.tasks" [
+      column ~gap:12 ~padding_horizontal:16 ~padding_vertical:12 [
+        heading ~value:(View_base.tr (Signal.sample model_source) "Tasks")
+          ~level:`h1 ~style_class:"semibold" ~accessibility_identifier:"tasks.title" [];
+        filters;
+      ];
+      box ~height:16 [];
+      window;
+      outliner_bottom_spacer ();
     ]) in
+  let title = View_base.tr (Signal.sample model_source) in
+  let empty_icon = own (Signal.map (fun tab -> `app (tab_icon tab)) tab) in
+  let empty_text = own (Signal.map (fun tab ->
+    title (if tab = Model.TasksUpcoming then "No upcoming tasks" else "No tasks to show")) tab) in
   mount mount_context ?parent (View_base.with_reading_insets
     (column ~grow:1.0 ~accessibility_identifier:"screen.tasks" [
-      keyed ~source:(own (Signal.map2 (fun tab empty -> [tab, empty]) tab empty)) ~key:Fun.id ~cmp:compare
-        ~mount:(fun source ->
-          let active_tab, is_empty = Signal.sample source in
-          let list = with_journal_task_transition model_source
-            (virtual_list ~grow:1.0 ~gap:0 ~accessibility_identifier:"list.tasks" [
-              column ~gap:12 ~padding_horizontal:16 ~padding_vertical:12 [
-                heading ~value:(View_base.tr (Signal.sample model_source) "Tasks")
-                  ~level:`h1 ~style_class:"semibold" ~accessibility_identifier:"tasks.title" [];
-                row ~gap:8 ~cross:`center [
-                  tab_button "today" "Today" "tasks-today" Model.TasksToday;
-                  tab_button "upcoming" "Upcoming" "calendar" Model.TasksUpcoming;
-                ];
-              ];
-              box ~height:16 [];
-              View_rows.windowed_keyed ~identifier:"tasks.window" ~source:entries ~key:View_rows.page_entry_identifier ~cmp:compare
-                ~is_pinned:View_rows.page_entry_pinned_
-                ~mount:(fun entry -> box [mount_journal_task_entry context model_source send entry]) ();
-              outliner_bottom_spacer ();
-            ]) in
-          if not is_empty then list
-          else overlay ~grow:1.0 ~alignment:`center [
-            box ~grow:1.0 [list];
-            column ~gap:10 ~cross:`center ~padding_horizontal:16 [
-              icon ~name:(`app (if active_tab = Model.TasksToday then "tasks-today" else "calendar"))
-                ~width:25 ~height:25 ~foreground:"muted-foreground"
-                ~accessibility_identifier:"tasks.empty.icon" [];
-              text ~value:(View_base.tr (Signal.sample model_source)
-                (if active_tab = Model.TasksToday then "No tasks to show" else "No upcoming tasks"))
-                ~text_alignment:`center ~foreground:"muted-foreground"
-                ~accessibility_identifier:"tasks.empty" [];
-            ];
+      overlay ~grow:1.0 ~alignment:`center [
+        box ~grow:1.0 [list];
+        if_ ~test:(own (Signal.map2 ( && ) empty loading))
+          (spinner ~accessibility_identifier:"tasks.loading" []);
+        if_ ~test:(own (Signal.map2 (fun empty loading -> empty && not loading) empty loading))
+          (column ~gap:10 ~cross:`center ~padding_horizontal:16 [
+            icon ~name_signal:empty_icon ~name:(`app (tab_icon Model.TasksToday))
+              ~width:25 ~height:25 ~foreground:"muted-foreground" ~accessibility_identifier:"tasks.empty.icon" [];
+            text ~value_signal:empty_text ~text_alignment:`center ~foreground:"muted-foreground"
+              ~accessibility_identifier:"tasks.empty" [];
           ]);
+      ];
     ]))
 
 let outliner_entries ?prefetch_history ?reset_key context model_source ~source send : t =

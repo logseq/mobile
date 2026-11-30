@@ -142,6 +142,47 @@ let check_rtc_and_tasks db =
     assert (task "today" date = None && Option.is_some (task "upcoming" date)));
   print_endline "RTC edits, repeated Enter with confirmations, and Tasks edits are within budget"
 
+let check_all_task_edits db =
+  let agenda = ref `Null in
+  let request () = Journal_task_dates.All_visible (Journal_task_dates.projection_revision !agenda) in
+  let agenda_payload response = Workload.member "journalTasks" (Workload.result response) in
+  let all_rows () = Json.Util.to_list (Workload.member "all" !agenda) in
+  let target () = List.find (fun row -> Workload.member "uuid" row = `String Workload.external_task) (all_rows ()) in
+  Workload.with_session ~show_journal_tasks:(fun () -> true) ~all_tasks_request:request db (fun session ->
+    let initial = agenda_payload (Workload.dispatch session "clearSelectedPage" "") in
+    agenda := initial;
+    assert (List.length (all_rows ()) = 1_040);
+    let full_size = String.length (Json.to_string initial) in
+    let transport = Workload.connected session in
+    Workload.edit_external_task session;
+    let draft, (_, _, size) = measure (fun () -> Workload.type_external_task session) in
+    assert (agenda_payload draft = `Null && size < 8_192);
+    let change label run =
+      let response, (ms, _, response_size) = measure (fun () -> run session) in
+      let payload = agenda_payload response in
+      let delta_size = String.length (Json.to_string payload) in
+      assert (Journal_task_dates.delta_base payload = Journal_task_dates.projection_revision !agenda);
+      assert (Workload.member "all" payload = `Null && delta_size < 8_192);
+      agenda := Journal_task_dates.apply_delta !agenda payload;
+      assert (List.length (all_rows ()) = 1_040);
+      let _, ack = Workload.confirm_pending session transport in
+      let acknowledgment = agenda_payload ack in
+      if acknowledgment <> `Null then begin
+        assert (Journal_task_dates.delta_base acknowledgment = Journal_task_dates.projection_revision !agenda);
+        assert (String.length (Json.to_string acknowledgment) < 8_192);
+        agenda := Journal_task_dates.apply_delta !agenda acknowledgment
+      end;
+      Printf.printf "All %s: %.2f ms, %d-byte agenda delta, %d-byte response (full agenda %d bytes)\n%!"
+        label ms delta_size response_size full_size in
+    change "title edit" Workload.save;
+    assert (Workload.member "title" (Workload.member "block" (target ())) = `String "Updated task");
+    change "status change" Workload.external_task_status;
+    assert (Workload.member "ident" (Workload.member "status" (Workload.member "block" (target ())))
+      = `String "logseq.property/status.doing");
+    let before = Workload.member "scheduled" (target ()) in
+    change "date change" Workload.external_task_date;
+    assert (before <> Workload.member "scheduled" (target ())))
+
 let check db =
   Workload.with_session db (fun session ->
     let today = Workload.result (Workload.open_today session) in
@@ -215,6 +256,6 @@ let check db =
 let () =
   let db = Workload.fixture () in
   match Array.to_list Sys.argv with
-  | [_] -> check db; check_notification_demand db; check_rtc_and_tasks db
+  | [_] -> check db; check_notification_demand db; check_rtc_and_tasks db; check_all_task_edits db
   | [_; "--bench"; count] when int_of_string count > 0 -> benchmark db (int_of_string count)
   | _ -> failwith "usage: outliner_perf [--bench ITERATIONS]"

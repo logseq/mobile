@@ -7596,7 +7596,7 @@ let graph_switch_rearms_journal_pagination () =
   ) [ios_backend; kotlin_backend]
 
 let journal_agenda_is_retained_across_navigation () =
-  List.iter (fun backend ->
+  List.iter (fun (ios, backend) ->
     let app = App.create (backend ()) in
     let renderer = Lui_app.runtime app in
     let apply action = send app action; flush app in
@@ -7614,7 +7614,7 @@ let journal_agenda_is_retained_across_navigation () =
         graphs; outliner_rows = [row]; journal_outliner_rows = [row];
         journal_tasks = `Assoc ["graphId", `String id; "day", `Int day;
           "today", `List [task (id ^ "-overdue") "inbox" 20261122; task (id ^ "-due") "project" day];
-          "upcoming", `List []] } in
+          "upcoming", `List []; "all", `List [task (id ^ "-all-only") "project" 20260901]] } in
     let snapshot data = apply (Model.ApplyCoreSnapshot data) in
     let root = Lui_app.root_node app in
     let find parent id = descendant_with_identifier renderer parent id in
@@ -7636,9 +7636,74 @@ let journal_agenda_is_retained_across_navigation () =
     tap root "tasks.menu.compact";
     check (App.model app).tasks_view.compact;
     tap root "tasks.menu.expanded";
+    let all_chip = find root "tasks.tab.all" in
     tap root "tasks.tab.upcoming";
+    check_eq (find root "tasks.tab.all") all_chip;
     check_eq (find root "tasks.menu.past") (-1);
+    if ios then check (find root "tasks.window" <> -1);
+    let chip_property section = property renderer (find root ("tasks.tab." ^ section)) in
+    let chip_selected section = chip_property section Lui_protocol.Selected = Some (Lui_protocol.BoolValue true) in
+    let chip_icon_color section =
+      let glyph = descendant_with_node_kind renderer (find root ("tasks.tab." ^ section)) Lui_protocol.Icon in
+      property_string renderer glyph Lui_protocol.ForegroundValue in
+    check (chip_selected "upcoming");
+    check (not (chip_selected "all"));
+    check_eq (chip_icon_color "upcoming") "link";
+    check_eq (chip_icon_color "all") "foreground";
+    check_eq (chip_property "all" Lui_protocol.AccessibilityLabel) (Some (Lui_protocol.StringValue "All"));
+    tap root "tasks.tab.all";
+    let loading_window = find root "tasks.window" in
+    if ios then check (loading_window <> -1);
+    let refresh_id = match List.find_map (function
+      | Model.NodePropertyEffect (id, "journal-tasks.refresh", _) -> Some id
+      | _ -> None) (App.model app).pending_effects with
+      | Some id -> id
+      | None -> fail "Expected All to load its task projection" in
+    apply (Model.DequeueEffect refresh_id);
+    snapshot work;
+    apply (Model.ResolveEffect (refresh_id, true, ""));
+    if ios then
+      check_eq ~msg:"keep the SwiftUI list window mounted while All loads"
+        (find root "tasks.window") loading_window;
+    check (chip_selected "all");
+    check (not (chip_selected "upcoming"));
+    check_eq (chip_icon_color "all") "link";
+    check_eq (chip_icon_color "upcoming") "foreground";
+    check_eq (find root "tasks.menu.past") (-1);
+    let all_group = Journal_task_dates.task_group_key "all" "project" in
+    let all_task () = find root "journal-task.work-all-only" in
+    check (find root all_group <> -1);
+    check_eq (all_task ()) (-1);
+    tap root all_group;
+    check (all_task () <> -1);
+    tap root all_group;
+    check_eq (all_task ()) (-1);
+    let group_enabled () = property renderer (find root all_group) Lui_protocol.Enabled <> Some (Lui_protocol.BoolValue false) in
+    tap root "tasks.menu.select";
+    check (App.model app).tasks_selection_mode;
+    check (group_enabled ());
+    tap root all_group;
+    check (all_task () <> -1);
+    check (not (group_enabled ()));
+    let task_row = descendant_with_extension renderer app (all_task ()) "outliner-block-row" in
+    check (task_row <> -1);
+    dispatch app (Lui_protocol.ExtensionEvent (task_row, "outliner-block-row", "toggle-selection",
+      Lui_protocol.String_map.singleton "uuid" (Lui_protocol.StringValue "work-all-only")));
+    flush app;
+    check (List.exists (function Model.EditorOutlinerEventEffect (_, payload) ->
+      Yojson.Basic.Util.member "type" (Yojson.Basic.from_string payload) = `String "toggleBlockSelection"
+      | _ -> false) (App.model app).pending_effects);
+    let selection = (App.model app).pending_effects |> List.find_map (function
+      | Model.EditorOutlinerEventEffect (id, _) -> Some id | _ -> None) in
+    let id = Option.get selection in
+    apply (Model.DequeueEffect id);
+    apply (Model.ResolveEffect (id, true, ""));
+    apply (Model.PerformOutlinerToolbarAction "unselect");
+    tap root all_group;
+    check_eq (all_task ()) (-1);
     tap root "tasks.tab.today";
+    check (chip_selected "today");
+    check_eq (all_task ()) (-1);
     check (find root "tasks.menu.past" <> -1);
     let pane () = find root "screen.tasks" in
     let group = Journal_task_dates.task_group_key "today" "project" in
@@ -7673,10 +7738,10 @@ let journal_agenda_is_retained_across_navigation () =
       (App.model app).journal_tasks `Null;
     snapshot notes;
     apply (Model.ApplyGraphLoading false);
-    check_eq (Model.journal_tasks_collapsed (App.model app)) [];
+    check_eq (Model.journal_task_disclosed_groups (App.model app)) [];
     check_eq (overdue ()) (-1);
     snapshot work;
-    check_eq (Model.journal_tasks_collapsed (App.model app)) [group];
+    check_eq (Model.journal_task_disclosed_groups (App.model app)) [group];
     let failure = `Assoc (["error", `Bool true; "retained", `Bool true] @
       Yojson.Basic.Util.to_assoc work.journal_tasks) in
     snapshot {work with journal_tasks = failure};
@@ -7692,7 +7757,7 @@ let journal_agenda_is_retained_across_navigation () =
     apply (Model.ResolveEffect (id, true, ""));
     check_eq (retry ()) (-1);
     check_eq (due ()) (-1)
-  ) [ios_backend; kotlin_backend]
+  ) [true, ios_backend; false, kotlin_backend]
 
 let journal_task_results_edit_and_select_the_source_block () =
   List.iter (fun (ios, backend) ->

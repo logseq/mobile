@@ -49,7 +49,7 @@ type sidebar_page =
 
 type node_deletion = PageToDelete of sidebar_page | BlockToDelete of sidebar_page
 
-type tasks_tab = TasksToday | TasksUpcoming
+type tasks_tab = TasksToday | TasksUpcoming | TasksAll
 type push_preferences = { enabled : bool; comments : bool; reactions : bool }
 type task_sort = ScheduledDate | DeadlineDate | PageOrder
 type task_page_sort = PageName | PageUpdated | PageCreated
@@ -1168,7 +1168,7 @@ let journal_task_retry_available_ (current : logseq_model) =
 let outliner_task_selection_ (current : logseq_model) =
   current.outliner_selected_task_block_ids <> []
 
-let journal_tasks_collapsed (current : logseq_model) =
+let journal_task_disclosed_groups (current : logseq_model) =
   match current.selected_graph_id, journal_task_field "day" current.journal_tasks with
   | Some graph, `Int day ->
     (match Lui_protocol.String_map.find_opt graph current.journal_task_disclosures with
@@ -1176,7 +1176,7 @@ let journal_tasks_collapsed (current : logseq_model) =
      | _ -> [])
   | _ -> []
 
-let set_journal_tasks_collapsed (current : logseq_model) sections =
+let set_journal_task_disclosed_groups (current : logseq_model) sections =
   match current.selected_graph_id, journal_task_field "day" current.journal_tasks with
   | Some graph, `Int day ->
     {current with journal_task_disclosures =
@@ -1184,7 +1184,10 @@ let set_journal_tasks_collapsed (current : logseq_model) sections =
       else Lui_protocol.String_map.add graph (day, sections) current.journal_task_disclosures}
   | _ -> current
 
-let tasks_view_section = function TasksToday -> "today" | TasksUpcoming -> "upcoming"
+let tasks_view_section = function
+  | TasksToday -> "today"
+  | TasksUpcoming -> "upcoming"
+  | TasksAll -> "all"
 
 let tasks_selection_active current =
   let selecting = function
@@ -1197,6 +1200,12 @@ let tasks_selection_active current =
   current.destination = TasksDestination
   && (current.tasks_selection_mode || current.outliner_selected_block_ids <> []
       || List.exists selecting current.pending_effects || List.exists selecting current.in_flight_effects)
+
+let task_group_toggle_allowed current group =
+  not (tasks_selection_active current)
+  || (current.tasks_view.tab = TasksAll
+      && String.starts_with ~prefix:(Journal_task_dates.task_group_key "all" "") group
+      && not (List.mem group (journal_task_disclosed_groups current)))
 
 let graph_refresh_active_ current = graph_effect_active_ current "refresh"
 let graph_create_active_ current = graph_effect_active_ current "create"
@@ -1765,7 +1774,7 @@ let settle_hidden_task_editor ?(remount = false) current =
   match current.destination, current.outliner_edit_scope with
   | TasksDestination, Some (scope, uuid) when scope = "journal-task." ^ uuid ->
     let visible = Journal_task_dates.task_is_visible current.journal_tasks
-      ~section:(tasks_view_section options.tab) ~collapsed:(journal_tasks_collapsed current)
+      ~section:(tasks_view_section options.tab) ~disclosed_groups:(journal_task_disclosed_groups current)
       ~group_by_page:options.group_by_page ~show_completed:options.show_completed
       ~show_past:options.show_past uuid in
     if remount || not visible then begin
@@ -2416,12 +2425,12 @@ let rec update (current : logseq_model) action =
       | _ -> None in
     if field = "scheduled" || field = "deadline" then open_task_date_editor current [uuid] editing field
     else current
-  | ToggleJournalTaskSection _ when tasks_selection_active current -> current
+  | ToggleJournalTaskSection group when not (task_group_toggle_allowed current group) -> current
   | ToggleJournalTaskSection section ->
-    let collapsed = journal_tasks_collapsed current in
-    let updated = set_journal_tasks_collapsed current
-      (if List.mem section collapsed then List.filter ((<>) section) collapsed
-       else section :: collapsed) in
+    let groups = journal_task_disclosed_groups current in
+    let updated = set_journal_task_disclosed_groups current
+      (if List.mem section groups then List.filter ((<>) section) groups
+       else section :: groups) in
     settle_hidden_task_editor updated
   | RetryJournalTasks ->
     let key = "journal-tasks.refresh" in
@@ -2520,6 +2529,22 @@ let rec update (current : logseq_model) action =
     let applied = if projection.is_pdf_patch || projection.is_collaboration_patch then current
       else apply_core_snapshot current projection in
     let graph_changed = applied.selected_graph_id <> current.selected_graph_id in
+    let applied =
+      match applied.destination, applied.tasks_view.tab, applied.selected_graph_id,
+            Journal_task_dates.delta_base projection.journal_tasks,
+            Journal_task_dates.projection_revision projection.journal_tasks with
+      | TasksDestination, TasksAll, Some graph, Some _, Some incoming
+        when not graph_changed && journal_task_field "graphId" projection.journal_tasks = `String graph
+          && Option.fold ~none:true ~some:(fun revision -> revision < incoming)
+               (Journal_task_dates.projection_revision applied.journal_tasks) ->
+        let key = "journal-tasks.refresh" in
+        let scheduled = List.exists (function NodePropertyEffect (_, name, _) -> name = key | _ -> false)
+          applied.pending_effects in
+        if scheduled then applied else
+          let request = `Assoc ["action", `String "refreshJournalTasks"; "graphId", `String graph;
+            "day", journal_task_field "day" projection.journal_tasks] in
+          update applied (SubmitNodeProperty (key, Yojson.Basic.to_string request))
+      | _ -> applied in
     let applied =
       let lookback model = journal_task_field "lookback" model.journal_tasks in
       if not graph_changed && lookback applied <> lookback current
@@ -3392,7 +3417,8 @@ let rec update (current : logseq_model) action =
       if { current.tasks_view with tab = tasks_view.tab } = tasks_view then updated
       else update updated SaveUISession in
     (match updated.selected_graph_id with
-     | Some graph when current.tasks_view.lookback <> tasks_view.lookback ->
+     | Some graph when current.tasks_view.lookback <> tasks_view.lookback
+         || (tasks_view.tab = TasksAll && current.tasks_view.tab <> TasksAll) ->
        let payload = Yojson.Basic.to_string (`Assoc ["action", `String "refreshJournalTasks"; "graphId", `String graph]) in
        update updated (SubmitNodeProperty ("journal-tasks.refresh", payload))
      | _ -> updated)
@@ -3827,7 +3853,8 @@ and apply_core_snapshot (current : logseq_model)
     | `Assoc fields as tasks when
         (match List.assoc_opt "graphId" fields with
          | Some (`String graph) -> graph_id = Some graph
-         | _ -> true) -> tasks
+         | _ -> true) ->
+      Journal_task_dates.apply_delta (if same_graph then current.journal_tasks else `Null) tasks
     | _ when same_graph -> current.journal_tasks
     | _ -> `Null in
   if Option.is_some projection.reference_candidates_update then

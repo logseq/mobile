@@ -220,6 +220,7 @@ internal val logseqAppIcons: Map<String, ImageVector> = mapOf(
     "tab-tasks" to Icons.Outlined.CheckBox,
     "tab-tasks-selected" to Icons.Filled.CheckBox,
     "tasks-today" to Icons.Outlined.WbSunny,
+    "tasks-all" to Icons.Outlined.Checklist,
     "tab-notifications" to Icons.Outlined.Notifications,
     "tab-notifications-selected" to Icons.Filled.Notifications,
     "discussion-comment" to Icons.Outlined.ChatBubbleOutline,

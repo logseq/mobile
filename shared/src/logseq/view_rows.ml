@@ -140,7 +140,7 @@ let paged_keyed ~identifier ~item_extent ~count ~offset ~on_visible_range ~sourc
       [Lui_elements.keyed ~source:(reactive (fun offset rows viewport -> snd (window offset rows viewport))
         offset source (Signal.value viewport)) ~key ~cmp ~mount]))
 
-let windowed_keyed ?scroll_target ?first_section ?reset_key
+let windowed_keyed ?scroll_target ?first_section ?reset_key ?(keep_empty = false)
     ?(window_size = 32) ?(identifier = "outliner.window") ?(item_extent = 32)
     ?(on_visible_range = fun _ _ -> ()) ?(on_window = fun _ -> ())
     ?(on_prefetch = fun _ -> ()) ?(is_pinned = fun _ -> false)
@@ -216,9 +216,8 @@ let windowed_keyed ?scroll_target ?first_section ?reset_key
       let following = Array.sub items after (min 16 (Array.length items - after)) |> Array.to_list in
       preceding @ following) window))) in
     ignore (Signal.own context.ui_scope (Signal.observe adjacent on_prefetch));
-    let content =
-      Lui_elements.if_ ~test:(own (Signal.cutoff Bool.equal (own (Signal.map (fun items -> Array.length items > 0) items))))
-        (Lui_elements.list ~accessibility_identifier:identifier
+    let window_list =
+        Lui_elements.list ~accessibility_identifier:identifier
           ~data_attrs_signal:metadata ~track_visible_range:true
           ~on_visible_range:(function
             | Lui_elements.Range { first; last } ->
@@ -245,7 +244,12 @@ let windowed_keyed ?scroll_target ?first_section ?reset_key
                     Signal.set range (next_start, window_size)
               end
             | _ -> ())
-          [Lui_elements.keyed ~source:visible ~key ~cmp ~mount]) in
+          [Lui_elements.keyed ~source:visible ~key ~cmp ~mount] in
+    let content =
+      if keep_empty then window_list
+      else
+        Lui_elements.if_ ~test:(own (Signal.cutoff Bool.equal (own (Signal.map (fun items -> Array.length items > 0) items))))
+          window_list in
     Lui_elements.mount context ?parent content)
 
 type reference_entry =
@@ -322,7 +326,7 @@ type placeholder = {
 }
 type page_entry = Outline_entry of retained_row | Reference_entry of reference_entry
   | Placeholder_entry of placeholder
-  | Tasks_page_heading of string * string * string
+  | Tasks_page_heading of string * string * string * int option
   | Journal_task_row of Yojson.Basic.t * bool
   | Journal_task_error
 
@@ -388,11 +392,13 @@ let journal_task_editing (current : Model.logseq_model) task =
     current.outliner_editing
 
 let journal_task_editing_row (current : Model.logseq_model) =
-  match current.outliner_edit_scope with
-  | Some (scope, _) when String.starts_with ~prefix:"journal-task." scope ->
-    ["today"; "upcoming"] |> List.find_map (fun section ->
-      Option.bind (List.find_opt (journal_task_editing current) (task_list current.journal_tasks section))
-        (fun task -> Response_snapshot.related_row (task_field "block" task)))
+  match current.outliner_edit_scope, current.outliner_editing with
+  | Some (scope, uuid), Some editing when scope = journal_task_scope uuid && editing.editing_uuid = uuid ->
+    let sections = if current.tasks_view.tab = Model.TasksAll then ["all"; "today"; "upcoming"]
+      else ["today"; "upcoming"] in
+    List.find_map (fun section ->
+      Option.bind (List.find_opt (fun task -> journal_task_uuid task = uuid) (task_list current.journal_tasks section))
+        (fun task -> Response_snapshot.related_row (task_field "block" task))) sections
   | _ -> None
 
 let tasks_view_rows (current : Model.logseq_model) =
@@ -441,14 +447,16 @@ let tasks_view_rows (current : Model.logseq_model) =
       let id = page_id task in
       let previous = Option.value ~default:[] (Hashtbl.find_opt groups id) in
       Hashtbl.replace groups id (task :: previous)) tasks;
+    let disclosed_groups = Model.journal_task_disclosed_groups current in
     Hashtbl.to_seq_values groups |> List.of_seq
     |> List.sort (fun left right -> compare_pages (List.hd left) (List.hd right))
     |> List.concat_map (function
       | task :: _ as tasks ->
         let page = page_id task in
         let key = Journal_task_dates.task_group_key section page in
-        Tasks_page_heading (key, page, page_title task) ::
-        (if List.mem key (Model.journal_tasks_collapsed current) then [] else render tasks)
+        let count = if options.tab = Model.TasksAll then Some (List.length tasks) else None in
+        Tasks_page_heading (key, page, page_title task, count) ::
+        (if Journal_task_dates.task_group_is_collapsed ~section ~disclosed_groups page then [] else render tasks)
       | [] -> []) in
   (if task_field "error" agenda = `Bool true then [Journal_task_error] else []) @ entries
 
@@ -524,7 +532,7 @@ let page_entry_identifier = function
   | Reference_entry row -> "reference." ^ reference_entry_identifier row
   | Placeholder_entry {parent_uuid; journal_heading = Some _; _} -> "placeholder.journal-heading." ^ parent_uuid
   | Placeholder_entry value -> "placeholder." ^ value.parent_uuid
-  | Tasks_page_heading (key, _, _) -> key
+  | Tasks_page_heading (key, _, _, _) -> key
   | Journal_task_row (task, _) -> journal_task_scope (journal_task_uuid task)
   | Journal_task_error -> "journal-tasks.error"
 
@@ -552,7 +560,8 @@ let page_entry_fast_equal left right =
   | Outline_entry l, Outline_entry r -> retained_row_fast_equal l r
   | Reference_entry l, Reference_entry r -> l == r || l = r
   | Placeholder_entry l, Placeholder_entry r -> l = r
-  | Tasks_page_heading (k1, p1, t1), Tasks_page_heading (k2, p2, t2) -> k1 = k2 && p1 = p2 && t1 = t2
+  | Tasks_page_heading (k1, p1, t1, c1), Tasks_page_heading (k2, p2, t2, c2) ->
+    k1 = k2 && p1 = p2 && t1 = t2 && c1 = c2
   | Journal_task_row (t1, b1), Journal_task_row (t2, b2) -> b1 = b2 && (t1 == t2 || t1 = t2)
   | Journal_task_error, Journal_task_error -> true
   | _ -> false

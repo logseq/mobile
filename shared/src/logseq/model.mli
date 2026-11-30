@@ -36,7 +36,7 @@ type sidebar_page =
 
 type node_deletion = PageToDelete of sidebar_page | BlockToDelete of sidebar_page
 
-type tasks_tab = TasksToday | TasksUpcoming
+type tasks_tab = TasksToday | TasksUpcoming | TasksAll
 type push_preferences = { enabled : bool; comments : bool; reactions : bool }
 type task_sort = ScheduledDate | DeadlineDate | PageOrder
 type task_page_sort = PageName | PageUpdated | PageCreated
@@ -821,7 +821,8 @@ val available_task_statuses : task_status list -> task_status list
 val string_vector_contains_ : string list -> string -> bool
 val graph_local_ : logseq_model -> string -> bool
 val remove_string : string list -> string -> string list
-val journal_tasks_collapsed : logseq_model -> string list
+val journal_task_disclosed_groups : logseq_model -> string list
+val task_group_toggle_allowed : logseq_model -> string -> bool
 val journal_task_retry_available_ : logseq_model -> bool
 val outliner_task_selection_ : logseq_model -> bool
 val bounded_url_delimiter : int -> int -> int

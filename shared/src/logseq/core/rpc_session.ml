@@ -118,17 +118,24 @@ let collaboration_identity session =
 let tasks_visible session =
   Option.exists (fun show -> show ()) (host session).Types.show_journal_tasks
 
-let journal_tasks_json ?(force = false) session =
+let journal_tasks_projection ?(force = false) session =
   match (state session).config with
   | Some {graph_id; _} when graph_id <> "" ->
-    (match active_graph_db session graph_id with
-     | Some db ->
-       let cache = session.Types.journal_tasks in
-       let actor = Option.map snd (collaboration_identity session) in
-       let lookback = Option.map (fun read -> read ()) (host session).Types.task_lookback in
-       Journal_task_dates.project ?actor ?lookback cache ~graph:graph_id ~now:(now_ms ()) ~force db
-     | None -> `Null)
-  | _ -> `Null
+    Option.map (fun db ->
+      let actor = Option.map snd (collaboration_identity session) in
+      let lookback = Option.map (fun read -> read ()) (host session).Types.task_lookback in
+      let request = Option.fold ~none:Journal_task_dates.All_hidden ~some:(fun read -> read ())
+        (host session).Types.all_tasks_request in
+      let include_all = match request with Journal_task_dates.All_hidden -> false | All_visible _ -> true in
+      let projection = Journal_task_dates.read_projection ?actor ?lookback ~include_all
+        session.Types.journal_tasks ~graph:graph_id ~now:(now_ms ()) ~force db in
+      request, projection) (active_graph_db session graph_id)
+  | _ -> None
+
+let journal_tasks_json session =
+  match journal_tasks_projection session with
+  | Some (request, projection) -> Journal_task_dates.projection_payload request projection
+  | None -> `Null
 
 let current_summary db (summary : Model.entity_summary) =
   Option.value ~default:summary (Option.bind db (fun db ->
@@ -2824,7 +2831,7 @@ let rec dispatch session action payload =
          else if Json.Util.member "action" input = `String "refreshJournalTasks" then (
            let day = `Int (Model.journal_day_for_ms (now_ms ())) in
            if Json.Util.member "day" input = day then
-             ignore (journal_tasks_json ~force:true session);
+             ignore (journal_tasks_projection ~force:true session);
            snapshot_visible session)
          else if Json.Util.member "action" input = `String "saveTaskDates" then (
            match editing_cursor session with
@@ -2845,18 +2852,21 @@ let rec dispatch session action payload =
               | Ok (), Some intent ->
                 let after_stage () =
                   let current = state session in
-                  match Json.Util.member "agendaCollapsedSections" input,
-                        Json.Util.member "editingUuid" input, current.outliner_state.editing,
-                        Json.Util.member "tasksView" input with
-                  | `List collapsed, `String uuid, Some editing, (`Assoc _ as view) when editing.uuid = uuid ->
+                  let disclosed = match Json.Util.member "agendaDisclosedGroups" input with
+                    | `Null -> Json.Util.member "agendaCollapsedSections" input
+                    | groups -> groups in
+                  match disclosed, Json.Util.member "editingUuid" input,
+                        current.outliner_state.editing, Json.Util.member "tasksView" input with
+                  | `List groups, `String uuid, Some editing, (`Assoc _ as view) when editing.uuid = uuid ->
                     let boolean key = Json.Util.member key view = `Bool true in
                     let visible =
                       match Json.Util.member "section" view with
-                      | `String ("today" | "upcoming" as section) ->
-                        Journal_task_dates.task_is_visible (journal_tasks_json session) ~section
-                          ~collapsed:(List.filter_map (function `String key -> Some key | _ -> None) collapsed)
-                          ~group_by_page:(boolean "groupByPage") ~show_completed:(boolean "showCompleted")
-                          ~show_past:(boolean "showPast") uuid
+                      | `String ("today" | "upcoming" | "all" as section) ->
+                        Option.exists (fun (_, projection) ->
+                          Journal_task_dates.projection_task_is_visible projection ~section
+                            ~disclosed_groups:(List.filter_map (function `String key -> Some key | _ -> None) groups)
+                            ~group_by_page:(boolean "groupByPage") ~show_completed:(boolean "showCompleted")
+                            ~show_past:(boolean "showPast") uuid) (journal_tasks_projection session)
                       | _ -> false in
                     if not visible then session.state := {current with
                       outliner_state = {current.outliner_state with editing = None; autocomplete = None}}
