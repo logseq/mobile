@@ -130,8 +130,11 @@ jobs:
         if: ${{ !matrix.duo }}
         run: |
           runtime_id=$(xcrun simctl list -j runtimes | python3 -c 'import json,sys; rs=[r for r in json.load(sys.stdin)["runtimes"] if r.get("isAvailable") and ".iOS-" in r["identifier"]]; rs.sort(key=lambda r: [int(x) for x in r["version"].split(".")]); print(rs[-1]["identifier"])')
+          # The journal tests measure the viewport with the docked software keyboard.
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
           udid=$(xcrun simctl create "Native tests" com.apple.CoreSimulator.SimDeviceType.iPhone-16 "$runtime_id")
           xcrun simctl boot "$udid"
+          open -g -a "$(xcode-select -p)/Applications/Simulator.app" --args -CurrentDeviceUDID "$udid" -ConnectHardwareKeyboard NO
           echo "LOGSEQ_IOS_SIMULATOR=$udid" >> "$GITHUB_ENV"
       - name: Boot an iPhone Duo
         if: matrix.duo
