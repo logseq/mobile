@@ -100,17 +100,30 @@ import UIKit
         func nativeTabBar() -> UITabBar? {
             views(window).compactMap { $0 as? UITabBar }.first
         }
+        func frame(_ view: UIView) -> CGRect { view.convert(view.bounds, to: window) }
+        func hits(_ control: UIControl, at point: CGPoint) -> Bool {
+            guard let hit = window.hitTest(point, with: nil) else { return false }
+            return hit === control || hit.isDescendant(of: control)
+        }
+        func nativeTabControls(in bar: UITabBar) -> [UIControl] {
+            views(bar).compactMap { $0 as? UIControl }.filter { control in
+                let bounds = frame(control)
+                // A floating tab bar can also contain mirrored controls for its glass effect.
+                return hits(control, at: CGPoint(x: bounds.midX, y: bounds.midY))
+            }.sorted { frame($0).midX < frame($1).midX }
+        }
         func selectTab(_ identifier: String) throws {
             guard #available(iOS 26, *) else {
                 try press(identifier)
                 return
             }
-            guard let bar = nativeTabBar(),
-                  let item = bar.items?.first(where: { $0.accessibilityIdentifier == identifier }),
-                  let delegate = bar.delegate else {
+            guard let bar = nativeTabBar(), let items = bar.items,
+                  let index = items.firstIndex(where: { $0.accessibilityIdentifier == identifier }) else {
                 throw failure("Missing native tab " + identifier)
             }
-            delegate.tabBar?(bar, didSelect: item)
+            let controls = nativeTabControls(in: bar)
+            guard controls.count == items.count else { throw failure("Missing native tab controls") }
+            controls[index].sendActions(for: .primaryActionTriggered)
         }
         func checkAgenda(visible: Bool) throws {
             guard (node("journal-task.\(effects.taskID)") != nil) == visible else {
@@ -134,8 +147,20 @@ import UIKit
             guard let bar = nativeTabBar(), bar.items?.map({ $0.accessibilityIdentifier ?? "" }) == tabIdentifiers else {
                 throw failure("Missing rendered native bottom tabs")
             }
-            // UITabBar draws its own items. Its frame includes margins around the floating group.
-            tabs = [bar.convert(bar.bounds, to: window)]
+            let controls = nativeTabControls(in: bar)
+            guard controls.count == tabIdentifiers.count else { throw failure("Missing native tab controls") }
+            tabs = try controls.map { control in
+                let bounds = frame(control)
+                let target = CGRect(x: bounds.midX - 22, y: bounds.midY - 22, width: 44, height: 44)
+                let corners = [
+                    CGPoint(x: target.minX, y: target.minY), CGPoint(x: target.maxX, y: target.minY),
+                    CGPoint(x: target.minX, y: target.maxY), CGPoint(x: target.maxX, y: target.maxY),
+                ]
+                guard bounds.contains(target), corners.allSatisfy({ hits(control, at: $0) }) else {
+                    throw failure("Native tab lacks a 44-point touch target at \(bounds)")
+                }
+                return target
+            }
         } else {
             tabs = tabIdentifiers.compactMap { node($0).flatMap { frames[$0] } }
             guard tabs.count == tabIdentifiers.count else { throw failure("Missing rendered bottom tabs") }
@@ -143,8 +168,7 @@ import UIKit
         let controls = tabs + actions
         guard let lastTab = tabs.last, actions.count == 2,
               zip(controls, controls.dropFirst()).allSatisfy({ $0.maxX <= $1.minX }),
-              controls.allSatisfy({ $0.width >= 44 && $0.height >= 44 && window.bounds.intersects($0) }),
-              actions.allSatisfy({ window.bounds.contains($0) }),
+              controls.allSatisfy({ $0.width >= 44 && $0.height >= 44 && window.bounds.contains($0) }),
               actions[0].minX - lastTab.maxX > 8 else {
             throw failure("Expected two separate bottom groups with full touch targets: \(controls)")
         }
