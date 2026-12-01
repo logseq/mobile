@@ -2121,15 +2121,17 @@ let journal_task_entry context model_source send = function
     ]
   | _ -> box []
 
-let with_journal_task_transition model_source content =
+let with_outliner_scroll_retention ?collapsed content =
   custom @@ fun context parent ->
     match Lui_ui.platform context, Lui_ui.host context with
     | IOS, SwiftUIHost ->
       let node = Lui_ui.extension context "journal-task-transition" in
       attach context parent node;
-      Lui_ui.extension_property_signal context node "collapsed"
-        (Signal.map (fun model ->
-          StringValue (String.concat "," (List.sort String.compare (Model.journal_task_disclosed_groups model)))) model_source);
+      (match collapsed with
+       | None -> Lui_ui.extension_property context node "collapsed" (StringValue "")
+       | Some groups -> Lui_ui.extension_property_signal context node "collapsed"
+           (Signal.map (fun groups ->
+             StringValue (String.concat "," (List.sort String.compare groups))) groups));
       ignore (mount context ~parent:node content);
       node
     | _ -> mount context ?parent content
@@ -2319,7 +2321,8 @@ let tasks_screen context model_source send : t = custom @@ fun mount_context par
         View_rows.windowed_keyed ~keep_empty ~identifier:"tasks.window" ~source:entries ~key:View_rows.page_entry_identifier ~cmp:compare
           ~is_pinned:View_rows.page_entry_pinned_
           ~mount:(fun entry -> box [mount_journal_task_entry context model_source send entry]) ()) in
-  let list = with_journal_task_transition model_source
+  let list = with_outliner_scroll_retention
+    ~collapsed:(Signal.map Model.journal_task_disclosed_groups model_source)
     (virtual_list ~grow:1.0 ~gap:0 ~accessibility_identifier:"list.tasks" [
       column ~gap:12 ~padding_horizontal:16 ~padding_vertical:12 [
         heading ~value:(View_base.tr (Signal.sample model_source) "Tasks")
@@ -2468,6 +2471,7 @@ let node_screen (context : Lui_ui.ui_context) model_source send : t =
     ~grow:(if Lui_ui.host context = KotlinHost then 1.0 else 0.0)
     [
       with_result_page context model_source send
+      (with_outliner_scroll_retention
       (View_base.with_selected_signal (Signal.constant context.Lui_ui.ui_scheduler true)
       (View_base.with_string_prop_signal StyleClass list_style
       (virtual_list ~grow:1.0 ~gap:0 ~accessibility_identifier:"list.outliner"
@@ -2497,5 +2501,5 @@ let node_screen (context : Lui_ui.ui_context) model_source send : t =
             ~source:(Signal.map View_rows.retained_outliner_rows
               (Signal.cutoff View_rows.retained_rows_inputs_equal model_source)) send;
           outliner_bottom_spacer ();
-        ])));
+        ]))));
     ])
