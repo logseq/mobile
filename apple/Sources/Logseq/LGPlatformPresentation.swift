@@ -276,12 +276,8 @@ struct LGPlatformPresentationHost: ViewModifier {
             }
             #if os(iOS)
             .environment(\.lgPlatformPresentation, coordinator)
-            .onChange(of: coordinator.journalCalendarPresented || coordinator.graphDownloadProgress != nil
-                      || coordinator.taskDateSheet != nil || coordinator.attachmentService != nil
-                      || coordinator.shortcutCameraGraph != nil
-                      || !coordinator.pendingDeletionBlockIDs.isEmpty,
-                      initial: true) { _, open in
-                LogseqCrashReporting.presentation(.platform, open: open)
+            .onChange(of: presentationKind, initial: true) { _, kind in
+                LogseqCrashReporting.presentation(.platform, kind: kind)
             }
             .sheet(item: Binding(
                 get: { coordinator.graphDownloadProgress },
@@ -357,6 +353,18 @@ struct LGPlatformPresentationHost: ViewModifier {
             }
             #endif
     }
+
+    #if os(iOS)
+    private var presentationKind: LogseqCrashReporting.PresentationKind? {
+        if coordinator.journalCalendarPresented { return .calendar }
+        if coordinator.graphDownloadProgress != nil { return .graphDownload }
+        if coordinator.taskDateSheet != nil { return .taskDate }
+        if coordinator.attachmentService != nil { return .attachment }
+        if coordinator.shortcutCameraGraph != nil { return .shortcutCamera }
+        if !coordinator.pendingDeletionBlockIDs.isEmpty { return .deleteBlock }
+        return nil
+    }
+    #endif
 
     var mediaPanelBinding: Binding<Bool> {
         let request = coordinator.attachmentRequest

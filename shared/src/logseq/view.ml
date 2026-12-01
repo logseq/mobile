@@ -87,15 +87,25 @@ let with_ui_state model_source elem =
               if model.app_navigation_path <> [] || model.selected_page <> None then "page" else "journals"
         in
         let editor = model.outliner_editing <> None in
-        let presentation = model.authentication_form.opened || model.settings_open || model.runtime_log_open
-          || model.sync_details_open || model.create_graph_open || model.graph_password_open
-          || model.pending_sign_out || model.pending_node_deletion <> None || model.pending_graph_deletion <> None in
+        let presentation =
+          if model.authentication_form.opened then "auth"
+          else if model.runtime_log_open then "runtime-log"
+          else if model.settings_open then "settings"
+          else if model.sync_details_open then "sync-details"
+          else if model.create_graph_open then "create-graph"
+          else if model.graph_password_open then "unlock-graph"
+          else if model.pending_sign_out then "sign-out"
+          else if model.pending_node_deletion <> None then "delete-node"
+          else if model.pending_graph_deletion <> None then "delete-graph"
+          else "none"
+        in
         let state = screen, editor, presentation in
         if !previous <> Some state then (
           previous := Some state;
           Lui_ui.extension_property context node "screen" (StringValue screen);
           Lui_ui.extension_property context node "editor-active" (BoolValue editor);
-          Lui_ui.extension_property context node "presentation-open" (BoolValue presentation)))));
+          Lui_ui.extension_property context node "presentation-open" (BoolValue (presentation <> "none"));
+          Lui_ui.extension_property context node "presentation-kind" (StringValue presentation)))));
       let child = Lui_elements.mount context elem in
       Lui_ui.append context node child;
       Lui_elements.attach context parent node;
@@ -414,7 +424,8 @@ let extension_registry () =
     (Lui_extension.tweak "ui-state" [Lui_protocol.profile Lui_protocol.IOS Lui_protocol.SwiftUIHost]
        [Lui_extension.property "screen" StringScalar true None;
         Lui_extension.property "editor-active" BoolScalar true None;
-        Lui_extension.property "presentation-open" BoolScalar true None]);
+        Lui_extension.property "presentation-open" BoolScalar true None;
+        Lui_extension.property "presentation-kind" StringScalar true None]);
   Lui_extension.register_tweak registry
     (Lui_extension.tweak "tasks-menu-material"
        [Lui_protocol.profile Lui_protocol.AndroidOS Lui_protocol.KotlinHost] []);
