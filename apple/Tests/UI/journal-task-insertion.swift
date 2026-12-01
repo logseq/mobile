@@ -4,7 +4,7 @@ import UIKit
 @testable import Logseq
 
 @MainActor private final class JournalInsertionEffects: LGEffectExecuting {
-    let sections = ["overdue", "doing", "planned"]
+    let taskID = "today-task"
     var titles: [String]
     var editing = false
     var inserts = 0
@@ -16,12 +16,10 @@ import UIKit
             ["depth": 0, "block": ["uuid": uuid, "title": title, "pageId": page,
                                   "journalDay": day, "journalTitle": page]]
         }
-        var agenda: [String: Any] = ["graphId": "demo", "page": "today", "day": 20261124,
-                                        "enabled": true, "success": true]
-        for section in sections {
-            let block = ["uuid": "task-\(section)", "title": "Task \(section)", "pageId": "source"]
-            agenda[section] = [["uuid": "task-\(section)", "block": block]]
-        }
+        let task: [String: Any] = ["uuid": taskID, "title": "Scheduled task", "pageId": "source", "isTask": true]
+        let agenda: [String: Any] = ["graphId": "demo", "page": "today", "day": 20261124,
+                                     "enabled": true, "success": true,
+                                     "today": [["uuid": taskID, "block": task, "scheduled": 20261124]]]
         let rows = titles.enumerated().map { row("block-\($0.offset)", $0.element, 20261124, "today") }
         var result: [String: Any] = [
             "selectedGraphId": "demo", "graphName": "Journal test",
@@ -115,10 +113,8 @@ import UIKit
             delegate.tabBar?(bar, didSelect: item)
         }
         func checkAgenda(visible: Bool) throws {
-            for section in effects.sections {
-                guard (node("journal-tasks.\(section)") != nil) == visible else {
-                    throw failure("Unexpected visibility for task section " + section)
-                }
+            guard (node("journal-task.\(effects.taskID)") != nil) == visible else {
+                throw failure(visible ? "Today's task must appear on the Tasks tab" : "Today's task must stay off the journal")
             }
         }
         func capture(_ name: String) throws {
