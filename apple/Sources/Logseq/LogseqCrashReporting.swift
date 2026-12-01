@@ -10,7 +10,17 @@ enum LogseqCrashReporting {
     }
 
     enum Screen: String {
-        case unknown, authentication, journals, tasks, page, search, settings, pdf, graphs, flashcards
+        case unknown, authentication, journals, tasks, page, search, settings, pdf, graphs, flashcards, notifications
+    }
+
+    enum PresentationKind: String {
+        case closed = "none"
+        case unknown, settings, auth, calendar, attachment
+        case runtimeLog = "runtime-log", syncDetails = "sync-details"
+        case createGraph = "create-graph", unlockGraph = "unlock-graph"
+        case signOut = "sign-out", deleteNode = "delete-node", deleteGraph = "delete-graph"
+        case graphDownload = "graph-download", taskDate = "task-date"
+        case shortcutCamera = "shortcut-camera", deleteBlock = "delete-block"
     }
 
     enum PresentationSource: Hashable { case core, platform }
@@ -88,6 +98,10 @@ enum LogseqCrashReporting {
                 guard let value = data[key] as? Bool else { return nil }
                 safe[key] = value
             }
+            if let value = data["presentation"] {
+                guard let kind = value as? String, PresentationKind(rawValue: kind) != nil else { return nil }
+                safe["presentation"] = kind
+            }
         default:
             return nil
         }
@@ -108,26 +122,30 @@ enum LogseqCrashReporting {
         var nativeSearchActive = false
         var editorActive = false
         var popoverOpen = false
+        var presentation = PresentationKind.closed
         var captureRailVisible = false
     }
 
     @MainActor private static var lastUIState: UIState?
-    @MainActor private static var presentations: Set<PresentationSource> = []
+    @MainActor private static var presentations: [PresentationSource: PresentationKind] = [:]
 
-    @MainActor static func presentation(_ source: PresentationSource, open: Bool) {
-        if open { presentations.insert(source) } else { presentations.remove(source) }
-        uiState(popoverOpen: !presentations.isEmpty)
+    @MainActor static func presentation(
+        _ source: PresentationSource, kind: PresentationKind?, screen: Screen? = nil, editorActive: Bool? = nil
+    ) {
+        presentations[source] = kind
+        uiState(screen: screen, editorActive: editorActive)
     }
 
     @MainActor static func uiState(
         screen: Screen? = nil, nativeSearchActive: Bool? = nil, editorActive: Bool? = nil,
-        popoverOpen: Bool? = nil, captureRailVisible: Bool? = nil
+        captureRailVisible: Bool? = nil
     ) {
         var state = lastUIState ?? UIState()
         if let screen { state.screen = screen }
         if let nativeSearchActive { state.nativeSearchActive = nativeSearchActive }
         if let editorActive { state.editorActive = editorActive }
-        if let popoverOpen { state.popoverOpen = popoverOpen }
+        state.popoverOpen = !presentations.isEmpty
+        state.presentation = presentations[.core] ?? presentations[.platform] ?? .closed
         if let captureRailVisible { state.captureRailVisible = captureRailVisible }
         guard state != lastUIState else { return }
         lastUIState = state
@@ -136,6 +154,7 @@ enum LogseqCrashReporting {
             "native_search_active": state.nativeSearchActive,
             "editor_active": state.editorActive,
             "popover_open": state.popoverOpen,
+            "presentation": state.presentation.rawValue,
             "capture_rail_visible": state.captureRailVisible,
         ])
     }
@@ -159,10 +178,12 @@ enum LogseqCrashReporting {
     #else
     nonisolated static func start() {}
     nonisolated static func runtime(_ state: RuntimeState) {}
-    @MainActor static func presentation(_ source: PresentationSource, open: Bool) {}
+    @MainActor static func presentation(
+        _ source: PresentationSource, kind: PresentationKind?, screen: Screen? = nil, editorActive: Bool? = nil
+    ) {}
     @MainActor static func uiState(
         screen: Screen? = nil, nativeSearchActive: Bool? = nil, editorActive: Bool? = nil,
-        popoverOpen: Bool? = nil, captureRailVisible: Bool? = nil
+        captureRailVisible: Bool? = nil
     ) {}
     #endif
 }
