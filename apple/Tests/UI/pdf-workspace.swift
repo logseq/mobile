@@ -26,6 +26,7 @@ import UIKit
         var saved: [[String: Any]] = [["id": areaID, "page": 1, "content": ["image": "desktop-area"],
             "position": ["page": 1, "bounding": areaBounds, "rects": []], "properties": ["color": "yellow"]]]
         var requests: [[String: Any]] = []
+        var annotationLoad: AsyncStream<Void>?
         func snapshot(pdf: Bool = false, patch: Bool = false) -> String {
             var result: [String: Any] = ["graphName": "PDF workspace", "selectedGraphId": "pdf-test",
                 "outlinerRows": [["depth": 0, "hasChildren": false, "isCollapsed": false,
@@ -47,7 +48,9 @@ import UIKit
                 if command["action"] as? String == "close" {
                     return "{\"ok\":true,\"result\":{\"isPdfPatch\":true}}"
                 }
-                if command["action"] as? String == "load" { try? await Task.sleep(for: .milliseconds(600)) }
+                if command["action"] as? String == "load", let annotationLoad {
+                    for await _ in annotationLoad {}
+                }
                 if command["action"] as? String == "save", let highlight = command["highlight"] as? [String: Any] {
                     saved.append(highlight)
                 }
@@ -78,14 +81,19 @@ import UIKit
         let opening = String(decoding: try JSONSerialization.data(withJSONObject:
             ["uuid": asset, "title": "Research.pdf", "path": url.path]), as: UTF8.self)
         for cycle in 0..<3 {
+            let (stream, loadResponse) = AsyncStream<Void>.makeStream()
+            annotationLoad = stream
+            defer { loadResponse.finish() }
+
             try runtime.applyHostUpdate(kind: "open-pdf", payload: opening)
-            try await wait("Opening a PDF must show a native PDFView beside main") {
-                views(window).contains { $0 is PDFView }
+            try await wait("Opening a PDF must load the native document beside main") {
+                views(window).compactMap { $0 as? PDFView }.contains { $0.document != nil }
             }
-            try await Task.sleep(for: .milliseconds(300))
-            let pdf = views(window).compactMap { $0 as? PDFView }.first!
+            let pdf = views(window).compactMap { $0 as? PDFView }.first { $0.document != nil }!
             pdf.scaleFactor = 1
             pdf.go(to: pdf.document!.page(at: 0)!)
+            // Hold the annotation response until PDFKit has loaded and the reader is on page one.
+            loadResponse.finish()
             try await wait("A delayed annotation load must restore the last visited page") {
                 pdf.currentPage.flatMap { pdf.document?.index(for: $0) } == 2
             }

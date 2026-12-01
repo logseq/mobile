@@ -99,6 +99,21 @@ import UIKit
             guard let id = node(identifier) else { throw failure("Missing " + identifier) }
             try backend.performPress(node: id)
         }
+        func nativeTabBar() -> UITabBar? {
+            views(window).compactMap { $0 as? UITabBar }.first
+        }
+        func selectTab(_ identifier: String) throws {
+            guard #available(iOS 26, *) else {
+                try press(identifier)
+                return
+            }
+            guard let bar = nativeTabBar(),
+                  let item = bar.items?.first(where: { $0.accessibilityIdentifier == identifier }),
+                  let delegate = bar.delegate else {
+                throw failure("Missing native tab " + identifier)
+            }
+            delegate.tabBar?(bar, didSelect: item)
+        }
         func checkAgenda(visible: Bool) throws {
             for section in effects.sections {
                 guard (node("journal-tasks.\(section)") != nil) == visible else {
@@ -116,17 +131,29 @@ import UIKit
         try await Task.sleep(for: .milliseconds(650))
         backend.emitFramesSnapshot()
         try checkAgenda(visible: false)
-        let identifiers = ["tab.bottom.home", "tab.bottom.tasks", "tab.bottom.notifications",
-                           "button.search", "button.composer.expand"]
-        let controls = identifiers.compactMap { node($0).flatMap { frames[$0] } }
-        guard controls.count == identifiers.count,
+        let tabIdentifiers = ["tab.bottom.home", "tab.bottom.tasks", "tab.bottom.notifications"]
+        let actions = ["button.search", "button.composer.expand"].compactMap { node($0).flatMap { frames[$0] } }
+        let tabs: [CGRect]
+        if #available(iOS 26, *) {
+            guard let bar = nativeTabBar(), bar.items?.map({ $0.accessibilityIdentifier ?? "" }) == tabIdentifiers else {
+                throw failure("Missing rendered native bottom tabs")
+            }
+            // UITabBar draws its own items. Its frame includes margins around the floating group.
+            tabs = [bar.convert(bar.bounds, to: window)]
+        } else {
+            tabs = tabIdentifiers.compactMap { node($0).flatMap { frames[$0] } }
+            guard tabs.count == tabIdentifiers.count else { throw failure("Missing rendered bottom tabs") }
+        }
+        let controls = tabs + actions
+        guard let lastTab = tabs.last, actions.count == 2,
               zip(controls, controls.dropFirst()).allSatisfy({ $0.maxX <= $1.minX }),
-              controls.allSatisfy({ $0.width >= 44 && $0.height >= 44 && window.bounds.contains($0) }),
-              controls[3].minX - controls[2].maxX > 8 else {
+              controls.allSatisfy({ $0.width >= 44 && $0.height >= 44 && window.bounds.intersects($0) }),
+              actions.allSatisfy({ window.bounds.contains($0) }),
+              actions[0].minX - lastTab.maxX > 8 else {
             throw failure("Expected two separate bottom groups with full touch targets: \(controls)")
         }
         try capture("bottom-navigation")
-        try press("tab.bottom.tasks")
+        try selectTab("tab.bottom.tasks")
         try await settle()
         try checkAgenda(visible: true)
         guard let screen = node("list.tasks"), let agenda = frames[screen],
@@ -143,7 +170,7 @@ import UIKit
         }) else { throw failure("Missing native navigation") }
         try backend.performExtensionEvent(node: navigation, name: "dismiss-composer", values: [:])
         try await settle()
-        try press("tab.bottom.home")
+        try selectTab("tab.bottom.home")
         try await settle()
         try checkAgenda(visible: false)
         try press("button.outliner.placeholder.today")

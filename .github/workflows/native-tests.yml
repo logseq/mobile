@@ -61,6 +61,25 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Accept Android SDK licenses
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
+      - name: Install the Android NDK
+        run: |
+          ndk_version=$(sed -nE 's/^[[:space:]]*ndkVersion = "([^"]+)".*/\1/p' android/app/build.gradle.kts)
+          test -n "$ndk_version"
+          ndk_properties="$ANDROID_HOME/ndk/$ndk_version/source.properties"
+          if [ -f "$ndk_properties" ]; then
+            exit 0
+          fi
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          for attempt in 1 2 3; do
+            if "$sdkmanager" --install "ndk;$ndk_version" && [ -f "$ndk_properties" ]; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              sleep "$((attempt * 5))"
+            fi
+          done
+          echo "::error::Failed to install Android NDK $ndk_version after three attempts"
+          exit 1
       - name: Run Android JVM tests
         working-directory: android
         run: ./gradlew :app:testDebugUnitTest -PlogseqRequireNativeCore=false
@@ -127,6 +146,7 @@ jobs:
           image: ${{ matrix.runner }}
       - uses: ./.github/actions/ocaml-vendor
       - name: Restore the iOS OCaml toolchain
+        id: ios-toolchain
         uses: actions/cache/restore@v4
         with:
           path: |
@@ -138,6 +158,23 @@ jobs:
         env:
           LOGSEQ_IOS_ENABLE_TESTING: "1"
         run: opam exec -- ./scripts/build-mobile-ios-simulator.sh
+      - name: Save the Duo simulator OCaml toolchain
+        # The Xcode 26.3 simulator cache is populated by E2E.
+        if: >-
+          !cancelled() && matrix.duo && github.ref == 'refs/heads/main' &&
+          steps.ios-toolchain.outputs.cache-primary-key != '' &&
+          steps.ios-toolchain.outputs.cache-hit != 'true' &&
+          hashFiles('_build/apple-toolchains/ios/host-5.5.0/.logseq-toolchain-complete') != '' &&
+          hashFiles('_build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.0/.logseq-toolchain-complete') != '' &&
+          hashFiles('_build/apple-toolchains/ios/libffi-arm64-apple-ios17.0-simulator/.libffi-*-complete') != '' &&
+          hashFiles('_build/apple-toolchains/ios/libffi-arm64-apple-ios17.0-simulator/lib/libffi.a') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            _build/apple-toolchains/ios/host-5.5.0
+            _build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.0
+            _build/apple-toolchains/ios/libffi-arm64-apple-ios17.0-simulator
+          key: ${{ steps.ios-toolchain.outputs.cache-primary-key }}
       - name: Wait for the simulator
         id: boot-ready
         run: xcrun simctl bootstatus "$LOGSEQ_IOS_SIMULATOR" -b
