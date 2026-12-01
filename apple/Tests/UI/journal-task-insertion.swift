@@ -143,12 +143,16 @@ import UIKit
         let tabIdentifiers = ["tab.bottom.home", "tab.bottom.tasks", "tab.bottom.notifications"]
         let actions = ["button.search", "button.composer.expand"].compactMap { node($0).flatMap { frames[$0] } }
         let tabs: [CGRect]
+        let lastTabFrame: CGRect
         if #available(iOS 26, *) {
             guard let bar = nativeTabBar(), bar.items?.map({ $0.accessibilityIdentifier ?? "" }) == tabIdentifiers else {
                 throw failure("Missing rendered native bottom tabs")
             }
             let controls = nativeTabControls(in: bar)
-            guard controls.count == tabIdentifiers.count else { throw failure("Missing native tab controls") }
+            guard controls.count == tabIdentifiers.count, let lastTab = controls.last else {
+                throw failure("Missing native tab controls")
+            }
+            lastTabFrame = frame(lastTab)
             tabs = try controls.map { control in
                 let bounds = frame(control)
                 let target = CGRect(x: bounds.midX - 22, y: bounds.midY - 22, width: 44, height: 44)
@@ -163,13 +167,16 @@ import UIKit
             }
         } else {
             tabs = tabIdentifiers.compactMap { node($0).flatMap { frames[$0] } }
-            guard tabs.count == tabIdentifiers.count else { throw failure("Missing rendered bottom tabs") }
+            guard tabs.count == tabIdentifiers.count, let lastTab = tabs.last else {
+                throw failure("Missing rendered bottom tabs")
+            }
+            lastTabFrame = lastTab
         }
         let controls = tabs + actions
-        guard let lastTab = tabs.last, actions.count == 2,
+        guard actions.count == 2,
               zip(controls, controls.dropFirst()).allSatisfy({ $0.maxX <= $1.minX }),
               controls.allSatisfy({ $0.width >= 44 && $0.height >= 44 && window.bounds.contains($0) }),
-              actions[0].minX - lastTab.maxX > 8 else {
+              actions[0].minX - lastTabFrame.maxX > 8 else {
             throw failure("Expected two separate bottom groups with full touch targets: \(controls)")
         }
         try capture("bottom-navigation")
