@@ -22,7 +22,7 @@ internal import _SentryPrivate
                 precondition(SentrySDKInternal.currentHub().hasIntegration("SentryCrashIntegration"))
                 print("PASS: crash handler enabled in \(expectedEnvironment)")
                 fflush(stdout)
-                LogseqCrashReporting.uiState(screen: .page, editorActive: true)
+                LogseqCrashReporting.presentation(.core, kind: .createGraph, screen: .page, editorActive: true)
                 for _ in 0..<30 {
                     LogseqCrashReporting.runtime(.drainBegin)
                     LogseqCrashReporting.runtime(.drainEnd)
@@ -42,9 +42,12 @@ internal import _SentryPrivate
                         ("http", ["method": "GET", "url": "https://user:token@example.com/private?q=secret#title"], ["method": "GET", "host": "example.com"]),
                         ("runtime", ["state": "drain_begin"], ["state": "drain_begin"]),
                         ("ui.state", ["screen": "page", "native_search_active": false, "editor_active": true,
-                                      "popover_open": false, "capture_rail_visible": true, "title": "private"],
+                                      "popover_open": true, "presentation": "create-graph",
+                                      "capture_rail_visible": true, "title": "private"],
                          ["screen": "page", "native_search_active": false, "editor_active": true,
-                          "popover_open": false, "capture_rail_visible": true]),
+                          "popover_open": true, "presentation": "create-graph", "capture_rail_visible": true]),
+                        ("ui.state", ["screen": "page", "native_search_active": false, "editor_active": true,
+                                      "popover_open": true, "presentation": "private graph name", "capture_rail_visible": true], nil),
                         ("console", ["message": "private"], nil),
                         ("ui.click", ["title": "private"], nil),
                         ("unknown", [:], nil),
@@ -69,7 +72,8 @@ internal import _SentryPrivate
                         let serialized = scope.serialize()
                         let contexts = serialized["context"] as? [String: [String: Any]]
                         let expected: [String: Any] = ["screen": "page", "native_search_active": false,
-                            "editor_active": true, "popover_open": false, "capture_rail_visible": false]
+                            "editor_active": true, "popover_open": true, "presentation": "create-graph",
+                            "capture_rail_visible": false]
                         precondition(NSDictionary(dictionary: contexts?["ui_state"] ?? [:]).isEqual(to: expected))
                         let breadcrumbs = serialized["breadcrumbs"] as? [[String: Any]] ?? []
                         precondition(breadcrumbs.count == 50)
