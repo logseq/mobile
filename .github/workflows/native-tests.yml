@@ -188,6 +188,7 @@ jobs:
         if: ${{ !matrix.duo && !cancelled() && steps.boot-ready.outcome == 'success' }}
         env:
           LOGSEQ_RUNTIME_CHECK_TIMEOUT: "200"
+          LOGSEQ_RUNTIME_CHECK_SOFTWARE_KEYBOARD: "1"
         run: |
           runner=apple/Tests/UI/run-simulator-runtime-check.py
           python3 "$runner" apple/Tests/UI/journal-task-insertion.swift JournalTaskInsertionCheck
