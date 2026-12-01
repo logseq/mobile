@@ -118,6 +118,7 @@ jobs:
       LOGSEQ_OPAM_SWITCH: ${{ github.workspace }}
       LOGSEQ_IOS_CONFIGURATION: ${{ matrix.configuration }}
       LOGSEQ_IOS_RUNTIME_CHECK_BUILD: ${{ matrix.duo && '1' || '0' }}
+      LOGSEQ_RUNTIME_CHECK_BOOT_SIMULATOR: "1"
       HOMEBREW_NO_AUTO_UPDATE: "1"
       GIT_CONFIG_COUNT: 1
       GIT_CONFIG_KEY_0: url.https://github.com/.insteadOf
@@ -199,7 +200,6 @@ jobs:
       - name: Check PDF resize on a regular-width iPhone Duo
         if: matrix.duo
         env:
-          LOGSEQ_RUNTIME_CHECK_BOOT_SIMULATOR: "1"
           LOGSEQ_RUNTIME_CHECK_TIMEOUT: "45"
           SIMCTL_CHILD_LOGSEQ_DUO_REGULAR_WIDTH: "1"
         run: python3 apple/Tests/UI/run-simulator-runtime-check.py apple/Tests/UI/pdf-workspace.swift PDFWorkspaceCheck
