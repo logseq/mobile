@@ -154,14 +154,15 @@ enum LogseqCrashReporting {
             "native_search_active": state.nativeSearchActive,
             "editor_active": state.editorActive,
             "popover_open": state.popoverOpen,
+            "presentation": state.presentation.rawValue,
             "capture_rail_visible": state.captureRailVisible,
-        ], presentation: state.presentation)
+        ])
     }
 
-    nonisolated private static func recordUIState(_ data: [String: Any], presentation: PresentationKind) {
+    nonisolated private static func recordUIState(_ data: [String: Any]) {
         SentrySDK.configureScope { $0.setContext(value: data, key: "ui_state") }
         let breadcrumb = Breadcrumb(level: .info, category: "ui.state")
-        breadcrumb.data = data.merging(["presentation": presentation.rawValue]) { _, new in new }
+        breadcrumb.data = data
         SentrySDK.addBreadcrumb(breadcrumb)
     }
 
