@@ -82,40 +82,14 @@ def main():
         try? FileManager.default.createDirectory(at: URL.cachesDirectory, withIntermediateDirectories: true)
         try? message.write(to: URL.cachesDirectory.appendingPathComponent("runtime-check-result.txt"),
                            atomically: true, encoding: .utf8)""" if use_result_file else ""
-
-        software_keyboard = os.environ.get("LOGSEQ_RUNTIME_CHECK_SOFTWARE_KEYBOARD") == "1"
-        keyboard_setup = "\n                    try showSoftwareKeyboard()" if software_keyboard else ""
-        keyboard_support = """
-import ObjectiveC
-
-// The headless Simulator can minimize the docked keyboard when a host keyboard is attached.
-// Configure UIKit in this test executable before creating the editor.
-@MainActor private func showSoftwareKeyboard() throws {
-    let shared = NSSelectorFromString("sharedInstance")
-    let minimize = NSSelectorFromString("setAutomaticMinimizationEnabled:")
-    guard let type = NSClassFromString("UIKeyboardImpl"),
-          let sharedMethod = class_getClassMethod(type, shared),
-          let minimizeMethod = class_getInstanceMethod(type, minimize) else {
-        throw NSError(domain: "SimulatorKeyboard", code: 1, userInfo: [
-            NSLocalizedDescriptionKey: "Unable to enable the simulator software keyboard",
-        ])
-    }
-    typealias GetKeyboard = @convention(c) (AnyClass, Selector) -> Unmanaged<AnyObject>
-    typealias ConfigureKeyboard = @convention(c) (AnyObject, Selector, ObjCBool) -> Void
-    let getKeyboard = unsafeBitCast(method_getImplementation(sharedMethod), to: GetKeyboard.self)
-    let configure = unsafeBitCast(method_getImplementation(minimizeMethod), to: ConfigureKeyboard.self)
-    configure(getKeyboard(type, shared).takeUnretainedValue(), minimize, false)
-}
-""" if software_keyboard else ""
         source.write_text(Path(entry).read_text() if benchmark else Path(entry).read_text().replace("@main", "", 1) + f"""
 import SwiftUI
-{keyboard_support}
 @main struct RuntimeCheckApplication: App {{
     var body: some Scene {{
         WindowGroup {{
             Text("Runtime check").task {{
                 report("RUNTIME_CHECK_RUNNING")
-                do {{{keyboard_setup}
+                do {{
                     try await {check_type}.main()
                     report("RUNTIME_CHECK_COMPLETE")
                     exit(0)
