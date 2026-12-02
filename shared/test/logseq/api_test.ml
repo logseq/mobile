@@ -107,6 +107,8 @@ let asset_upload_metadata () =
   check_eq "jpeg" (Api.normalize_asset_type "image/jpeg");
   check_eq "IMG_0002.jpeg" (Api.asset_file_name "IMG_0002" "image/jpeg");
   check_eq "image/jpeg" (Api.content_type_for_asset_type "image/jpeg");
+  check_eq "video/mp4" (Api.content_type_for_asset_type "mp4");
+  check_eq "video/quicktime" (Api.content_type_for_asset_type "mov");
   check_eq "PUT" upload.request.method_;
   check_eq "https://api.example/assets/graph-1/client-asset.jpg"
     upload.request.url;

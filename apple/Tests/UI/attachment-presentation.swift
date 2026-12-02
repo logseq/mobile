@@ -6,6 +6,8 @@ import LogseqModel
 
 @main struct CheckAttachmentPresentation {
     @MainActor static func main() async throws {
+        precondition(AssetPresentationPolicy.kind(assetType: "video/mp4", localPath: nil) == .video)
+        precondition(AssetPresentationPolicy.kind(assetType: "application/octet-stream", localPath: "clip.MOV") == .video)
         let coordinator = LGPlatformPresentationCoordinator()
         var staged: [String] = []
         var placed: [String] = []

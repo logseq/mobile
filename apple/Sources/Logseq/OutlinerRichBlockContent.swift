@@ -512,15 +512,18 @@ private struct EmbeddedVideo: View {
 }
 
 #if os(iOS)
-private struct NativeAppleVideo: View {
+struct NativeAppleVideo: View {
     @State private var player: AVPlayer
+    let autoplay: Bool
 
-    init(url: URL) {
+    init(url: URL, autoplay: Bool = false) {
         _player = State(initialValue: AVPlayer(url: url))
+        self.autoplay = autoplay
     }
 
     var body: some View {
         VideoPlayer(player: player)
+            .onAppear { if autoplay { player.play() } }
             .onDisappear { player.pause() }
     }
 }

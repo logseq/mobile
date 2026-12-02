@@ -1432,13 +1432,14 @@ let graph_asset session fields downloaded =
         Ok (Rpc.json_object ["graphId", `String graph_id; "request", Rpc.request_json 0 request None "application/octet-stream" []])
       else
         let* source = Rpc.required_string fields "path" in
-        let* bytes = Asset_files.read_file source in
-        let* contents = if selected_graph_is_encrypted session then
-          match (host session).decrypt_asset with
-          | Some decrypt -> decrypt graph_id bytes
-          | None -> Error "Asset decryption is unavailable"
-          else Ok bytes in
-        let* () = Asset_files.cache_download path contents in
+        let* () =
+          if selected_graph_is_encrypted session then
+            let* bytes = Asset_files.read_file source in
+            let* contents = match (host session).decrypt_asset with
+              | Some decrypt -> decrypt graph_id bytes
+              | None -> Error "Asset decryption is unavailable" in
+            Asset_files.cache_download path contents
+          else Asset_files.cache_download_file path source in
         Ok (response ())
     | _ -> Error "graph_changed"
   in

@@ -44,7 +44,7 @@ internal class AndroidGraphAssetLoader(
         val response = JSONObject(callCore(JSONObject().put("apiVersion", 1).put("method", "dispatch")
             .put("params", JSONObject().put("action", action).put("payload", metadata.toString())).toString()))
         check(response.optBoolean("ok")) {
-            response.optJSONObject("error")?.optString("message") ?: "Image download failed"
+            response.optJSONObject("error")?.optString("message") ?: "Asset download failed"
         }
         return response.getJSONObject("result")
     }
@@ -60,7 +60,7 @@ internal class AndroidGraphAssetLoader(
                 var temporary: File? = null
                 try {
                     response.use {
-                        check(it.code == 200) { "Image download failed (HTTP ${it.code})" }
+                        check(it.code == 200) { "Asset download failed (HTTP ${it.code})" }
                         directory.mkdirs()
                         val file = File.createTempFile("asset-", ".download", directory)
                         temporary = file

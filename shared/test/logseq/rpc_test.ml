@@ -777,6 +777,13 @@ let graph_assets_download_and_cache_binary_files () =
     let reopened = response_result (dispatch "prepareAssetDownload" []) in
     check_eq (member "localPath" reopened) (`String path);
     check_eq (member "request" reopened) `Null;
+    let video_fields = ["uuid", `String "clip"; "assetType", `String "video/mp4"; "graphId", `String "plain-1"] in
+    let video action extra = response_result (dispatch_json session action (Json.to_string (`Assoc (video_fields @ extra)))) in
+    check_eq (member "url" (member "request" (video "prepareAssetDownload" [])))
+      (`String "http://127.0.0.1:8787/assets/plain-1/clip.mp4");
+    check_eq (member "localPath" (video "cacheDownloadedAsset" ["path", `String source]))
+      (`String (resolve "Assets/clip.mp4"));
+    check_eq (Asset_files.read_file (resolve "Assets/clip.mp4")) (Ok bytes);
     List.iter (fun uuid ->
       ignore (response_result (dispatch_json session "cacheDownloadedAsset"
         (Json.to_string (`Assoc ["uuid", `String uuid; "assetType", `String "png";

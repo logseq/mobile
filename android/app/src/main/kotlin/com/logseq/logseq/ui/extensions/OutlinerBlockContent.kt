@@ -157,7 +157,7 @@ internal val outlinerBodyStyle: TextStyle
         lineHeight = if (LocalPropertyValue.current) 21.sp else 22.sp,
     )
 
-private object BlockImageCache {
+internal object BlockImageCache {
     private val bitmaps = object : android.util.LruCache<String, android.graphics.Bitmap>(16 * 1024) {
         override fun sizeOf(key: String, value: android.graphics.Bitmap): Int =
             (value.allocationByteCount / 1024).coerceAtLeast(1)
@@ -388,6 +388,7 @@ internal fun OutlinerBlockContent(
                     },
                     onBlockMenu = if (readOnly || !hasActions) null else ::openBlockMenu,
                     blockMenuLabel = actions?.optJSONObject("labels")?.optString("More actions", "More actions") ?: "More actions",
+                    onSelect = if (selectionMode && !preview) ({ pressBlock() }) else null,
                 )
             } else {
                 CompositionLocalProvider(
@@ -1297,10 +1298,13 @@ internal fun ProjectedAsset(
     preview: Boolean,
     onBlockMenu: (() -> Unit)?, blockMenuLabel: String,
     onOpenFile: (() -> Unit)? = null,
+    onSelect: (() -> Unit)? = null,
 ) {
     when {
         isImageAsset(assetType, localPath) ->
             GraphImagePreview(uuid, title, assetType, localPath, loadImage, onPreview, onBlockMenu, blockMenuLabel)
+        isVideoAsset(assetType, localPath.ifEmpty { title }) ->
+            GraphVideoPreview(uuid, title, assetType, localPath, loadImage, !preview, onSelect, onBlockMenu, blockMenuLabel)
         preview -> AssetFallback(title)
         assetType.lowercase() in listOf("pdf", "application/pdf") || localPath.endsWith(".pdf", ignoreCase = true) ->
             PdfAssetButton(uuid, title, assetType, localPath, loadImage)
