@@ -148,6 +148,23 @@ import UIKit
                 throw failure("The PDF must occupy the left column and leave main on the right: \(frame)")
             }
             guard host.presentedViewController == nil else { throw failure("PDF opening must not present Quick Look or a modal") }
+            if cycle == 0 {
+                guard let share = views(window).compactMap({ $0 as? UIButton }).first(where: {
+                    $0.accessibilityIdentifier == "pdf.share"
+                }), share.isEnabled else {
+                    throw failure("A loaded PDF must offer an accessible Share action")
+                }
+                let currentPage = pdf.currentPage
+                share.sendActions(for: .touchUpInside)
+                try await wait("Tapping Share must present the iOS activity sheet") {
+                    host.presentedViewController is UIActivityViewController
+                }
+                host.dismiss(animated: false)
+                try await wait("Dismissing Share must return to the PDF") { host.presentedViewController == nil }
+                guard pdf.document === documentBeforeResize, pdf.currentPage === currentPage else {
+                    throw failure("Sharing must preserve the open document and reading page")
+                }
+            }
             guard pdf.gestureRecognizers?.contains(where: {
                 $0 is UIPanGestureRecognizer && $0.allowedTouchTypes == [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
             }) == true else { throw failure("Pencil text selection needs a direct pencil drag without hijacking finger scrolling") }
@@ -226,7 +243,7 @@ import UIKit
             throw failure("Annotation operations must keep their graph and asset identity")
         }
         guard runtime.lastError == nil else { throw failure(runtime.lastError!) }
-        print("PASS: PDF/main split, Pencil selection gesture, text highlights on normal/rotated/cropped pages, zoom and reopening")
+        print("PASS: PDF/main split, system sharing, Pencil selection, text highlights on normal/rotated/cropped pages, zoom and reopening")
     }
 
     static func failure(_ message: String) -> NSError {
