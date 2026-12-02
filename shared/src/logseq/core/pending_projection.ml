@@ -209,6 +209,16 @@ let title_tx db uuid title =
       (tag_eids_for_title db title)
   @ List.concat_map (tag_behavior_tx db uuid) (tag_eids_for_title db title)
 
+let activity_at_least db uuid timestamp =
+  Option.exists (fun current -> current >= timestamp)
+    (Graph_read.int_value (one_value db (lookup uuid) "block/updated-at"))
+
+let with_updated_at db uuid updated_at writes =
+  match updated_at with
+  | Some timestamp when not (activity_at_least db uuid timestamp) ->
+    Ds.Add (lookup uuid, "block/updated-at", Ds.Int64 (Int64.of_int timestamp)) :: writes
+  | _ -> writes
+
 let uuid_for_eid db eid =
   match one_value db (Ds.Entity_id eid) "block/uuid" with
   | Some (Ds.Uuid uuid) -> Some uuid
@@ -274,10 +284,14 @@ let insert_tx db (block : Outliner.outliner_block) created_at =
   ]
   @ List.concat_map (tag_behavior_tx db block.uuid) (tag_eids_for_title db block.title)
 
-let outliner_mutation_tx db (mutation : Outliner.mutation) =
+let outliner_mutation_tx db ?updated_at (mutation : Outliner.mutation) =
   match mutation with
   | Outliner.Set_title value ->
-    title_tx db value.uuid value.title
+    let writes = title_tx db value.uuid value.title in
+    if updated_at = None
+       || one_value db (lookup value.uuid) "block/title" = Some (Ds.String value.title)
+    then writes
+    else with_updated_at db value.uuid updated_at writes
   | Outliner.Insert value ->
     insert_tx db value.insert_block value.created_at
   | Outliner.Reparent value ->
@@ -295,7 +309,7 @@ let outliner_mutation_tx db (mutation : Outliner.mutation) =
      | Some eid -> [ Ds.RetractEntity (Ds.Entity_id eid) ]
      | None -> [])
 
-let compile_outliner db command =
+let compile_outliner db ?updated_at command =
   let ( let* ) = Result.bind in
   let find_block uuid = outliner_block db uuid in
   let children uuid =
@@ -310,9 +324,7 @@ let compile_outliner db command =
   in
   let* mutations = Outliner.plan find_block children command in
   Ok
-    (List.concat_map
-       (fun mutation -> outliner_mutation_tx db mutation)
-       mutations)
+    (List.concat_map (outliner_mutation_tx db ?updated_at) mutations)
 
 let children db eid =
   List.of_seq
@@ -476,10 +488,6 @@ let resolve_page_references literal_blocks db intent =
     | _ -> intent in
   if !created = [] then next else Ops.Atomic (List.rev !created @ [next])
 
-let activity_at_least db uuid timestamp =
-  Option.exists (fun current -> current >= timestamp)
-    (Graph_read.int_value (one_value db (lookup uuid) "block/updated-at"))
-
 let discussion_block_tx ~uuid ~title ~page ~parent ~order ~created_at ~tag extra =
   entity_tx (Ds.Temp_id ("pending/" ^ uuid)) ([
     "block/uuid", Ds.One_value (Ds.Uuid uuid);
@@ -582,9 +590,9 @@ let compile_reaction db (write : Collaboration.reaction_write) =
       Ok (C.own_reactions db ~target:write.target ~actor:write.actor ~emoji:write.emoji
           |> List.map (fun reaction -> Ds.RetractEntity (Ds.Entity_id reaction)))
 
-let rec compile_with_literals literal_blocks db (intent : Ops.pending_intent) =
+let rec compile_with_literals literal_blocks updated_at db (intent : Ops.pending_intent) =
   let resolved = resolve_page_references literal_blocks db intent in
-  if resolved <> intent then compile_with_literals literal_blocks db resolved else
+  if resolved <> intent then compile_with_literals literal_blocks updated_at db resolved else
   match intent with
   | Ops.Add_comment write -> compile_comment db write
   | Ops.Set_reaction write -> compile_reaction db write
@@ -637,7 +645,7 @@ let rec compile_with_literals literal_blocks db (intent : Ops.pending_intent) =
       let ( let* ) = Result.bind in
       let* _, reversed = List.fold_left (fun result intent ->
         let* projected, reversed = result in
-        let* tx = compile_with_literals literal_blocks projected intent in
+        let* tx = compile_with_literals literal_blocks updated_at projected intent in
         try Ok (Ds.db_with tx projected, List.rev_append tx reversed)
         with error -> Error (Printexc.to_string error)) (Ok (db, [])) intents in
       Ok (List.rev reversed)
@@ -658,8 +666,12 @@ let rec compile_with_literals literal_blocks db (intent : Ops.pending_intent) =
        if current = value.expected_title then
          let id = Option.get (Ds.entid db "block/uuid" (Ds.Uuid value.uuid)) in
          Result.map (fun () ->
-           if is_query_definition db id then [Ds.Add (lookup value.uuid, "block/title", Ds.String value.title)]
-           else title_tx db value.uuid value.title) (Node_title.validate db id value.title)
+           let writes =
+             if is_query_definition db id then [Ds.Add (lookup value.uuid, "block/title", Ds.String value.title)]
+             else title_tx db value.uuid value.title in
+           if current = value.title then writes
+           else with_updated_at db value.uuid updated_at writes)
+           (Node_title.validate db id value.title)
        else Error "title changed on the server"
      | None -> Error "block no longer exists")
   | Ops.Set_property value ->
@@ -689,10 +701,7 @@ let rec compile_with_literals literal_blocks db (intent : Ops.pending_intent) =
     else
       let writes = List.concat_map (fun (change : Ops.property_change) ->
         property_txs db value.uuid change.attr change.value) value.changes in
-      Ok (match value.updated_at with
-        | Some timestamp when not (activity_at_least db value.uuid timestamp) ->
-          Ds.Add (lookup value.uuid, "block/updated-at", Ds.Int64 (Int64.of_int timestamp)) :: writes
-        | _ -> writes)
+      Ok (with_updated_at db value.uuid value.updated_at writes)
   | Ops.Insert_block value ->
     if Ds.entid db "block/uuid" (Ds.Uuid value.uuid) <> None then
       Error "inserted block UUID already exists"
@@ -810,14 +819,14 @@ let rec compile_with_literals literal_blocks db (intent : Ops.pending_intent) =
         match moves with
         | [] -> Ok tx
         | move :: rest ->
-          (match compile_with_literals literal_blocks projected (Ops.Move_block move) with
+          (match compile_with_literals literal_blocks updated_at projected (Ops.Move_block move) with
            | Ok step ->
              loop (Ds.db_with step projected) (tx @ step) rest
            | Error _ as error -> error)
       in
       loop db [] value.moves
   | Ops.Split_block value ->
-    compile_outliner db
+    compile_outliner db ?updated_at
       (Outliner.Split
          {
            Outliner.source_uuid = value.uuid;
@@ -829,7 +838,7 @@ let rec compile_with_literals literal_blocks db (intent : Ops.pending_intent) =
            created_at = value.created_at;
          })
   | Ops.Merge_backward value ->
-    compile_outliner db
+    compile_outliner db ?updated_at
       (Outliner.Merge_backward
          {
            Outliner.source_uuid = value.uuid;
@@ -1117,7 +1126,7 @@ let rec compile_with_literals literal_blocks db (intent : Ops.pending_intent) =
                Datascript_value.datoms_by_ref db Ds.Aevt attr target |> Seq.map (fun (d : Ds.datom) ->
                  Ds.Retract (Ds.Entity_id d.e, attr, Some d.v)) |> List.of_seq) db.Ds.schema))))
 
-let compile db intent =
+let compile ?updated_at db intent =
   let literal_blocks = Hashtbl.create 8 in
   let display_type uuid attr value =
     if attr = "logseq.property.node/display-type" then
@@ -1130,7 +1139,7 @@ let compile db intent =
         display_type value.uuid change.attr change.value) value.changes
     | _ -> () in
   scan intent;
-  compile_with_literals literal_blocks db intent
+  compile_with_literals literal_blocks updated_at db intent
 
 let block_location_matches db uuid page_uuid parent_uuid order =
   Ds.entid db "block/uuid" (Ds.Uuid uuid) <> None

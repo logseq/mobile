@@ -39,9 +39,9 @@ val entity_tx :
 val insert_tx :
   Datascript.db -> Outliner.outliner_block -> int -> Datascript.tx_op list
 val outliner_mutation_tx :
-  Datascript.db -> Outliner.mutation -> Datascript.tx_op list
+  Datascript.db -> ?updated_at:int -> Outliner.mutation -> Datascript.tx_op list
 val compile_outliner :
-  Datascript.db -> Outliner.command -> (Datascript.tx_op list, string) result
+  Datascript.db -> ?updated_at:int -> Outliner.command -> (Datascript.tx_op list, string) result
 val children : Datascript.db -> int -> int list
 val subtree : Datascript.db -> int list -> int list
 val page_entity : Datascript.db -> int -> bool
@@ -49,6 +49,7 @@ val would_create_cycle : Datascript.db -> int -> int -> bool
 val property_tx :
   string -> string -> Pending_ops.semantic_value option -> Datascript.tx_op
 val compile :
+  ?updated_at:int ->
   Datascript.db ->
   Pending_ops.pending_intent ->
   (Datascript.tx_op list, string) result
