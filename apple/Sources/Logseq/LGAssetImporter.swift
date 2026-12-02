@@ -53,7 +53,7 @@ enum LGAssetImporter {
         let source = URL(fileURLWithPath: asset.path)
         let directory = draftDirectory
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let destination = directory.appendingPathComponent(UUID().uuidString + "-" + source.lastPathComponent)
+        let destination = storageURL(in: directory, fileExtension: source.pathExtension)
         try FileManager.default.moveItem(at: source, to: destination)
         var draft = asset
         draft.path = destination.path
@@ -73,9 +73,8 @@ enum LGAssetImporter {
                 at: directory,
                 withIntermediateDirectories: true
             )
-            let destination = directory.appendingPathComponent(
-                UUID().uuidString + "-" + sourceURL.lastPathComponent
-            )
+            let fileExtension = sourceURL.pathExtension.lowercased()
+            let destination = storageURL(in: directory, fileExtension: fileExtension)
             try FileManager.default.copyItem(at: sourceURL, to: destination)
             let attributes = try FileManager.default.attributesOfItem(atPath: destination.path)
             let size = (attributes[.size] as? NSNumber)?.intValue ?? 0
@@ -88,7 +87,7 @@ enum LGAssetImporter {
             let checksum = hash.finalize().map { String(format: "%02x", $0) }.joined()
             return LGImportedAsset(
                 title: sourceURL.lastPathComponent,
-                assetType: destination.pathExtension.lowercased(),
+                assetType: fileExtension,
                 size: size,
                 checksum: checksum,
                 path: destination.path
@@ -112,20 +111,27 @@ enum LGAssetImporter {
                 at: directory,
                 withIntermediateDirectories: true
             )
-            let destination = directory.appendingPathComponent(UUID().uuidString + "-" + title)
+            let fileExtension = (title as NSString).pathExtension.lowercased()
+            let destination = storageURL(in: directory, fileExtension: fileExtension)
             try data.write(to: destination, options: .atomic)
             let checksum = SHA256.hash(data: data)
                 .map { String(format: "%02x", $0) }
                 .joined()
             return LGImportedAsset(
                 title: title,
-                assetType: destination.pathExtension.lowercased(),
+                assetType: fileExtension,
                 size: data.count,
                 checksum: checksum,
                 path: destination.path,
                 imageDimensions: LGImageDimensions.read(at: destination)
             )
         }.value
+    }
+
+    private nonisolated static func storageURL(in directory: URL, fileExtension: String) -> URL {
+        let url = directory.appendingPathComponent(UUID().uuidString)
+        guard fileExtension.wholeMatch(of: /[a-zA-Z0-9]{1,16}/) != nil else { return url }
+        return url.appendingPathExtension(fileExtension)
     }
 }
 

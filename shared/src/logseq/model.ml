@@ -2211,7 +2211,8 @@ let restore_ui_session (current : logseq_model) (session : ui_session) =
   let current = match session.tasks_view with
     | None -> current
     | Some preferences -> { current with tasks_view = { preferences with tab = current.tasks_view.tab } } in
-  if session.graph_id = None || session.graph_id <> current.selected_graph_id then current
+  if session.graph_id = None then { current with composer_assets = session.assets }
+  else if session.graph_id <> current.selected_graph_id then current
   else
     { current with
       recent_graph_ids = session.recent_graph_ids;

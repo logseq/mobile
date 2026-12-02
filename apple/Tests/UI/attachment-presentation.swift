@@ -36,9 +36,12 @@ import LogseqModel
         let id = coordinator.attachmentRequestID
         if coordinator.presentAttachment("invalid") || coordinator.attachmentRequestID != id { errors.append("An invalid service changed the current request") }
         coordinator.completeAttachment()
-        let source = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let longTitle = String(repeating: "界", count: 78) + ".txt"
+        let source = directory.appendingPathComponent(longTitle)
         try Data("attachment".utf8).write(to: source)
-        defer { try? FileManager.default.removeItem(at: source) }
         coordinator.presentAttachment("files", targetBlockID: "file-target")
         host.importFiles(.success([source]))
         coordinator.presentAttachment("camera", targetBlockID: "camera-target")
@@ -66,15 +69,29 @@ import LogseqModel
         }
         if let encoded = staged.first {
             let json = try JSONSerialization.jsonObject(with: Data(encoded.utf8)) as! [String: Any]
+            if json["title"] as? String != longTitle { errors.append("Capture changed the attachment title") }
             if let path = json["localPath"] as? String, let resolved = LocalAssetPath.resolve(path) {
                 if resolved.deletingLastPathComponent().path != LGAssetImporter.draftDirectory.path {
                     errors.append("Capture staged the draft in temporary storage")
                 }
+                if resolved.lastPathComponent.utf8.count > 64 || resolved.pathExtension != "txt" {
+                    errors.append("The stored attachment filename must leave room for the graph import prefix")
+                }
                 let session = String(decoding: try JSONSerialization.data(withJSONObject: [
-                    "assets": [["localPath": path]],
+                    "graphId": "previous-server-graph", "appPath": ["old-page"],
+                    "assets": [["localPath": path, "title": longTitle, "payload": encoded]],
                 ]), as: UTF8.self)
                 try LGUISessionStore.save(session)
                 if LGUISessionStore.load() != session { errors.append("The Capture draft could not be restored") }
+                try LGUISessionStore.resetGraphNavigation()
+                let reset = try JSONSerialization.jsonObject(with: Data((LGUISessionStore.load() ?? "").utf8)) as? [String: Any]
+                let drafts = reset?["assets"] as? [[String: String]]
+                if reset?["graphId"] != nil || reset?["appPath"] != nil || drafts?.first?["payload"] != encoded {
+                    errors.append("Changing servers must reset navigation and preserve the Capture payload")
+                }
+                if try Data(contentsOf: resolved) != Data("attachment".utf8) {
+                    errors.append("Changing servers altered the draft attachment file")
+                }
                 try LGUISessionStore.save(#"{"assets":[]}"#)
                 if FileManager.default.fileExists(atPath: resolved.path) {
                     errors.append("The removed draft file was retained")

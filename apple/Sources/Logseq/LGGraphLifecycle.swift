@@ -111,8 +111,8 @@ final class LGGraphLifecycle {
         await syncCoordinator.cancelBackground()
         await syncCoordinator.stopForeground()
         let defaults = UserDefaults.standard
+        try LGUISessionStore.resetGraphNavigation()
         defaults.set("", forKey: "logseq.selectedGraphId")
-        LGUISessionStore.clear()
         await store.openAndWait(path: databasePath)
         await store.configureAndSelectGraph(
             baseURL: LogseqSettingsPolicy.storedBaseURL(in: defaults),

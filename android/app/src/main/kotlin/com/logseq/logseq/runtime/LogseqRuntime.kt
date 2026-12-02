@@ -1119,14 +1119,9 @@ internal class LogseqRuntime(
                             check(hasOpenGraph && request.graphId == selectedGraphId) {
                                 "The recording cannot be attached because its original graph is no longer open. Audio retained at ${asset.localPath}"
                             }
-                            val response = bridge.callCore(asset.coreRequest(request.targetBlockId))
+                            val response = bridge.callCore(asset.coreRequest(request.targetBlockId, transcript))
                             check(JSONObject(response).optBoolean("ok")) { "The native core rejected the recorded audio asset" }
                             applyCoreResponse(response)
-                            if (!transcript.isNullOrBlank()) {
-                                val transcriptResponse = bridge.callCore(asset.transcriptCoreRequest(transcript))
-                                check(JSONObject(transcriptResponse).optBoolean("ok")) { "The native core rejected the recording transcript" }
-                                applyCoreResponse(transcriptResponse)
-                            }
                         }
                     } finally {
                         com.logseq.logseq.ui.extensions.LogseqDialogs.finishAudioRecording(request)
@@ -1278,7 +1273,7 @@ internal data class RecordedAudioAsset(
     val checksum: String,
     val localPath: String,
 ) {
-    fun coreRequest(targetBlockId: String?): String = JSONObject()
+    fun coreRequest(targetBlockId: String?, transcript: String?): String = JSONObject()
         .put("apiVersion", 1)
         .put("method", "dispatch")
         .put(
@@ -1298,15 +1293,14 @@ internal data class RecordedAudioAsset(
                             if (!targetBlockId.isNullOrEmpty()) {
                                 put("targetBlockId", targetBlockId)
                             }
+                            if (!transcript.isNullOrBlank()) {
+                                val transcriptUuid = java.util.UUID.nameUUIDFromBytes("recording-transcript:$uuid".encodeToByteArray())
+                                put("transcript", transcript)
+                                put("transcriptUUID", transcriptUuid.toString())
+                            }
                         }
                         .toString(),
                 ),
         )
-        .toString()
-
-    fun transcriptCoreRequest(transcript: String): String = JSONObject()
-        .put("apiVersion", 1).put("method", "dispatch")
-        .put("params", JSONObject().put("action", "executeEffect").put("payload", JSONObject()
-            .put("kind", "recording-transcribed").put("uuid", uuid).put("text", transcript).toString()))
         .toString()
 }

@@ -4210,7 +4210,7 @@ let task_and_asset_capture_return_optimistic_blocks () =
     ]
 
 let editor_assets_follow_the_target_on_a_non_journal_page () =
-  List.iter (fun empty_target ->
+  List.iter (fun (empty_target, recording) ->
     let page : Model.entity_summary = { uuid = "album"; title = "Album" } in
     let parent = Model.local_block "section" "Pictures" page.uuid (Some page.uuid) 1 in
     let target = { (Model.local_block "target" (if empty_target then "" else "Caption")
@@ -4236,13 +4236,17 @@ let editor_assets_follow_the_target_on_a_non_journal_page () =
         | _ -> failwith "Expected attachment insertion");
     }) in
     ignore (response_result (dispatch_json session "openNode" "{\"uuid\":\"album\"}"));
-    let upload id target previous = dispatch_json session "addAsset" (Json.to_string (`Assoc [
-      "uuid", `String id; "title", `String "Photo.png"; "assetType", `String "png";
-      "assetSize", `Int 42; "assetChecksum", `String "hash"; "localPath", `String ("/" ^ id ^ ".png");
+    let upload ?(transcribed = false) id target previous =
+      let title, asset_type, transcript = if transcribed then
+          "Recording.m4a", "m4a", ["transcript", `String "Spoken note"; "transcriptUUID", `String "transcript"]
+        else "Photo.png", "png", [] in
+      dispatch_json session "addAsset" (Json.to_string (`Assoc (transcript @ [
+      "uuid", `String id; "title", `String title; "assetType", `String asset_type;
+      "assetSize", `Int 42; "assetChecksum", `String "hash"; "localPath", `String ("/" ^ id ^ "." ^ asset_type);
       "targetBlockId", `String target; "insertAfterTarget", `Bool true;
       "afterAssetUuid", Option.fold ~none:`Null ~some:(fun uuid -> `String uuid) previous
-    ])) in
-    ignore (response_result (upload "first" "target" None));
+    ]))) in
+    ignore (response_result (upload ~transcribed:recording "first" "target" None));
     ignore (response_result (upload "second" "target" (Some "first")));
     let first, second = match List.rev !inserted with [first; second] -> first, second
       | _ -> failwith "Expected two attachments" in
@@ -4254,10 +4258,18 @@ let editor_assets_follow_the_target_on_a_non_journal_page () =
     check (String.compare first.order second.order < 0);
     check (String.compare second.order "a1" < 0);
     check (if empty_target then first.order = "a0" else String.compare first.order "a0" > 0);
+    if recording then begin
+      let transcript = Option.get first.transcript in
+      check_eq transcript.uuid "transcript";
+      check_eq transcript.title "Spoken note";
+      check_eq transcript.parent_uuid target.uuid;
+      let local = Option.get (Model.read_block (Session.state session).model transcript.uuid) in
+      check_eq local.parent_id (Some target.uuid)
+    end;
     let missing = upload "unplaced" "missing" None in
     check_eq (member "code" (member "error" missing)) (`String "asset_target_missing");
     check_eq !imports 2
-  ) [false; true]
+  ) [false, false; true, false; true, true]
 
 let targeted_assets_retain_parent_and_page_from_cached_block () =
   let session = Session.create_session Session.default_options in

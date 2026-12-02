@@ -11660,7 +11660,14 @@ let ui_session_relaunch_opens_home_and_preserves_capture () =
   check_eq ~msg:"saving a warm session does not navigate away" suspended.app_navigation_path original.app_navigation_path;
   check_eq ~msg:"saving a warm session keeps the current destination" suspended.destination original.destination;
   check_eq ~msg:"never restore another graph's state"
-    (Model.update (Model.initial ()) (Model.RestoreUISession saved)) (Model.initial ())
+    (Model.update (Model.initial ()) (Model.RestoreUISession saved)) (Model.initial ());
+  let draft_only = { saved with graph_id = None } in
+  List.iter (fun graph ->
+    let fresh = { (Model.initial ()) with selected_graph_id = graph } in
+    let restored = Model.update fresh (Model.RestoreUISession draft_only) in
+    check_eq ~msg:"an API reset preserves attachments without restoring graph navigation"
+      restored { fresh with composer_assets = original.composer_assets }
+  ) [None; Some "new-server-graph"]
 
 let ui_session_preserves_independently_restored_composer_draft () =
   let previous =

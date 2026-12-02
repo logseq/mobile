@@ -22,14 +22,12 @@ enum LGUISessionStore {
         deleteDraftFiles(previous.subtracting(retained))
     }
 
-    static func clear() {
-        let paths = attachmentPaths(load())
-        UserDefaults.standard.removeObject(forKey: legacyKey)
-        let destination = file
-        if FileManager.default.fileExists(atPath: destination.path) {
-            guard (try? FileManager.default.removeItem(at: destination)) != nil else { return }
-        }
-        deleteDraftFiles(paths)
+    static func resetGraphNavigation() throws {
+        guard let session = load() else { return }
+        let fields = (try? JSONSerialization.jsonObject(with: Data(session.utf8))) as? [String: Any]
+        let assets = fields?["assets"] as? [[String: Any]] ?? []
+        let draft = try JSONSerialization.data(withJSONObject: ["assets": assets])
+        try save(String(decoding: draft, as: UTF8.self))
     }
 
     private struct Session: Decodable {
