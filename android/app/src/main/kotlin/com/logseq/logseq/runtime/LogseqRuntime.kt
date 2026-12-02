@@ -743,7 +743,10 @@ internal class LogseqRuntime(
                 if (effect.text == "audio") {
                     presentAudioRecording(null)
                 } else {
-                    presentAttachment(effect.text, null)
+                    for (asset in assetImporter.import(effect.text)) {
+                        val payload = AndroidImportedAsset.fromMap(asset).payload()
+                        hostUpdate("composer-asset", payload.toString())
+                    }
                 }
                 NativeEffectResolution.Discard()
             } catch (error: Throwable) {

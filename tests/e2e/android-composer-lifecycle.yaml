@@ -58,3 +58,34 @@ appId: com.logseq.logseq
 - pressKey: BACK
 - assertVisible:
     id: "button.composer.expand"
+- addMedia:
+    - "../../android/app/src/androidTest/assets/image-compression/animation.png"
+- tapOn:
+    id: "button.composer.expand"
+- tapOn:
+    id: "button.attachment"
+- tapOn:
+    id: "button.attachment.photos"
+- tapOn: "Show roots"
+- tapOn:
+    text: "Recent"
+    id: "android:id/title"
+- tapOn: "animation[.]png.*"
+- extendedWaitUntil:
+    visible:
+      id: "composer.asset.remove"
+    timeout: 10000
+- assertVisible:
+    id: "button.send"
+    enabled: true
+- tapOn:
+    id: "button.send"
+- assertNotVisible:
+    id: "composer.asset.remove"
+- hideKeyboard
+- pressKey: BACK
+- extendedWaitUntil:
+    visible:
+      id: "asset.preview.image"
+      text: "animation[.]png"
+    timeout: 10000
