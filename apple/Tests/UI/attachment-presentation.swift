@@ -79,15 +79,28 @@ import LogseqModel
                 }
                 let session = String(decoding: try JSONSerialization.data(withJSONObject: [
                     "graphId": "previous-server-graph", "appPath": ["old-page"],
-                    "assets": [["localPath": path, "title": longTitle, "payload": encoded]],
+                    "assets": [["uuid": json["uuid"] as? String ?? "", "localPath": path,
+                                "title": longTitle, "payload": encoded]],
                 ]), as: UTF8.self)
                 try LGUISessionStore.save(session)
                 if LGUISessionStore.load() != session { errors.append("The Capture draft could not be restored") }
                 try LGUISessionStore.resetGraphNavigation()
-                let reset = try JSONSerialization.jsonObject(with: Data((LGUISessionStore.load() ?? "").utf8)) as? [String: Any]
+                let resetSession = LGUISessionStore.load() ?? ""
+                let reset = try JSONSerialization.jsonObject(with: Data(resetSession.utf8)) as? [String: Any]
                 let drafts = reset?["assets"] as? [[String: String]]
-                if reset?["graphId"] != nil || reset?["appPath"] != nil || drafts?.first?["payload"] != encoded {
+                if reset?["graphId"] != nil || reset?["appPath"] as? [String] != [] || drafts?.first?["payload"] != encoded {
                     errors.append("Changing servers must reset navigation and preserve the Capture payload")
+                }
+                let native = LGCoreNativeCaller()
+                _ = native.initialize(platformCode: 2, hostCode: 2, authenticationCode: 3)
+                defer { _ = native.dispose() }
+                _ = native.applyHostUpdate(kind: "restore-ui-session", payload: resetSession)
+                _ = native.applyHostUpdate(kind: "save-ui-session", payload: "null")
+                let effect = try JSONSerialization.jsonObject(with: Data(native.takeEffect().utf8)) as? [String: Any]
+                let persisted = (effect?["effect"] as? [String: Any])?["text"] as? String ?? ""
+                let restored = try JSONSerialization.jsonObject(with: Data(persisted.utf8)) as? [String: Any]
+                if restored?["assets"] as? [[String: String]] != drafts {
+                    errors.append("The core could not restore the attachment after changing servers")
                 }
                 if try Data(contentsOf: resolved) != Data("attachment".utf8) {
                     errors.append("Changing servers altered the draft attachment file")

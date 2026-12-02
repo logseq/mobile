@@ -26,7 +26,17 @@ enum LGUISessionStore {
         guard let session = load() else { return }
         let fields = (try? JSONSerialization.jsonObject(with: Data(session.utf8))) as? [String: Any]
         let assets = fields?["assets"] as? [[String: Any]] ?? []
-        let draft = try JSONSerialization.data(withJSONObject: ["assets": assets])
+        // The core still decodes the navigation fields when no graph is selected.
+        let draft = try JSONSerialization.data(withJSONObject: [
+            "assets": assets,
+            "destination": "journals",
+            "composerExpanded": false,
+            "searchOpen": false,
+            "query": "",
+            "appPath": [String](),
+            "searchPath": [String](),
+            "settingsOpen": false,
+        ])
         try save(String(decoding: draft, as: UTF8.self))
     }
 
