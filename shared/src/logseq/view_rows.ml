@@ -416,13 +416,33 @@ let tasks_view_rows (current : Model.logseq_model) =
     | `List path -> List.map text path
     | _ -> [text (task_field "order" (task_field "block" task))] in
   let date field task = number ~default:max_int (task_field field task) in
-  let compare_tasks left right =
-    match options.sort_tasks with
-    | ScheduledDate -> compare (date "scheduled" left, date "deadline" left)
-        (date "scheduled" right, date "deadline" right)
-    | DeadlineDate -> compare (date "deadline" left, date "scheduled" left)
-        (date "deadline" right, date "scheduled" right)
-    | PageOrder -> compare (page_id left, order left) (page_id right, order right) in
+  let scheduled_order task = date "scheduled" task, date "deadline" task in
+  let sort_by key = List.sort (fun left right ->
+    match compare (key left) (key right) with
+    | 0 -> String.compare (journal_task_uuid left) (journal_task_uuid right)
+    | order -> order) in
+  let sort_tasks = match options.sort_tasks with
+    | ScheduledDate -> sort_by scheduled_order
+    | DeadlineDate -> sort_by (fun task -> date "deadline" task, date "scheduled" task)
+    | PageOrder -> sort_by (fun task -> page_id task, order task)
+    | Status ->
+      let ranks = Hashtbl.create (List.length current.task_statuses) in
+      List.iteri (fun rank (status : Model.task_status) ->
+        Hashtbl.replace ranks status.uuid rank;
+        Option.iter (fun ident -> Hashtbl.replace ranks ident rank) status.ident) current.task_statuses;
+      let status_key task =
+        match task_field "status" (task_field "block" task) with
+        | `Assoc _ as status ->
+          let get key = text (task_field key status) in
+          let uuid = get "uuid" and ident = get "ident" in
+          (match Hashtbl.find_opt ranks uuid, Hashtbl.find_opt ranks ident with
+           | Some rank, _ | None, Some rank -> rank, false, "", ""
+           | None, None -> max_int, false, String.lowercase_ascii (get "title"), (if uuid = "" then ident else uuid))
+        | _ -> max_int, true, "", "" in
+      fun tasks ->
+        List.map (fun task -> (status_key task, scheduled_order task, journal_task_uuid task), task) tasks
+        |> List.sort (fun (left, _) (right, _) -> compare left right)
+        |> List.map snd in
   let compare_pages left right =
     let by_name () = compare (String.lowercase_ascii (page_title left), page_id left)
       (String.lowercase_ascii (page_title right), page_id right) in
@@ -436,9 +456,7 @@ let tasks_view_rows (current : Model.logseq_model) =
   let display = Journal_task_dates.visible_in_tasks ~section ~show_completed:options.show_completed
     ~show_past:options.show_past in
   let render tasks =
-    List.sort (fun left right -> match compare_tasks left right with
-      | 0 -> String.compare (journal_task_uuid left) (journal_task_uuid right)
-      | order -> order) tasks
+    sort_tasks tasks
     |> List.map (fun task -> Journal_task_row (task, journal_task_editing current task)) in
   let tasks = List.filter display (task_list agenda section) in
   let entries = if not options.group_by_page then render tasks else

@@ -38,7 +38,7 @@ type node_deletion = PageToDelete of sidebar_page | BlockToDelete of sidebar_pag
 
 type tasks_tab = TasksToday | TasksUpcoming | TasksAll
 type push_preferences = { enabled : bool; comments : bool; reactions : bool }
-type task_sort = ScheduledDate | DeadlineDate | PageOrder
+type task_sort = ScheduledDate | DeadlineDate | PageOrder | Status
 type task_page_sort = PageName | PageUpdated | PageCreated
 
 type tasks_view =

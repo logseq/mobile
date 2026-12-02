@@ -2223,7 +2223,7 @@ let tasks_menu ~android model_source send =
             choice id label (fun options -> options.Model.sort_tasks)
               (fun options sort_tasks -> { options with Model.sort_tasks }) value)
             ["scheduled", "Scheduled date", Model.ScheduledDate; "deadline", "Deadline", Model.DeadlineDate;
-             "page-order", "Page order", Model.PageOrder]);
+             "page-order", "Page order", Model.PageOrder; "status", "Status", Model.Status]);
         submenu "display" "Display" (`app "view-display")
           (List.map (fun (id, label, value) ->
             choice id label (fun options -> options.Model.compact)
@@ -2264,6 +2264,8 @@ let tasks_screen context model_source send : t = custom @@ fun mount_context par
       let next = journal_task_field field right.journal_tasks in
       previous == next || previous = next in
     left.tasks_view = right.tasks_view
+    && (left.tasks_view.sort_tasks <> Model.Status
+        || left.task_statuses == right.task_statuses || left.task_statuses = right.task_statuses)
     && task_input section
     && task_input "error"
     && left.journal_title_format = right.journal_title_format
