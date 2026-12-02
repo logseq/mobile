@@ -301,6 +301,8 @@ final class LGPDFReaderController: UIViewController {
     private var copyFeedbackTask: Task<Void, Never>?
     private let deleteButton = UIButton(type: .system)
     private let colorButton = UIButton(type: .system)
+    private let shareButton = UIButton(type: .system)
+    private var isPreparingShare = false
     private let fullScreenButton = UIButton(type: .system)
     private var documentTask: Task<Void, Never>?
     private var visitTask: Task<Void, Never>?
@@ -322,6 +324,9 @@ final class LGPDFReaderController: UIViewController {
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.lineBreakMode = .byTruncatingMiddle
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        configure(shareButton, title: "Share PDF", image: "square.and.arrow.up", id: "pdf.share") { [weak self] in
+            self?.shareDocument()
+        }
         configure(fullScreenButton, title: "Full-screen PDF", image: "arrow.up.left.and.arrow.down.right", id: "pdf.toggle-fullscreen") { [weak self] in
             guard let self else { return }
             let fullScreen = !(payload["fullScreen"] as? Bool ?? false)
@@ -329,7 +334,7 @@ final class LGPDFReaderController: UIViewController {
             if fullScreen { view.window?.endEditing(true) }
             send(["action": "set-fullscreen", "fullScreen": fullScreen])
         }
-        let header = UIStackView(arrangedSubviews: [close, titleLabel, fullScreenButton])
+        let header = UIStackView(arrangedSubviews: [close, titleLabel, shareButton, fullScreenButton])
         header.alignment = .center
         header.spacing = 4
         let toolbar = UIStackView()
@@ -535,7 +540,53 @@ final class LGPDFReaderController: UIViewController {
         return button
     }
 
+    private func shareDocument() {
+        guard !isPreparingShare, presentedViewController == nil, let document = pdfView.document,
+              let source = document.documentURL else { return }
+        let title = titleLabel.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let name = title.isEmpty ? source.lastPathComponent : title.replacingOccurrences(of: "/", with: "-")
+        let filename = name.lowercased().hasSuffix(".pdf") ? name : name + ".pdf"
+        let directory = URL.temporaryDirectory.appendingPathComponent("logseq-pdf-share-" + UUID().uuidString, isDirectory: true)
+        let sharedFile = directory.appendingPathComponent(filename)
+        isPreparingShare = true
+        shareButton.isEnabled = false
+        Task { [weak self] in
+            var presented = false
+            defer {
+                if !presented { try? FileManager.default.removeItem(at: directory) }
+                self?.isPreparingShare = false
+                self?.updateSelection()
+            }
+            do {
+                try await Self.preparePDFShare(from: source, to: sharedFile)
+            } catch {
+                guard let self, pdfView.document === document, viewIfLoaded?.window != nil,
+                      presentedViewController == nil else { return }
+                let alert = UIAlertController(title: "Unable to Share PDF", message: error.localizedDescription, preferredStyle: .alert)
+                alert.addAction(UIAlertAction(title: "OK", style: .default))
+                present(alert, animated: true)
+                return
+            }
+            guard let self, pdfView.document === document, viewIfLoaded?.window != nil,
+                  presentedViewController == nil else { return }
+            let activity = UIActivityViewController(activityItems: [sharedFile], applicationActivities: nil)
+            activity.popoverPresentationController?.sourceView = shareButton
+            activity.popoverPresentationController?.sourceRect = shareButton.bounds
+            activity.completionWithItemsHandler = { _, _, _, _ in
+                try? FileManager.default.removeItem(at: directory)
+            }
+            present(activity, animated: true)
+            presented = true
+        }
+    }
+
+    @concurrent private static func preparePDFShare(from source: URL, to destination: URL) async throws {
+        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: false)
+        try FileManager.default.copyItem(at: source, to: destination)
+    }
+
     private func updateSelection() {
+        shareButton.isEnabled = !isPreparingShare && pdfView.document?.documentURL != nil
         let selection = pdfView.currentSelection?.string?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !selection.isEmpty { selectedID = nil }
         highlightButton.isEnabled = !selection.isEmpty
