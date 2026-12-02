@@ -78,6 +78,21 @@ import UIKit
             }
             throw failure(description)
         }
+        func hitTarget(_ identifier: String) throws -> UIButton {
+            guard let button = views(window).compactMap({ $0 as? UIButton }).first(where: {
+                $0.accessibilityIdentifier == identifier
+            }), button.isEnabled, button.bounds.width >= 44, button.bounds.height >= 44 else {
+                throw failure("\(identifier) must have an enabled 44-point touch target")
+            }
+            for x in [CGFloat(2), button.bounds.midX, button.bounds.width - 2] {
+                let point = button.convert(CGPoint(x: x, y: button.bounds.midY), to: window)
+                let hitView = window.hitTest(point, with: nil)
+                guard let hitView, hitView === button || hitView.isDescendant(of: button) else {
+                    throw failure("\(identifier) must receive touches across its width at \(point), got \(String(describing: hitView))")
+                }
+            }
+            return button
+        }
         let opening = String(decoding: try JSONSerialization.data(withJSONObject:
             ["uuid": asset, "title": "Research.pdf", "path": url.path]), as: UTF8.self)
         for cycle in 0..<3 {
@@ -127,7 +142,7 @@ import UIKit
             guard views(window).first(where: { $0.accessibilityIdentifier == "outliner.block-action.main-note" }) === originalMain else {
                 throw failure("Main must retain its native content while full-screen PDF is open")
             }
-            guard let divider = views(window).first(where: { $0.accessibilityIdentifier == "pdf.divider" }), divider.bounds.width >= 44 else {
+            guard let divider = views(window).compactMap({ $0 as? LGPDFResizeHandleView }).first, divider.bounds.width >= 44 else {
                 throw failure("The split divider needs a real 44-point touch target")
             }
             for x in [CGFloat(2), divider.bounds.width - 2] {
@@ -149,10 +164,20 @@ import UIKit
             }
             guard host.presentedViewController == nil else { throw failure("PDF opening must not present Quick Look or a modal") }
             if cycle == 0 {
-                guard let share = views(window).compactMap({ $0 as? UIButton }).first(where: {
-                    $0.accessibilityIdentifier == "pdf.share"
-                }), share.isEnabled else {
-                    throw failure("A loaded PDF must offer an accessible Share action")
+                let narrowPhone = contentFrame.width <= 430
+                if narrowPhone {
+                    divider.onDelta(-contentFrame.width)
+                    try await wait("Dragging the divider must reach the narrowest split") {
+                        pdf.bounds.width < beforeResize - 25
+                    }
+                    _ = try hitTarget("pdf.close")
+                    _ = try hitTarget("pdf.toggle-fullscreen")
+                }
+                let share = try hitTarget("pdf.share")
+                if narrowPhone {
+                    guard share.superview !== fullScreenButton.superview else {
+                        throw failure("Share must move into the toolbar at the narrowest split")
+                    }
                 }
                 let currentPage = pdf.currentPage
                 share.sendActions(for: .touchUpInside)
@@ -163,6 +188,12 @@ import UIKit
                 try await wait("Dismissing Share must return to the PDF") { host.presentedViewController == nil }
                 guard pdf.document === documentBeforeResize, pdf.currentPage === currentPage else {
                     throw failure("Sharing must preserve the open document and reading page")
+                }
+                if narrowPhone {
+                    divider.onReset()
+                    try await wait("Widening the split must restore the header Share action") {
+                        abs(pdf.bounds.width - beforeResize) < 1 && share.superview === fullScreenButton.superview
+                    }
                 }
             }
             guard pdf.gestureRecognizers?.contains(where: {
