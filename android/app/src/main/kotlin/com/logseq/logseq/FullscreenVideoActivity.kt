@@ -1,18 +1,27 @@
 package com.logseq.logseq
 
 import android.app.Activity
+import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.ImageView
 import android.widget.MediaController
 import android.widget.Toast
 import android.widget.VideoView
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.core.view.updateLayoutParams
+import kotlin.math.roundToInt
 
 internal class FullscreenVideoActivity : Activity() {
     private var video: VideoView? = null
@@ -51,8 +60,46 @@ internal class FullscreenVideoActivity : Activity() {
             }
         }
         container.addView(view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.CENTER))
+        addBackButton(container)
         setContentView(container)
         video = view
+    }
+
+    private fun addBackButton(container: FrameLayout) {
+        val density = resources.displayMetrics.density
+        val size = (48 * density).roundToInt()
+        val margin = (12 * density).roundToInt()
+        val buttonBackground = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.argb(180, 0, 0, 0))
+        }
+        val button = ImageButton(this).apply {
+            id = R.id.fullscreen_video_back
+            contentDescription = getString(R.string.video_playback_back)
+            setImageResource(R.drawable.ic_fullscreen_video_back)
+            scaleType = ImageView.ScaleType.CENTER
+            background = RippleDrawable(
+                ColorStateList.valueOf(Color.argb(60, 255, 255, 255)), buttonBackground, null,
+            )
+            setOnClickListener { finish() }
+        }
+        container.addView(button, FrameLayout.LayoutParams(size, size, Gravity.TOP or Gravity.START))
+        ViewCompat.setOnApplyWindowInsetsListener(container) { view, insets ->
+            val safeArea = insets.getInsetsIgnoringVisibility(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout(),
+            )
+            val startInset = if (view.layoutDirection == View.LAYOUT_DIRECTION_RTL) safeArea.right else safeArea.left
+            val params = button.layoutParams as FrameLayout.LayoutParams
+            val start = startInset + margin
+            val top = safeArea.top + margin
+            if (params.marginStart != start || params.topMargin != top) {
+                button.updateLayoutParams<FrameLayout.LayoutParams> {
+                    marginStart = start
+                    topMargin = top
+                }
+            }
+            insets
+        }
     }
 
     override fun onStart() {
