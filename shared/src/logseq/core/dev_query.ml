@@ -1867,6 +1867,11 @@ let db_query_dsl_rules =
 [(page ?b ?page-name)
  [?b :block/page ?bp]
  [?bp :block/name ?page-name]]|} );
+      ( "page-by-uuid",
+        {|
+[(page-by-uuid ?b ?page-uuid)
+ [?bp :block/uuid ?page-uuid]
+ [?b :block/page ?bp]]|} );
       ( "between",
         {|
 [(between ?b ?start ?end)
@@ -3042,14 +3047,18 @@ let build_sample (e : query_form) (env : env) : built option =
 let build_page (e : query_form) : built option =
   match coll_elems e with
   | _ :: first :: _ ->
-      let name =
-        Page_ref.get_page_name_exn
-          (match first with
-           | QueryFormSymbol s | QueryFormString s | QueryFormKeyword s -> s
-           | other -> Ds_wire.edn_of_query_form other)
-        |> Ldb.page_name_sanity_lc
+      let reference =
+        match first with
+        | QueryFormSymbol s | QueryFormString s | QueryFormKeyword s -> s
+        | other -> Ds_wire.edn_of_query_form other
       in
-      Some { bquery = list_ [ sym "page"; sym "?b"; str name ]; brules = [ "page" ] }
+      let name = Page_ref.get_page_name_exn reference |> Ldb.page_name_sanity_lc in
+      let rule, page =
+        if Page_ref.is_page_ref reference && Ref_text.is_uuid name then
+          "page-by-uuid", QueryFormTagged ("uuid", str name)
+        else "page", str name
+      in
+      Some { bquery = list_ [ sym rule; sym "?b"; page ]; brules = [ rule ] }
   | _ -> None
 
 let build_page_ref_or_self_ref (db : db) (e : query_form) (self : bool) : built option =
