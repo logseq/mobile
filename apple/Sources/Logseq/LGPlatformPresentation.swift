@@ -5,6 +5,7 @@ import LogseqModel
 import PhotosUI
 import UniformTypeIdentifiers
 #if os(iOS)
+import AVKit
 import QuickLook
 import UIKit
 #endif
@@ -124,6 +125,17 @@ public final class LGPlatformPresentationCoordinator {
     public func presentFile(_ url: URL) -> Bool {
         guard FileManager.default.fileExists(atPath: url.path) else { return false }
         return presentShareSheet([url])
+    }
+
+    static func playVideo(_ url: URL) -> Bool {
+        guard let presenter = topmostPresenter(), !presenter.isBeingDismissed else { return false }
+        if presenter is AVPlayerViewController { return true }
+        let player = AVPlayer(url: url)
+        let controller = AVPlayerViewController()
+        controller.player = player
+        controller.modalPresentationStyle = .fullScreen
+        presenter.present(controller, animated: true) { player.play() }
+        return true
     }
 
     /// Presents the activity sheet on the topmost presented controller so it

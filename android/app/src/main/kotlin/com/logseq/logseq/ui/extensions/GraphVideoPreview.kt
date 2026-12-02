@@ -1,9 +1,7 @@
 package com.logseq.logseq.ui.extensions
 
 import android.media.MediaMetadataRetriever
-import android.net.Uri
-import android.widget.MediaController
-import android.widget.VideoView
+import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,12 +14,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,15 +31,15 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
+import com.logseq.logseq.AndroidPlatformServices
+import com.logseq.logseq.R
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -58,7 +54,6 @@ internal fun isVideoAsset(assetType: String, path: String): Boolean {
     val type = assetType.substringBefore(';').trim().lowercase()
     return type.startsWith("video/") || type in videoExtensions || File(path).extension.lowercase() in videoExtensions
 }
-
 @Composable
 internal fun GraphVideoPreview(
     uuid: String,
@@ -71,11 +66,11 @@ internal fun GraphVideoPreview(
     onBlockMenu: (() -> Unit)?,
     blockMenuLabel: String,
 ) {
+    val context = LocalContext.current
     var retry by remember(uuid, localPath) { mutableIntStateOf(0) }
     var file by remember(uuid, localPath) { mutableStateOf<File?>(null) }
     var thumbnail by remember(uuid, localPath) { mutableStateOf<ImageBitmap?>(null) }
     var loadFailed by remember(uuid, localPath) { mutableStateOf(false) }
-    var playerFile by remember(uuid, localPath) { mutableStateOf<File?>(null) }
     LaunchedEffect(uuid, assetType, localPath, retry) {
         loadFailed = false
         try {
@@ -97,7 +92,15 @@ internal fun GraphVideoPreview(
         !interactive -> Modifier
         onSelect != null -> Modifier.clickable(role = Role.Button, onClick = onSelect)
         else -> Modifier.clickable(enabled = file != null || loadFailed, role = Role.Button, onClickLabel = label) {
-            if (loadFailed) retry++ else playerFile = file
+            if (loadFailed) {
+                retry++
+            } else {
+                file?.let {
+                    if (!AndroidPlatformServices(context).playVideo(it, assetType)) {
+                        Toast.makeText(context, R.string.video_playback_failed, Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
         }
     }
     Box(
@@ -123,7 +126,6 @@ internal fun GraphVideoPreview(
             }
         }
     }
-    playerFile?.let { VideoPlaybackDialog(it, title) { playerFile = null } }
 }
 
 private fun readVideoThumbnail(file: File): android.graphics.Bitmap? {
@@ -138,36 +140,4 @@ private fun readVideoThumbnail(file: File): android.graphics.Bitmap? {
             retriever.release()
         }
     }.getOrNull()?.also { BlockImageCache.put(key, it) }
-}
-
-@Composable
-private fun VideoPlaybackDialog(file: File, title: String, close: () -> Unit) {
-    var player by remember { mutableStateOf<VideoView?>(null) }
-    var failed by remember { mutableStateOf(false) }
-    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { player?.pause() }
-    AlertDialog(
-        onDismissRequest = close,
-        title = { Text(title, maxLines = 2) },
-        text = {
-            if (failed) {
-                Text("Unable to play this video")
-            } else {
-                AndroidView(
-                    factory = { context ->
-                        VideoView(context).apply {
-                            player = this
-                            setMediaController(MediaController(context))
-                            setOnErrorListener { _, _, _ -> failed = true; true }
-                            setVideoURI(Uri.fromFile(file))
-                            start()
-                        }
-                    },
-                    onReset = null,
-                    onRelease = { it.stopPlayback() },
-                    modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f).testTag("player.asset.video"),
-                )
-            }
-        },
-        confirmButton = { TextButton(onClick = close) { Text("Close") } },
-    )
 }

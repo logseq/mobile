@@ -16,17 +16,17 @@ struct LGVideoAssetPreview: View {
     @State private var thumbnail: CGImage?
     @State private var failed = false
     @State private var isPlayable = true
-    @State private var showingPlayer = false
+    @State private var showingPlaybackError = false
     @State private var retry = 0
-
-    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         Button {
             guard allowsInteraction() else { return }
             if let selectBlock { selectBlock() }
             else if failed { retry += 1 }
-            else if videoURL != nil { showingPlayer = true }
+            else if let videoURL {
+                showingPlaybackError = !isPlayable || !LGPlatformPresentationCoordinator.playVideo(videoURL)
+            }
         } label: {
             Color.secondary.opacity(0.12)
                 .aspectRatio(16 / 9, contentMode: .fit)
@@ -74,23 +74,8 @@ struct LGVideoAssetPreview: View {
                 if !Task.isCancelled { failed = true }
             }
         }
-        .sheet(isPresented: $showingPlayer) {
-            if let videoURL {
-                NavigationStack {
-                    NativeAppleVideo(url: videoURL, autoplay: true, isPlayable: isPlayable)
-                        .accessibilityIdentifier("player.asset.video")
-                        .navigationTitle(title)
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("Done") { showingPlayer = false }
-                            }
-                        }
-                }
-            }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background { showingPlayer = false }
+        .alert("Unable to play this video", isPresented: $showingPlaybackError) {
+            Button("OK", role: .cancel) {}
         }
     }
 

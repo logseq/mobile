@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="video_playback_failed">Unable to play this video</string>
     <string name="audio_recording">Audio recording</string>
     <string name="audio_transcribe">Transcribe recording</string>
     <string name="audio_language">Transcription language</string>
