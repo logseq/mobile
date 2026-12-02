@@ -79,6 +79,10 @@
                 android:resource="@xml/shortcuts" />
         </activity>
         <activity
+            android:name=".FullscreenVideoActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+        <activity
             android:name=".WidgetStatusMenuActivity"
             android:excludeFromRecents="true"
             android:exported="false"

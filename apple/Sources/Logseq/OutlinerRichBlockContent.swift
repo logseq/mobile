@@ -516,12 +516,9 @@ private struct EmbeddedVideo: View {
 struct NativeAppleVideo: View {
     @State private var player: AVPlayer
     @State private var playbackFailed = false
-    let autoplay: Bool
 
-    init(url: URL, autoplay: Bool = false, isPlayable: Bool = true) {
+    init(url: URL) {
         _player = State(initialValue: AVPlayer(url: url))
-        _playbackFailed = State(initialValue: !isPlayable)
-        self.autoplay = autoplay
     }
 
     var body: some View {
@@ -539,7 +536,6 @@ struct NativeAppleVideo: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .AVPlayerItemFailedToPlayToEndTime, object: item)
                 .receive(on: DispatchQueue.main)) { _ in playbackFailed = true }
-            .onAppear { if autoplay && !playbackFailed { player.play() } }
             .onDisappear { player.pause() }
         }
     }
