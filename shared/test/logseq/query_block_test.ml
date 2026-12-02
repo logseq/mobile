@@ -837,7 +837,38 @@ let embedded_query_excludes_source_definition_and_instance () =
   check_eq ~msg:"same-page queries exclude both owners and the definition, retaining ordinary children"
     (row_ids result) [alpha; beta; note]
 
+let journal_task_query_resolves_a_page_uuid () =
+  let journal = "10000000-0000-4000-8000-000000000011" in
+  let source uuid = Printf.sprintf "(and (task \"Todo\") (page [[%s]]))" uuid in
+  let on_journal uuid =
+    [put uuid "block/page" (Ds.Ref_to (ref_uuid journal));
+     put uuid "block/parent" (Ds.Ref_to (ref_uuid journal))] in
+  let status uuid name =
+    put uuid "logseq.property/status" (Ds.Ref_to (Ds.Ident ("logseq.property/status." ^ name))) in
+  let db = Ds.db_with ([
+    Ds.Add (Ds.Entity_id 900011, "block/uuid", Ds.Uuid journal);
+    put journal "block/title" (Ds.String "December 2nd, 2026");
+    put journal "block/name" (Ds.String "december 2nd, 2026");
+    put journal "block/tags" (Ds.Ref_to (Ds.Ident "logseq.class/Journal"));
+    put journal "block/journal-day" (Ds.Int64 20261202L);
+    status alpha "todo"; status beta "doing"; status note "todo"]
+    @ List.concat_map on_journal [embedded; alpha; beta]) (embedded_fixture (source journal)) in
+  let session, set_db = make_session db in
+  let expect expected_source expected_rows =
+    let result = member "query" (dispatch session "queryBlock" embedded) in
+    check_eq ~msg:(Json.to_string result) (member "error" result) `Null;
+    check_eq (member "source" result) (`String expected_source);
+    check_eq ~msg:expected_source (row_ids result) expected_rows in
+  expect (source journal) [alpha];
+  set_db (Ds.db_with [put journal "block/name" (Ds.String "dec 2, 2026");
+    put journal "block/title" (Ds.String "Dec 2, 2026")] db);
+  expect (source journal) [alpha];
+  let missing = source "10000000-0000-4000-8000-000000000099" in
+  set_db (Ds.db_with [put definition "block/title" (Ds.String missing)] db);
+  expect missing []
+
 let cases = [
+  case "embedded journal task queries resolve page UUIDs" journal_task_query_resolves_a_page_uuid;
   case "embedded simple queries exclude their visible instance"
     (embedded_query_excludes_its_visible_instance "(page Journal)");
   case "embedded advanced queries exclude their visible instance"
