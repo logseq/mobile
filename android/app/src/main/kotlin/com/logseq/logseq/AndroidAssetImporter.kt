@@ -28,15 +28,23 @@ class AndroidAssetImporter(
     private val activity: Activity,
     private val scope: CoroutineScope,
 ) {
-    private var pending: CompletableDeferred<List<Map<String, Any>>>? = null
+    private data class ImportRequest(
+        val directory: File,
+        val result: CompletableDeferred<List<Map<String, Any>>> = CompletableDeferred(),
+    )
+
+    internal val draftDirectory: File get() = File(activity.filesDir, "CaptureAttachments")
+    private val cacheDirectory: File get() = File(activity.cacheDir, assetsDirectory)
+    private var pending: ImportRequest? = null
     private var pendingCameraFile: File? = null
 
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         if (requestCode == documentsRequestCode) {
+            val request = pending ?: return true
             val uris = if (resultCode == Activity.RESULT_OK) data.documentUris() else emptyList()
             logInfo("Picker returned ${uris.size} item(s)")
             scope.launch {
-                complete(uris.mapNotNull { uri -> importDocument(uri) })
+                complete(uris.mapNotNull { uri -> importDocument(uri, directory = request.directory) })
             }
             return true
         }
@@ -68,14 +76,18 @@ class AndroidAssetImporter(
         return true
     }
 
-    suspend fun import(kind: String): List<Map<String, Any>> {
+    suspend fun import(kind: String): List<Map<String, Any>> = import(kind, cacheDirectory)
+
+    suspend fun importDraft(kind: String): List<Map<String, Any>> = import(kind, draftDirectory)
+
+    private suspend fun import(kind: String, directory: File): List<Map<String, Any>> {
         check(pending == null) { "An attachment picker is already active" }
-        val result = CompletableDeferred<List<Map<String, Any>>>()
-        pending = result
+        val request = ImportRequest(directory)
+        pending = request
         logInfo("Launching picker kind=$kind")
         try {
             when (kind) {
-                "camera" -> launchCamera()
+                "camera" -> launchCamera(directory)
                 "photos" -> launchDocuments("image/*")
                 "audio" -> launchDocuments("audio/*")
                 "files" -> launchDocuments("*/*")
@@ -88,14 +100,14 @@ class AndroidAssetImporter(
             logError("Could not launch picker kind=$kind", error)
             throw error
         }
-        return result.await()
+        return request.result.await()
     }
 
     suspend fun importShared(uri: Uri, uuid: String = UUID.randomUUID().toString()): Map<String, Any>? =
         importDocument(uri, uuid)
 
-    private fun launchCamera() {
-        val directory = File(activity.cacheDir, assetsDirectory).apply { mkdirs() }
+    private fun launchCamera(directory: File) {
+        directory.mkdirs()
         val file = File(directory, "${UUID.randomUUID()}-Camera.jpg")
         pendingCameraFile = file
         val uri = FileProvider.getUriForFile(
@@ -120,11 +132,15 @@ class AndroidAssetImporter(
         activity.startActivityForResult(intent, documentsRequestCode)
     }
 
-    private suspend fun importDocument(uri: Uri, uuid: String = UUID.randomUUID().toString()): Map<String, Any>? =
+    private suspend fun importDocument(
+        uri: Uri,
+        uuid: String = UUID.randomUUID().toString(),
+        directory: File = cacheDirectory,
+    ): Map<String, Any>? =
         withContext(Dispatchers.IO) {
             runCatching {
                 val title = displayName(uri)
-                val directory = File(activity.cacheDir, assetsDirectory).apply { mkdirs() }
+                directory.mkdirs()
                 val destination = File(directory, "$uuid-$title")
                 activity.contentResolver.openInputStream(uri).use { input ->
                     requireNotNull(input) { "Could not open selected asset" }
@@ -216,7 +232,7 @@ class AndroidAssetImporter(
         val request = pending ?: return
         pending = null
         logInfo("Import complete count=${assets.size}")
-        request.complete(assets)
+        request.result.complete(assets)
     }
 
     private fun logInfo(message: String) {

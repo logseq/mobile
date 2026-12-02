@@ -109,3 +109,7 @@ let cache_download path contents =
         | Error _ as error -> error
         | Ok () -> Sys.rename temporary path; Ok ())
   with error -> Error ("Cache asset: " ^ Printexc.to_string error)
+
+let cache_download_file path source =
+  try copy_file source path; Ok ()
+  with error -> Error ("Cache asset: " ^ Printexc.to_string error)

@@ -46,6 +46,7 @@ val asset_destination :
   (string * string) option
 
 val asset_datoms_operation :
+  ?order:string ->
   int option ->
   Pending_ops.pending_state ->
   Cache_model.block ->
@@ -108,12 +109,13 @@ val asset_metadata :
 val add_asset :
   ?prepare_file:(string -> string -> (string, string) result) ->
   ?can_replace_target:(string -> bool) ->
+  ?order_after_target:(Cache_model.block -> string option -> (string, string) result) ->
   string option ->
   Cache_model.model ->
   (unit -> int) ->
   (string -> Cache_model.block option) ->
   (unit -> unit -> string) ->
-  (Cache_model.block -> (Pending_ops.pending_operation, string) result) ->
+  (string option -> Cache_model.block -> (Pending_ops.pending_operation, string) result) ->
   (unit -> (Pending_ops.pending_operation -> (unit, string) result) option) ->
   string
 

@@ -15,11 +15,13 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.logseq.logseq.runtime.LogseqNativeBridge
 import com.logseq.logseq.runtime.LuiPatchFilter
@@ -94,6 +96,25 @@ class AndroidComposerMenuTest {
         ui.onNodeWithTag("field.composer").assertTextEquals("Unsent draft 中文")
         ui.onNodeWithTag("button.attachment").performClick()
         ui.onNodeWithText("Photo").assertIsDisplayed()
+    }
+
+    @Test fun attachmentRemoveButtonIsInTheTopTrailingCorner() {
+        composer()
+        ui.runOnIdle {
+            val payload = JSONObject().put("uuid", "menu-photo")
+                .put("title", "Photo.png")
+                .put("localPath", "/Photo.png")
+            patchFilter!!.applyJson(bridge!!.applyHostUpdate("composer-asset", payload.toString()))
+        }
+        val attachment = ui.onNodeWithTag("composer.asset.menu-photo").assertIsDisplayed()
+        val remove = ui.onNodeWithTag("composer.asset.remove").assertIsDisplayed()
+        val attachmentBounds = attachment.fetchSemanticsNode().boundsInRoot
+        val removeCenter = remove.fetchSemanticsNode().boundsInRoot.center
+        assertTrue("Remove button is on the right", removeCenter.x > attachmentBounds.center.x)
+        assertTrue("Remove button is at the top", removeCenter.y < attachmentBounds.center.y)
+        remove.performTouchInput { click() }
+        attachment.assertDoesNotExist()
+        ui.onNodeWithTag("field.composer").assertTextEquals("Unsent draft 中文")
     }
 
     @Test fun taskStatusButtonTogglesTodoSelection() {

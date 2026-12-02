@@ -74,7 +74,7 @@ let begin_pending_sync = Pump.begin_pending_sync
 let finish_semantic_active = Pump.finish_semantic_active
 let cleanup_pending_active = Pump.cleanup_pending_active
 let finish_pending_block = Pump.finish_pending_block
-let asset_datoms_operation = Pump.asset_datoms_operation
+let asset_datoms_operation session block status = Pump.asset_datoms_operation session block status
 let reconcile_created_block = Pump.reconcile_created_block
 let complete_pending_active = Pump.complete_pending_active
 let accepted_transaction = Pump.accepted_transaction
@@ -1432,13 +1432,14 @@ let graph_asset session fields downloaded =
         Ok (Rpc.json_object ["graphId", `String graph_id; "request", Rpc.request_json 0 request None "application/octet-stream" []])
       else
         let* source = Rpc.required_string fields "path" in
-        let* bytes = Asset_files.read_file source in
-        let* contents = if selected_graph_is_encrypted session then
-          match (host session).decrypt_asset with
-          | Some decrypt -> decrypt graph_id bytes
-          | None -> Error "Asset decryption is unavailable"
-          else Ok bytes in
-        let* () = Asset_files.cache_download path contents in
+        let* () =
+          if selected_graph_is_encrypted session then
+            let* bytes = Asset_files.read_file source in
+            let* contents = match (host session).decrypt_asset with
+              | Some decrypt -> decrypt graph_id bytes
+              | None -> Error "Asset decryption is unavailable" in
+            Asset_files.cache_download path contents
+          else Asset_files.cache_download_file path source in
         Ok (response ())
     | _ -> Error "graph_changed"
   in
@@ -3153,10 +3154,20 @@ let rec dispatch session action payload =
         else snapshot_visible session
     in
     let target uuid =
-      List.find_opt
-        (fun block -> block.Model.uuid = uuid)
-        (base_outliner_context session).Outliner.blocks
-    in
+      match Outliner.find_block (outliner_context session) uuid with
+      | Some _ as found -> found
+      | None when h.graph_db = None -> Model.read_block s.model uuid
+      | None ->
+        Option.bind h.graph_node_destination (fun locate ->
+          Option.bind (locate uuid) (fun (page, _) ->
+            Outliner.find_block (So.asset_page_context session page.Model.uuid) uuid)) in
+    let order_after_target (target : Model.block) previous_uuid =
+      let context = So.asset_page_context session target.page_id in
+      let anchor = match Option.bind previous_uuid (Outliner.find_block context) with
+        | Some previous when previous.is_asset && previous.page_id = target.page_id
+            && previous.parent_id = target.parent_id -> previous
+        | _ -> target in
+      Fractional_order.between anchor.order (Outliner_effects.next_order context anchor) in
     let stage () =
       if (state session).config = None then None else
       Option.map (fun stage operation ->
@@ -3177,8 +3188,9 @@ let rec dispatch session action payload =
         | Some eid -> Seq.is_empty (Datascript_value.datoms_by_ref db Datascript.Aevt "block/parent" eid)
           && Graph_read.value db eid "block/name" = None
           && Graph_read.value db eid "logseq.property/deleted-at" = None) in
-    Rpc.add_asset ~prepare_file:h.import_asset_file ~can_replace_target payload s.model now_ms target prepare_view
-      (fun block -> asset_datoms_operation session block Ops.Applied)
+    Rpc.add_asset ~prepare_file:h.import_asset_file ~can_replace_target ~order_after_target
+      payload s.model now_ms target prepare_view
+      (fun order block -> Pump.asset_datoms_operation ?order session block Ops.Applied)
       stage
   | "addChildBlock" ->
     Rpc.add_child_block payload s.model now_ms

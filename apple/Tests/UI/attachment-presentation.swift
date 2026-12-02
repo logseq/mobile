@@ -6,9 +6,16 @@ import LogseqModel
 
 @main struct CheckAttachmentPresentation {
     @MainActor static func main() async throws {
+        precondition(AssetPresentationPolicy.kind(assetType: "video/mp4", localPath: nil) == .video)
+        precondition(AssetPresentationPolicy.kind(assetType: "application/octet-stream", localPath: "clip.MOV") == .video)
         let coordinator = LGPlatformPresentationCoordinator()
         var staged: [String] = []
-        let host = LGPlatformPresentationHost(coordinator: coordinator, confirmOutlinerDelete: {}, stageAsset: { staged.append($0) })
+        var placed: [String] = []
+        let host = LGPlatformPresentationHost(coordinator: coordinator, confirmOutlinerDelete: {},
+            stageAsset: { staged.append($0) }, saveOutlinerAsset: { payload in
+                placed.append(payload)
+                return true
+            })
         var errors: [String] = []
         for old in LGAttachmentService.allCases {
             for next in LGAttachmentService.allCases {
@@ -29,27 +36,84 @@ import LogseqModel
         let id = coordinator.attachmentRequestID
         if coordinator.presentAttachment("invalid") || coordinator.attachmentRequestID != id { errors.append("An invalid service changed the current request") }
         coordinator.completeAttachment()
-        let source = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".txt")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let longTitle = String(repeating: "界", count: 78) + ".txt"
+        let source = directory.appendingPathComponent(longTitle)
         try Data("attachment".utf8).write(to: source)
-        defer { try? FileManager.default.removeItem(at: source) }
         coordinator.presentAttachment("files", targetBlockID: "file-target")
         host.importFiles(.success([source]))
         coordinator.presentAttachment("camera", targetBlockID: "camera-target")
         for _ in 0..<100 {
-            if !staged.isEmpty { break }
+            if !placed.isEmpty { break }
             try await Task.sleep(for: .milliseconds(20))
         }
         try await Task.sleep(for: .milliseconds(20))
-        if staged.isEmpty { errors.append("The existing file import was lost") }
+        if placed.isEmpty { errors.append("The existing file import was lost") }
+        if !staged.isEmpty { errors.append("The editor attachment was sent to Capture") }
         if coordinator.attachmentService != .camera || coordinator.attachmentTargetBlockID != "camera-target" {
             errors.append("Finishing a file import cancelled the newer camera request")
         }
-        if let encoded = staged.first {
+        if let encoded = placed.first {
             let json = try JSONSerialization.jsonObject(with: Data(encoded.utf8)) as! [String: Any]
             if json["targetBlockId"] as? String != "file-target" { errors.append("The imported file moved to a newer request's block") }
+            if json["insertAfterTarget"] as? Bool != true { errors.append("The attachment must be placed below its target") }
+        }
+        coordinator.completeAttachment()
+        coordinator.presentAttachment("files")
+        host.importFiles(.success([source]))
+        for _ in 0..<100 {
+            if !staged.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        if let encoded = staged.first {
+            let json = try JSONSerialization.jsonObject(with: Data(encoded.utf8)) as! [String: Any]
+            if json["title"] as? String != longTitle { errors.append("Capture changed the attachment title") }
             if let path = json["localPath"] as? String, let resolved = LocalAssetPath.resolve(path) {
-                try? FileManager.default.removeItem(at: resolved)
+                if resolved.deletingLastPathComponent().path != LGAssetImporter.draftDirectory.path {
+                    errors.append("Capture staged the draft in temporary storage")
+                }
+                if resolved.lastPathComponent.utf8.count > 64 || resolved.pathExtension != "txt" {
+                    errors.append("The stored attachment filename must leave room for the graph import prefix")
+                }
+                let session = String(decoding: try JSONSerialization.data(withJSONObject: [
+                    "graphId": "previous-server-graph", "appPath": ["old-page"],
+                    "assets": [["uuid": json["uuid"] as? String ?? "", "localPath": path,
+                                "title": longTitle, "payload": encoded]],
+                ]), as: UTF8.self)
+                try LGUISessionStore.save(session)
+                if LGUISessionStore.load() != session { errors.append("The Capture draft could not be restored") }
+                try LGUISessionStore.resetGraphNavigation()
+                let resetSession = LGUISessionStore.load() ?? ""
+                let reset = try JSONSerialization.jsonObject(with: Data(resetSession.utf8)) as? [String: Any]
+                let drafts = reset?["assets"] as? [[String: String]]
+                if reset?["graphId"] != nil || reset?["appPath"] as? [String] != [] || drafts?.first?["payload"] != encoded {
+                    errors.append("Changing servers must reset navigation and preserve the Capture payload")
+                }
+                let native = LGCoreNativeCaller()
+                _ = native.initialize(platformCode: 2, hostCode: 2, authenticationCode: 3)
+                defer { _ = native.dispose() }
+                _ = native.applyHostUpdate(kind: "restore-ui-session", payload: resetSession)
+                _ = native.applyHostUpdate(kind: "save-ui-session", payload: "null")
+                let effect = try JSONSerialization.jsonObject(with: Data(native.takeEffect().utf8)) as? [String: Any]
+                let persisted = (effect?["effect"] as? [String: Any])?["text"] as? String ?? ""
+                let restored = try JSONSerialization.jsonObject(with: Data(persisted.utf8)) as? [String: Any]
+                if restored?["assets"] as? [[String: String]] != drafts {
+                    errors.append("The core could not restore the attachment after changing servers")
+                }
+                if try Data(contentsOf: resolved) != Data("attachment".utf8) {
+                    errors.append("Changing servers altered the draft attachment file")
+                }
+                try LGUISessionStore.save(#"{"assets":[]}"#)
+                if FileManager.default.fileExists(atPath: resolved.path) {
+                    errors.append("The removed draft file was retained")
+                }
+            } else {
+                errors.append("The staged Capture file is missing")
             }
+        } else {
+            errors.append("The Capture attachment was not staged")
         }
         guard errors.isEmpty else { throw NSError(domain: "AttachmentPresentationCheck", code: 1, userInfo: [NSLocalizedDescriptionKey: errors.joined(separator: "; ")]) }
         coordinator.completeAttachment()

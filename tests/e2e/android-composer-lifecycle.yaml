@@ -29,13 +29,21 @@ appId: com.logseq.logseq
 - tapOn:
     id: "field.composer"
 - inputText: "Android E2E preserved draft"
-- assertVisible:
-    id: "button.send"
-    enabled: true
-- hideKeyboard
-- pressKey: BACK
-- assertVisible:
-    id: "button.composer.expand"
+- addMedia:
+    - "../../android/app/src/androidTest/assets/image-compression/animation.png"
+- tapOn:
+    id: "button.attachment"
+- tapOn:
+    id: "button.attachment.photos"
+- tapOn: "Show roots"
+- tapOn:
+    text: "Recent"
+    id: "android:id/title"
+- tapOn: "animation[.]png.*"
+- extendedWaitUntil:
+    visible:
+      id: "composer.asset.remove"
+    timeout: 10000
 - stopApp
 - launchApp
 - extendedWaitUntil:
@@ -45,16 +53,35 @@ appId: com.logseq.logseq
 - tapOn:
     id: "button.composer.expand"
 - assertVisible: "Android E2E preserved draft"
+- assertVisible:
+    id: "composer.asset.remove"
+- assertVisible:
+    id: "button.send"
+    enabled: true
 - tapOn:
-    id: "field.composer"
-- eraseText: 20
+    id: "button.send"
+- assertNotVisible:
+    id: "composer.asset.remove"
+- hideKeyboard
+- pressKey: BACK
+- extendedWaitUntil:
+    visible:
+      id: "asset.preview.image"
+      text: "animation[.]png"
+    timeout: 10000
+- assertVisible: "Android E2E preserved draft"
+- stopApp
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: "button.composer.expand"
+    timeout: 30000
 - tapOn:
-    id: "field.composer"
-- eraseText: 20
+    id: "button.composer.expand"
+- assertNotVisible:
+    id: "composer.asset.remove"
 - assertVisible:
     id: "button.send"
     enabled: false
 - hideKeyboard
 - pressKey: BACK
-- assertVisible:
-    id: "button.composer.expand"

@@ -36,6 +36,7 @@ import com.logseq.logseq.AndroidRuntimeLogSource
 import com.logseq.logseq.AndroidRuntimeLogs
 import org.json.JSONObject
 import com.logseq.logseq.AndroidAppEntryParser
+import java.io.File
 
 // Kotlin port of the former Dart app state: owns the LUI
 // backend, the JNI bridge, the effect drain, bootstrap/restore, graph
@@ -107,7 +108,7 @@ internal class LogseqRuntime(
                 // A provider token can also expire while the app is offline.
             }
         },
-        persistUISession = { encoded -> uiSession.edit().putString("session", encoded).apply() },
+        persistUISession = ::persistUISession,
     )
 
     val backend = LuiBackend(
@@ -743,7 +744,10 @@ internal class LogseqRuntime(
                 if (effect.text == "audio") {
                     presentAudioRecording(null)
                 } else {
-                    presentAttachment(effect.text, null)
+                    for (asset in assetImporter.importDraft(effect.text)) {
+                        val payload = AndroidImportedAsset.fromMap(asset).payload()
+                        hostUpdate("composer-asset", payload.toString())
+                    }
                 }
                 NativeEffectResolution.Discard()
             } catch (error: Throwable) {
@@ -1055,17 +1059,43 @@ internal class LogseqRuntime(
 
     // --- Attachments / audio ---
 
+    private suspend fun persistUISession(encoded: String) = withContext(Dispatchers.IO) {
+        val previous = uiSession.getString("session", null)?.let {
+            runCatching { attachmentPaths(JSONObject(it)) }.getOrDefault(emptySet())
+        }.orEmpty()
+        val retained = attachmentPaths(JSONObject(encoded))
+        check(uiSession.edit().putString("session", encoded).commit()) { "Could not save the UI session" }
+        for (path in previous - retained) {
+            val file = File(path)
+            if (file.parentFile == assetImporter.draftDirectory) file.delete()
+        }
+    }
+
+    private fun attachmentPaths(session: JSONObject): Set<String> = buildSet {
+        val assets = session.optJSONArray("assets") ?: return@buildSet
+        for (index in 0 until assets.length()) {
+            assets.optJSONObject(index)?.optString("localPath")?.let(::add)
+        }
+    }
+
     suspend fun presentAttachment(kind: String, targetBlockId: String?) {
         logRuntime("info", "ui", "Requesting $kind attachment")
         val assets = assetImporter.import(kind)
         logRuntime("info", "ui", "Imported ${assets.size} $kind attachment(s)")
-        for (asset in assets) {
-            addImportedAsset(AndroidImportedAsset.fromMap(asset), targetBlockId)
+        var previousAssetUuid: String? = null
+        for (imported in assets) {
+            val asset = AndroidImportedAsset.fromMap(imported)
+            addImportedAsset(asset, targetBlockId, previousAssetUuid)
+            previousAssetUuid = asset.uuid
         }
     }
 
-    private suspend fun addImportedAsset(asset: AndroidImportedAsset, targetBlockId: String?) {
-        val response = bridge.callCore(asset.coreRequest(targetBlockId))
+    private suspend fun addImportedAsset(
+        asset: AndroidImportedAsset,
+        targetBlockId: String?,
+        afterAssetUuid: String? = null,
+    ) {
+        val response = bridge.callCore(asset.coreRequest(targetBlockId, afterAssetUuid))
         asset.requireAccepted(response)
         logRuntime("info", "core", "Added attachment ${asset.title}")
         applyCoreResponse(response)
@@ -1089,14 +1119,9 @@ internal class LogseqRuntime(
                             check(hasOpenGraph && request.graphId == selectedGraphId) {
                                 "The recording cannot be attached because its original graph is no longer open. Audio retained at ${asset.localPath}"
                             }
-                            val response = bridge.callCore(asset.coreRequest(request.targetBlockId))
+                            val response = bridge.callCore(asset.coreRequest(request.targetBlockId, transcript))
                             check(JSONObject(response).optBoolean("ok")) { "The native core rejected the recorded audio asset" }
                             applyCoreResponse(response)
-                            if (!transcript.isNullOrBlank()) {
-                                val transcriptResponse = bridge.callCore(asset.transcriptCoreRequest(transcript))
-                                check(JSONObject(transcriptResponse).optBoolean("ok")) { "The native core rejected the recording transcript" }
-                                applyCoreResponse(transcriptResponse)
-                            }
                         }
                     } finally {
                         com.logseq.logseq.ui.extensions.LogseqDialogs.finishAudioRecording(request)
@@ -1248,7 +1273,7 @@ internal data class RecordedAudioAsset(
     val checksum: String,
     val localPath: String,
 ) {
-    fun coreRequest(targetBlockId: String?): String = JSONObject()
+    fun coreRequest(targetBlockId: String?, transcript: String?): String = JSONObject()
         .put("apiVersion", 1)
         .put("method", "dispatch")
         .put(
@@ -1268,15 +1293,14 @@ internal data class RecordedAudioAsset(
                             if (!targetBlockId.isNullOrEmpty()) {
                                 put("targetBlockId", targetBlockId)
                             }
+                            if (!transcript.isNullOrBlank()) {
+                                val transcriptUuid = java.util.UUID.nameUUIDFromBytes("recording-transcript:$uuid".encodeToByteArray())
+                                put("transcript", transcript)
+                                put("transcriptUUID", transcriptUuid.toString())
+                            }
                         }
                         .toString(),
                 ),
         )
-        .toString()
-
-    fun transcriptCoreRequest(transcript: String): String = JSONObject()
-        .put("apiVersion", 1).put("method", "dispatch")
-        .put("params", JSONObject().put("action", "executeEffect").put("payload", JSONObject()
-            .put("kind", "recording-transcribed").put("uuid", uuid).put("text", transcript).toString()))
         .toString()
 }

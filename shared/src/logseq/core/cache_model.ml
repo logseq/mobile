@@ -699,7 +699,7 @@ let cache_local_task model uuid title status now =
     ]
     now
 
-let cache_local_asset model uuid title asset_type asset_size asset_checksum
+let cache_local_asset ?sibling_order model uuid title asset_type asset_size asset_checksum
     local_path now target_block_id =
   let target =
     match target_block_id with
@@ -713,6 +713,8 @@ let cache_local_asset model uuid title asset_type asset_size asset_checksum
   in
   let parent_id = match target with
     | Some target when target.uuid = uuid -> target.parent_id
+    | Some target when Option.is_some sibling_order ->
+      Some (Option.value ~default:target.page_id target.parent_id)
     | Some target -> Some target.uuid | None -> None in
   let base = match target with
     | Some target when target.uuid = uuid -> {target with title; updated_at = now; sync_status = "pending"}
@@ -721,6 +723,7 @@ let cache_local_asset model uuid title asset_type asset_size asset_checksum
     [
       {
         base with
+        order = (match sibling_order with Some _ -> sibling_order | None -> base.order);
         is_asset = true;
         asset_type = Some asset_type;
         asset_size = Some asset_size;

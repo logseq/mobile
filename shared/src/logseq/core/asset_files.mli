@@ -12,3 +12,4 @@ val encrypt_file :
   (string * int, string) result
 
 val cache_download : string -> string -> (unit, string) result
+val cache_download_file : string -> string -> (unit, string) result

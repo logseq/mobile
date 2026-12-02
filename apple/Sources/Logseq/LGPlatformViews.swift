@@ -9,12 +9,18 @@ import UIKit
 enum AssetPresentationKind: Equatable {
     case image
     case audio
+    case video
     case file
 }
 
 enum AssetPresentationPolicy {
+    private static let videoExtensions: Set<String> = [
+        "mp4", "m4v", "mov", "quicktime", "webm", "mkv", "matroska", "3gp", "3gpp", "avi", "mpeg", "mpg", "ogv",
+    ]
+
     static func kind(assetType: String?, localPath: String?) -> AssetPresentationKind {
-        let normalizedType = (assetType ?? pathExtension(localPath)).lowercased()
+        let normalizedType = assetType?.split(separator: ";", maxSplits: 1).first?
+            .trimmingCharacters(in: .whitespaces).lowercased() ?? pathExtension(localPath).lowercased()
         if normalizedType.hasPrefix("image/")
             || ["jpg", "jpeg", "png", "gif", "heic", "heif", "webp", "avif", "bmp", "wbmp"].contains(normalizedType) {
             return .image
@@ -22,6 +28,10 @@ enum AssetPresentationPolicy {
         if normalizedType.hasPrefix("audio/")
             || ["m4a", "mp3", "wav", "aac", "caf"].contains(normalizedType) {
             return .audio
+        }
+        if normalizedType.hasPrefix("video/") || videoExtensions.contains(normalizedType)
+            || videoExtensions.contains(pathExtension(localPath).lowercased()) {
+            return .video
         }
         return .file
     }

@@ -766,6 +766,7 @@ private fun OutlinerRowRichBody(
                     if (row.selectionMode) pressBlock()
                     else currentContext.emit("menu-action", "payload" to "open-asset")
                 },
+                onSelect = if (row.selectionMode) ({ pressBlock() }) else null,
             )
         } else if (row.plainText != null) {
             Text(

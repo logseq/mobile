@@ -90,6 +90,7 @@ val local_journal : model -> int -> string
 val cache_local_message : model -> string -> string -> int -> unit
 val cache_local_task : model -> string -> string -> status -> int -> unit
 val cache_local_asset :
+  ?sibling_order:string ->
   model ->
   string ->
   string ->

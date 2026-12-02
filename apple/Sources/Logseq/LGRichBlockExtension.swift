@@ -319,6 +319,10 @@ struct LGAssetPreview: View {
                     downloadError = error.localizedDescription
                 }
             }
+        } else if kind == .video {
+            LGVideoAssetPreview(uuid: uuid, title: title, assetType: assetType, localPath: localPath,
+                                allowsInteraction: allowsInteraction, selectBlock: selectBlock,
+                                selectionLabel: selectionLabel)
         } else if LGAssetPreviewPolicy.usesInlineAudioPlayer(
             assetType: assetType,
             localPath: localPath
@@ -355,7 +359,7 @@ struct LGAssetPreview: View {
     }
 
     private var kind: AssetPresentationKind {
-        AssetPresentationPolicy.kind(assetType: assetType, localPath: localPath)
+        AssetPresentationPolicy.kind(assetType: assetType, localPath: localPath.isEmpty ? title : localPath)
     }
 
     private var isPDF: Bool {

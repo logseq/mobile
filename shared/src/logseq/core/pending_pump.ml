@@ -422,11 +422,14 @@ let rec finish_pending_block session (pump : Types.pending_sync) (block : Model.
   if (Types.state session).pending_sync = None then
     activate_semantic_request session pump.config None
 
-let asset_datoms_operation session block status =
-  Rpc.asset_datoms_operation
+let asset_datoms_operation ?order session (block : Model.block) status =
+  Rpc.asset_datoms_operation ?order
     (Types.projection_server_t session)
     status block
-    (fun () -> So.base_outliner_context session)
+    (fun () ->
+      match block.parent_id with
+      | Some _ -> So.asset_page_context session block.page_id
+      | None -> So.base_outliner_context session)
     (Types.host session).journal_page_id
 
 let reconcile_created_block session (pump : Types.pending_sync) (block : Model.block) remote_uuid =

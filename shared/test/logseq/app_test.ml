@@ -11265,13 +11265,18 @@ let composer_stages_multiple_assets_until_confirmed () =
       (Model.update (Model.initial ()) (Model.StageComposerAsset asset))
       (Model.StageComposerAsset other)
   in
+  let pending_sends model =
+    List.filter (function Model.SendAssetEffect _ -> true | _ -> false) model.Model.pending_effects in
   let sent = Model.update staged Model.SendComposer in
   check_eq ~msg:"selection stages all assets"
     (List.length staged.composer_assets) 2;
   check_eq ~msg:"selection does not create blocks"
-    (List.length staged.pending_effects) 0;
+    (List.length (pending_sends staged)) 0;
+  let saved = List.find_map (function Model.PersistUISessionEffect (_, session) -> Some session
+    | _ -> None) (List.rev staged.pending_effects) |> Option.get in
+  check_eq ~msg:"staging persists the attachments for relaunch" saved.assets [asset; other];
   check_eq ~msg:"confirmation creates each asset"
-    (List.length sent.pending_effects) 2;
+    (List.length (pending_sends sent)) 2;
   check_eq ~msg:"capture releases the composer before local effects or uploads finish"
     sent.composer_assets [];
   check_eq ~msg:"pending local captures survive a background session save"
@@ -11284,11 +11289,11 @@ let composer_stages_multiple_assets_until_confirmed () =
     removed.composer_assets [];
   let next_sent = Model.update next Model.SendComposer in
   check_eq ~msg:"another capture queues without waiting for the first upload"
-    (List.length next_sent.pending_effects) 3;
+    (List.length (pending_sends next_sent)) 3;
   check_eq ~msg:"the next capture also clears its attachment draft"
     next_sent.composer_assets [];
   check_eq ~msg:"repeated confirmation does not duplicate assets"
-    (List.length (Model.update sent Model.SendComposer).pending_effects)
+    (List.length (pending_sends (Model.update sent Model.SendComposer)))
     2;
   check_eq ~msg:"removing a draft attachment does not create a block"
     (List.length
@@ -11309,18 +11314,24 @@ let composer_asset_failure_retains_draft_and_success_removes_it () =
     Model.update (Model.initial ()) (Model.StageComposerAsset asset)
   in
   let sent = Model.update staged Model.SendComposer in
-  let active = Model.update sent (Model.DequeueEffect 1) in
+  let send_id = List.find_map (function Model.SendAssetEffect (id, _, _, _) -> Some id
+    | _ -> None) sent.pending_effects |> Option.get in
+  let active = Model.update sent (Model.DequeueEffect send_id) in
   let newer = { asset with Model.uuid = "asset-newer" } in
   let with_newer = Model.update active (Model.StageComposerAsset newer) in
-  let failed_with_newer = Model.update with_newer (Model.ResolveEffect (1, false, "local persistence failed")) in
+  let failed_with_newer = Model.update with_newer (Model.ResolveEffect (send_id, false, "local persistence failed")) in
   check_eq ~msg:"a local save failure restores only that attachment beside the new draft"
     failed_with_newer.composer_assets [newer; asset];
-  let failed = Model.update active (Model.ResolveEffect (1, false, "offline")) in
-  let completed = Model.update active (Model.ResolveEffect (1, true, "{}")) in
+  let failed = Model.update active (Model.ResolveEffect (send_id, false, "offline")) in
+  let completed = Model.update with_newer (Model.ResolveEffect (send_id, true, "{}")) in
   check_eq ~msg:"failed assets remain available for retry"
     failed.composer_assets [ asset ];
-  check_eq ~msg:"successful assets leave the draft"
-    completed.composer_assets []
+  check_eq ~msg:"successful assets leave the other draft intact"
+    completed.composer_assets [newer];
+  let saved = List.find_map (function Model.PersistUISessionEffect (_, session) -> Some session
+    | _ -> None) (List.rev completed.pending_effects) |> Option.get in
+  check_eq ~msg:"success removes the submitted attachment from the saved draft"
+    saved.assets [newer]
 
 let quick_capture_confirms_only_successful_local_saves () =
   List.iter (fun (backend, confirmation_duration) ->
@@ -11606,7 +11617,12 @@ let composer_attachment_previews_remove_only_the_selected_draft () =
     (List.nth (App.model application).composer_assets 0).Model.uuid
     "asset-b";
   check_eq ~msg:"removing an attachment never submits it"
-    (List.length (App.model application).pending_effects) 0
+    (List.filter (function Model.SendAssetEffect _ -> true | _ -> false)
+      (App.model application).pending_effects) [];
+  let saved = List.find_map (function Model.PersistUISessionEffect (_, session) -> Some session
+    | _ -> None) (List.rev (App.model application).pending_effects) |> Option.get in
+  check_eq ~msg:"removing an attachment updates the saved session"
+    (List.map (fun (asset : Model.composer_asset) -> asset.uuid) saved.assets) ["asset-b"]
 
 let ui_session_relaunch_opens_home_and_preserves_capture () =
   let original =
@@ -11644,7 +11660,14 @@ let ui_session_relaunch_opens_home_and_preserves_capture () =
   check_eq ~msg:"saving a warm session does not navigate away" suspended.app_navigation_path original.app_navigation_path;
   check_eq ~msg:"saving a warm session keeps the current destination" suspended.destination original.destination;
   check_eq ~msg:"never restore another graph's state"
-    (Model.update (Model.initial ()) (Model.RestoreUISession saved)) (Model.initial ())
+    (Model.update (Model.initial ()) (Model.RestoreUISession saved)) (Model.initial ());
+  let draft_only = { saved with graph_id = None } in
+  List.iter (fun graph ->
+    let fresh = { (Model.initial ()) with selected_graph_id = graph } in
+    let restored = Model.update fresh (Model.RestoreUISession draft_only) in
+    check_eq ~msg:"an API reset preserves attachments without restoring graph navigation"
+      restored { fresh with composer_assets = original.composer_assets }
+  ) [None; Some "new-server-graph"]
 
 let ui_session_preserves_independently_restored_composer_draft () =
   let previous =

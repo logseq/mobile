@@ -76,6 +76,7 @@ val finish_pending_block :
   bool ->
   unit
 val asset_datoms_operation :
+  ?order:string ->
   Session_types.session ->
   Cache_model.block ->
   Pending_ops.pending_state ->
