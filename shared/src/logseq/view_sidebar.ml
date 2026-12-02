@@ -237,11 +237,13 @@ let sidebar_view (context : Lui_ui.ui_context) model_source send ~settings : t =
       row ~padding_horizontal:12 [text ~font_family:"system-ui" ~font_size:"15"
         ~foreground:"muted-foreground" ~value:(View_base.tr (Signal.sample model_source) title) []]
     else sidebar_empty_section_label model_source title in
+  let page_section ~accessibility_identifier children =
+    if native_sidebar then list ~accessibility_identifier ~gap:1 children
+    else column ~accessibility_identifier ~gap:2 children in
   let pages =
     column ~gap:(if native_sidebar then 2 else 4)
       [
-        column ~accessibility_identifier:"section.sidebar.favorites"
-          ~gap:(if native_sidebar then 1 else 2)
+        page_section ~accessibility_identifier:"section.sidebar.favorites"
           [
             section_heading "Favorites" (`app "star");
             if_
@@ -255,8 +257,7 @@ let sidebar_view (context : Lui_ui.ui_context) model_source send ~settings : t =
                  sidebar_page_row context model_source page_source
                    send);
           ];
-        column ~accessibility_identifier:"section.sidebar.recent"
-          ~gap:(if native_sidebar then 1 else 2)
+        page_section ~accessibility_identifier:"section.sidebar.recent"
           [
             section_heading "Recent" (`app "history");
             if_
