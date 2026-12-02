@@ -15,6 +15,7 @@ struct LGVideoAssetPreview: View {
     @State private var videoURL: URL?
     @State private var thumbnail: CGImage?
     @State private var failed = false
+    @State private var isPlayable = true
     @State private var showingPlayer = false
     @State private var retry = 0
 
@@ -64,11 +65,11 @@ struct LGVideoAssetPreview: View {
                 } else {
                     url = try await LGGraphAssetLoader.load(uuid: uuid, assetType: assetType)
                 }
+                let preview = try await Self.inspect(url)
                 try Task.checkCancellation()
+                isPlayable = preview.isPlayable
                 videoURL = url
-                let frame = try? await Self.makeThumbnail(url)
-                try Task.checkCancellation()
-                thumbnail = frame
+                thumbnail = preview.thumbnail
             } catch {
                 if !Task.isCancelled { failed = true }
             }
@@ -76,7 +77,7 @@ struct LGVideoAssetPreview: View {
         .sheet(isPresented: $showingPlayer) {
             if let videoURL {
                 NavigationStack {
-                    NativeAppleVideo(url: videoURL, autoplay: true)
+                    NativeAppleVideo(url: videoURL, autoplay: true, isPlayable: isPlayable)
                         .accessibilityIdentifier("player.asset.video")
                         .navigationTitle(title)
                         .navigationBarTitleDisplayMode(.inline)
@@ -93,11 +94,24 @@ struct LGVideoAssetPreview: View {
         }
     }
 
-    static func makeThumbnail(_ url: URL) async throws -> CGImage {
-        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+    private nonisolated static let unplayableThumbnailErrors: Set<AVError.Code> = [
+        .decoderNotFound, .fileFormatNotRecognized, .fileFailedToParse, .noSourceTrack,
+    ]
+
+    @concurrent private static func inspect(_ url: URL) async throws -> (isPlayable: Bool, thumbnail: CGImage?) {
+        let asset = AVURLAsset(url: url)
+        if (try? await asset.load(.isPlayable)) == false { return (false, nil) }
+        let generator = AVAssetImageGenerator(asset: asset)
         generator.maximumSize = CGSize(width: 640, height: 640)
         generator.appliesPreferredTrackTransform = true
-        return try await generator.image(at: .zero).image
+        do {
+            return (true, try await generator.image(at: .zero).image)
+        } catch let error as AVError {
+            return (!unplayableThumbnailErrors.contains(error.code), nil)
+        } catch {
+            try Task.checkCancellation()
+            return (true, nil)
+        }
     }
 }
 #endif
