@@ -6,6 +6,8 @@ import PhotosUI
 import UniformTypeIdentifiers
 #if os(iOS)
 import AVKit
+import Combine
+import ObjectiveC
 import QuickLook
 import UIKit
 #endif
@@ -91,6 +93,7 @@ public final class LGPlatformPresentationCoordinator {
     }
 
     #if os(iOS)
+    private static var videoFailureObservationKey: UInt8 = 0
     private(set) var taskDateSheet: LGTaskDateSheetRequest?
     var shortcutCameraGraph: LogseqJournalShortcutCapture.Graph?
 
@@ -130,12 +133,42 @@ public final class LGPlatformPresentationCoordinator {
     static func playVideo(_ url: URL) -> Bool {
         guard let presenter = topmostPresenter(), !presenter.isBeingDismissed else { return false }
         if presenter is AVPlayerViewController { return true }
-        let player = AVPlayer(url: url)
+        let item = AVPlayerItem(url: url)
+        let player = AVPlayer(playerItem: item)
         let controller = AVPlayerViewController()
         controller.player = player
         controller.modalPresentationStyle = .fullScreen
-        presenter.present(controller, animated: true) { player.play() }
+        presenter.present(controller, animated: true) {
+            observeVideoFailure(item, in: controller)
+            player.play()
+        }
         return true
+    }
+
+    private static func observeVideoFailure(_ item: AVPlayerItem, in controller: AVPlayerViewController) {
+        let failedStatus = item.publisher(for: \.status, options: [.initial, .new])
+            .filter { $0 == .failed }
+            .map { _ in () }
+        let failedToFinish = NotificationCenter.default
+            .publisher(for: .AVPlayerItemFailedToPlayToEndTime, object: item)
+            .map { _ in () }
+        let observation = failedStatus.merge(with: failedToFinish)
+            .prefix(1)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak controller] in
+                guard let controller, let presenter = controller.presentingViewController,
+                      !controller.isBeingDismissed, presenter.presentedViewController === controller else { return }
+                controller.player?.pause()
+                presenter.dismiss(animated: true) {
+                    guard presenter.viewIfLoaded?.window != nil, presenter.presentedViewController == nil else { return }
+                    let alert = UIAlertController(title: String(localized: "Unable to play this video", bundle: .module),
+                                                  message: nil, preferredStyle: .alert)
+                    alert.addAction(UIAlertAction(title: String(localized: "OK", bundle: .module), style: .cancel))
+                    presenter.present(alert, animated: true)
+                }
+            }
+        // The native player owns the observation until its presentation ends.
+        objc_setAssociatedObject(controller, &videoFailureObservationKey, observation, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
 
     /// Presents the activity sheet on the topmost presented controller so it
