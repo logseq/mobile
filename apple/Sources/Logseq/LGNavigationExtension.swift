@@ -407,6 +407,8 @@ private struct LGSidebarNavigation: View {
                 rows
             }
         }
+        // Let the sidebar lists render lazily inside the shared scroll view.
+        .environment(\.luiInsideScroll, true)
         .scrollIndicators(.hidden)
         .scrollBounceBehavior(.basedOnSize)
         .accessibilityIdentifier("scroll.sidebar.pages")
