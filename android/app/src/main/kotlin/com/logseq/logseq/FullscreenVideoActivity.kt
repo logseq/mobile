@@ -8,6 +8,7 @@ import android.graphics.drawable.RippleDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.widget.FrameLayout
@@ -47,6 +48,13 @@ internal class FullscreenVideoActivity : Activity() {
         }
         val container = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         val view = VideoView(this).apply {
+            id = R.id.fullscreen_video_surface
+            nextFocusUpId = R.id.fullscreen_video_back
+            // Move focus before VideoView can open its media controls for this key.
+            setOnKeyListener { source, key, event ->
+                key == KeyEvent.KEYCODE_DPAD_UP && event.action == KeyEvent.ACTION_DOWN &&
+                    source.focusSearch(View.FOCUS_UP)?.requestFocus() == true
+            }
             setMediaController(MediaController(this@FullscreenVideoActivity))
             setOnPreparedListener {
                 prepared = true
@@ -75,6 +83,7 @@ internal class FullscreenVideoActivity : Activity() {
         }
         val button = ImageButton(this).apply {
             id = R.id.fullscreen_video_back
+            nextFocusDownId = R.id.fullscreen_video_surface
             contentDescription = getString(R.string.video_playback_back)
             setImageResource(R.drawable.ic_fullscreen_video_back)
             scaleType = ImageView.ScaleType.CENTER
