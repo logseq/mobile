@@ -1,10 +1,13 @@
 package com.logseq.logseq
 
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Paint
 import android.graphics.Bitmap
 import android.graphics.pdf.PdfDocument
+import android.net.Uri
 import android.os.SystemClock
+import android.provider.OpenableColumns
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
@@ -28,8 +31,11 @@ import androidx.compose.ui.test.printToString
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.pdf.PdfPoint
 import androidx.pdf.view.PdfView
+import androidx.core.content.IntentCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.runner.intent.IntentCallback
+import androidx.test.runner.intent.IntentMonitorRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import com.logseq.logseq.ui.extensions.logseqExtensionRegistry
@@ -37,9 +43,11 @@ import com.logseq.logseq.ui.extensions.pdfTextSelectionAvailable
 import dev.lui.LuiBackend
 import dev.lui.LuiEvent
 import java.io.File
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -73,8 +81,44 @@ class AndroidPdfWorkspaceTest {
 
     @Test fun nativePdfSelectsWithStylusAndLeavesMainVisible() = runNativePdfScenario(compact = false)
     @Test fun narrowWindowsOpenPdfFullscreenByDefault() = runNativePdfScenario(compact = true)
+    @Test fun nativePdfSharesDownloadedFileWithDocumentName() = runNativePdfScenario(compact = true, verifyShare = true)
 
-    private fun runNativePdfScenario(compact: Boolean) {
+    private fun assertPdfShare(file: File) {
+        val chooser = AtomicReference<Intent>()
+        val monitor = IntentMonitorRegistry.getInstance()
+        val callback = IntentCallback { intent ->
+            if (intent.action == Intent.ACTION_CHOOSER) chooser.set(intent)
+        }
+        monitor.addIntentCallback(callback)
+        try {
+            ui.onNodeWithTag("pdf.share").assertIsDisplayed().assertIsEnabled().performClick()
+            ui.waitUntil(5_000) { chooser.get() != null }
+            val share = requireNotNull(IntentCompat.getParcelableExtra(chooser.get(), Intent.EXTRA_INTENT, Intent::class.java))
+            val stream = requireNotNull(IntentCompat.getParcelableExtra(share, Intent.EXTRA_STREAM, Uri::class.java))
+            assertEquals(Intent.ACTION_SEND, share.action)
+            assertEquals("application/pdf", share.type)
+            assertEquals("content", stream.scheme)
+            assertTrue(share.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+            assertEquals(0, share.flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            assertEquals(stream, share.clipData?.getItemAt(0)?.uri)
+
+            val resolver = instrumentation.targetContext.contentResolver
+            resolver.query(stream, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals("Research.pdf", cursor.getString(0))
+            } ?: throw AssertionError("The shared PDF must expose its document name")
+            requireNotNull(resolver.openInputStream(stream)).use {
+                assertArrayEquals(file.readBytes(), it.readBytes())
+            }
+        } finally {
+            monitor.removeIntentCallback(callback)
+            if (chooser.get() != null) {
+                instrumentation.uiAutomation.executeShellCommand("input keyevent KEYCODE_BACK").close()
+            }
+        }
+    }
+
+    private fun runNativePdfScenario(compact: Boolean, verifyShare: Boolean = false) {
         val file = File(instrumentation.targetContext.cacheDir, "native-pdf-test.pdf")
         val document = PdfDocument()
         try {
@@ -86,10 +130,16 @@ class AndroidPdfWorkspaceTest {
             file.outputStream().use { document.writeTo(it) }
         } finally { document.close() }
         payload = JSONObject().put("assetUuid", "a9000000-0000-4000-8000-000000000001")
-            .put("graphId", "pdf-native-test").put("title", "Research.pdf").put("path", file.path)
+            .put("graphId", "pdf-native-test").put("title", "Research.pdf").put("path", if (verifyShare) "" else file.path)
             .put("highlights", JSONArray()).put("page", 1).put("loading", true)
         if (!compact) payload.put("fullScreen", false)
-        backend = LuiBackend(extensions = logseqExtensionRegistry(), onEvent = { event ->
+        val loadImage: (suspend (String, String) -> String)? = if (verifyShare) {
+            { _, assetType ->
+                assertEquals("pdf", assetType)
+                file.path
+            }
+        } else null
+        backend = LuiBackend(extensions = logseqExtensionRegistry(loadImage = loadImage), onEvent = { event ->
             if (event is LuiEvent.Extension && event.name == "event") {
                 val command = JSONObject(event.values["payload"] as String)
                 commands.add(command)
@@ -126,6 +176,11 @@ class AndroidPdfWorkspaceTest {
                 var loaded = false
                 instrumentation.runOnMainSync { loaded = pdf()?.pdfToViewPoint(PdfPoint(0, 40f, 90f)) != null }
                 loaded
+            }
+            ui.onNodeWithTag("pdf.share").assertIsDisplayed().assertIsEnabled()
+            if (verifyShare) {
+                assertPdfShare(file)
+                return
             }
             fun waitForPage(pageIndex: Int) {
                 ui.waitUntil(10_000) {

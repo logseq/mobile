@@ -218,6 +218,22 @@ class AndroidPlatformServices(private val context: Context) {
         return start(Intent.createChooser(intent, "Share from Logseq"))
     }
 
+    internal fun sharePdf(file: File, title: String): Boolean {
+        if (!file.isFile) return false
+        val name = title.trim().replace('/', '-').replace('\\', '-').ifBlank { file.name }
+        val filename = if (name.endsWith(".pdf", ignoreCase = true)) name else "$name.pdf"
+        val uri = runCatching {
+            FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file, filename)
+        }.getOrNull() ?: return false
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newUri(context.contentResolver, filename, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        return start(Intent.createChooser(intent, "Share PDF"))
+    }
+
     fun deleteLocalGraph(graphId: String): Boolean {
         if (graphId.isBlank() || graphId.contains('/') || graphId.contains("..")) return false
         val directory = AndroidGraphLocalStorage.directory(File(context.filesDir, "graphs"), graphId)
