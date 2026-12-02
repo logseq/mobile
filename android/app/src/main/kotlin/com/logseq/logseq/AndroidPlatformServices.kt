@@ -2,6 +2,7 @@ package com.logseq.logseq
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -231,7 +232,10 @@ class AndroidPlatformServices(private val context: Context) {
             clipData = ClipData.newUri(context.contentResolver, filename, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        return start(Intent.createChooser(intent, "Share PDF"))
+        val chooser = Intent.createChooser(intent, "Share PDF").apply {
+            putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(context, MainActivity::class.java)))
+        }
+        return start(chooser)
     }
 
     fun deleteLocalGraph(graphId: String): Boolean {

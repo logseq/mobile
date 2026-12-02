@@ -1,6 +1,7 @@
 package com.logseq.logseq
 
 import android.app.Activity
+import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Paint
 import android.graphics.Bitmap
@@ -93,6 +94,8 @@ class AndroidPdfWorkspaceTest {
         try {
             ui.onNodeWithTag("pdf.share").assertIsDisplayed().assertIsEnabled().performClick()
             ui.waitUntil(5_000) { chooser.get() != null }
+            val excluded = IntentCompat.getParcelableArrayExtra(chooser.get(), Intent.EXTRA_EXCLUDE_COMPONENTS, ComponentName::class.java)
+            assertEquals(listOf(ComponentName(instrumentation.targetContext, MainActivity::class.java)), excluded?.toList())
             val share = requireNotNull(IntentCompat.getParcelableExtra(chooser.get(), Intent.EXTRA_INTENT, Intent::class.java))
             val stream = requireNotNull(IntentCompat.getParcelableExtra(share, Intent.EXTRA_STREAM, Uri::class.java))
             assertEquals(Intent.ACTION_SEND, share.action)
