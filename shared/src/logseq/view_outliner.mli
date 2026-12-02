@@ -1,6 +1,6 @@
 val with_outliner_scroll_retention : ?collapsed:string list Signal.signal -> Lui_elements.t -> Lui_elements.t
 
-val outliner_bottom_spacer : unit -> Lui_elements.t
+val outliner_bottom_spacer : Model.logseq_model Signal.signal -> Lui_elements.t
 val composer_task_date_dialog : Model.logseq_model Signal.signal -> (Model.logseq_action -> bool) -> Lui_elements.t
 val composer_reference_bar : Lui_ui.ui_context -> Model.logseq_model Signal.signal -> (Model.logseq_action -> bool) -> Lui_elements.t
 val task_dates_dialog : Model.logseq_model Signal.signal -> (Model.logseq_action -> bool) -> Lui_elements.t

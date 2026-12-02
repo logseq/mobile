@@ -1587,10 +1587,17 @@ let outliner_autocomplete_row (context : Lui_ui.ui_context)
        ~on_press:(fun _ -> choose ())
        (if node_labels then [reference_label] else [])))]]
 
+let outliner_autocomplete_kind = function
+  | Model.CommandAutocomplete -> "command" | NodeAutocomplete -> "node" | TagAutocomplete -> "tag"
+  | PropertyAutocomplete -> "property" | PickerAutocomplete kind -> kind
+
+let outliner_autocomplete_uses_sheet = function
+  | "link" | "image" | "date" | "youtube" | "scheduled" | "deadline" -> true
+  | _ -> false
+
+let outliner_autocomplete_panel_height = 220
+
 let outliner_autocomplete_bar (context : Lui_ui.ui_context) model_source send : t =
-  let kind = function
-    | Model.CommandAutocomplete -> "command" | NodeAutocomplete -> "node" | TagAutocomplete -> "tag"
-    | PropertyAutocomplete -> "property" | PickerAutocomplete kind -> kind in
   let title = function "command" -> "Commands" | "node" -> "Pages" | "tag" -> "Tags"
     | "embed" -> "Embed a node" | "template" -> "Templates" | "link" -> "Link"
     | "image" -> "Image link" | "date" -> "Date picker"
@@ -1600,11 +1607,10 @@ let outliner_autocomplete_bar (context : Lui_ui.ui_context) model_source send : 
   let source = Signal.map (fun (current : Model.logseq_model) ->
     match current.outliner_autocomplete with
     | None | Some {autocomplete_kind = PickerAutocomplete ("scheduled" | "deadline"); _} -> []
-    | Some request -> [kind request.autocomplete_kind]) model_source in
+    | Some request -> [outliner_autocomplete_kind request.autocomplete_kind]) model_source in
   keyed ~source ~key:Fun.id ~cmp:String.compare ~mount:(fun source ->
     let kind = Signal.sample source in
-    let form = List.mem kind ["link"; "image"; "date"; "youtube"] in
-    if form then (custom @@ fun context parent ->
+    if outliner_autocomplete_uses_sheet kind then (custom @@ fun context parent ->
       let temporal = kind = "date" in
       let value = Signal.state context.Lui_ui.ui_scheduler (if temporal then View_query.temporal_default "date" else "") in
       let label = Signal.state context.ui_scheduler "" in
@@ -1638,7 +1644,8 @@ let outliner_autocomplete_bar (context : Lui_ui.ui_context) model_source send : 
          else toolbar ~label:(View_base.tr (Signal.sample model_source) "Insert content") ~style_class:"navigation-actions" [toolbar_cancel; toolbar_done_]);
       ]))
     else
-      column ~gap:2 ~padding:8 ~height:220 ~max_height:220 ~cross:`stretch ~main:`start ~accessibility_identifier:"toolbar.outliner.autocomplete" [
+      column ~gap:2 ~padding:8 ~height:outliner_autocomplete_panel_height ~max_height:outliner_autocomplete_panel_height
+        ~cross:`stretch ~main:`start ~accessibility_identifier:"toolbar.outliner.autocomplete" [
         row ~grow:0.0 ~main:`space_between ~cross:`center [
           text ~value:(title kind) ~font_size:"13" ~foreground:"muted-foreground" ~padding_horizontal:8 [];
           button ~text:(View_base.tr (Signal.sample model_source) "Close") ~variant:`ghost ~height:36 ~label:(View_base.tr (Signal.sample model_source) "Close suggestions")
@@ -2147,7 +2154,7 @@ let mount_journal_task_entry context model_source send entry_source =
         | _ -> label, count) entry_source)
   | entry -> journal_task_entry context model_source send entry
 
-let outliner_bottom_spacer () =
+let outliner_bottom_spacer model_source =
   let height = 120 in
   custom @@ fun context parent ->
     match Lui_ui.platform context, Lui_ui.host context with
@@ -2156,6 +2163,14 @@ let outliner_bottom_spacer () =
       attach context parent node;
       Lui_ui.extension_property context node "height" (IntValue height);
       node
+    | AndroidOS, KotlinHost ->
+      let spacer_height = Signal.map (fun (current : Model.logseq_model) ->
+        match current.outliner_autocomplete with
+        | Some request when View_base.bottom_chrome_editor_ current
+            && not (outliner_autocomplete_uses_sheet (outliner_autocomplete_kind request.autocomplete_kind)) ->
+          height + outliner_autocomplete_panel_height
+        | _ -> height) model_source in
+      mount context ?parent (View_base.with_int_prop_signal HeightValue spacer_height (box []))
     | _ -> mount context ?parent (box ~height [])
 
 let update_tasks_view model_source send change =
@@ -2271,6 +2286,7 @@ let tasks_screen context model_source send : t = custom @@ fun mount_context par
     | Model.TasksUpcoming -> "calendar"
     | Model.TasksAll -> "tasks-all" in
   let disabled = own (Signal.map View_base.outliner_selection_active_ model_source) in
+  let kotlin_host = Lui_ui.host mount_context = KotlinHost in
   let native_filters = match Lui_ui.platform mount_context, Lui_ui.host mount_context with
     | IOS, SwiftUIHost | AndroidOS, KotlinHost -> true
     | _ -> false in
@@ -2295,6 +2311,8 @@ let tasks_screen context model_source send : t = custom @@ fun mount_context par
           ignore (mount context ~parent:node title);
           node)
       else row ~gap:8 ~cross:`center [glyph; if_ ~test:selected title] in
+    (* The Android backend requires extensions inside a layout node. *)
+    let content = if kotlin_host && native_filters then box [content] else content in
     box ~background_signal:background ~corner_radius:22 [
       button ~text:"" ~label ~variant:`ghost
         ~min_width:72 ~min_height:44 ~padding_horizontal:14 ~corner_radius:22
@@ -2331,7 +2349,7 @@ let tasks_screen context model_source send : t = custom @@ fun mount_context par
       ];
       box ~height:16 [];
       window;
-      outliner_bottom_spacer ();
+      outliner_bottom_spacer model_source;
     ]) in
   let title = View_base.tr (Signal.sample model_source) in
   let empty_icon = own (Signal.map (fun tab -> `app (tab_icon tab)) tab) in
@@ -2500,6 +2518,6 @@ let node_screen (context : Lui_ui.ui_context) model_source send : t =
           outliner_entries context model_source
             ~source:(Signal.map View_rows.retained_outliner_rows
               (Signal.cutoff View_rows.retained_rows_inputs_equal model_source)) send;
-          outliner_bottom_spacer ();
+          outliner_bottom_spacer model_source;
         ]))));
     ])

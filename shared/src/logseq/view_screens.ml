@@ -517,7 +517,7 @@ let root_outliner_view ?scroll_to_top (context : Lui_ui.ui_context) model_source
                     []);
             ];
           View_outliner.page_loading_view model_source;
-          View_outliner.outliner_bottom_spacer ();
+          View_outliner.outliner_bottom_spacer model_source;
           ])))));
     ])
 
