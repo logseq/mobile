@@ -17,6 +17,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -50,6 +51,7 @@ import androidx.pdf.compose.rememberPdfViewerState
 import androidx.pdf.content.PageSelection
 import androidx.pdf.content.PdfPageTextContent
 import androidx.pdf.selection.model.TextSelection
+import com.logseq.logseq.AndroidPlatformServices
 import dev.lui.LuiExtensionContext
 import dev.lui.LuiExtensionEventSchema
 import dev.lui.LuiExtensionProperty
@@ -137,7 +139,8 @@ internal fun LuiExtensionRegistry.registerPdfWorkspace(loadAsset: (suspend (Stri
         }
         Box(Modifier.width(if (payload == null) 0.dp else readerWidth).fillMaxHeight()) {
             if (payload != null) key(payload.optString("graphId"), payload.optString("assetUuid")) {
-                NativePdfReader(payload, loadAsset, fullScreen, ::send)
+                // Keep the close and fullscreen controls visible in narrow splits.
+                NativePdfReader(payload, loadAsset, fullScreen, shareInHeader = readerWidth >= 144.dp, send = ::send)
             }
         }
         if (payload != null && !fullScreen) Box(Modifier.offset(x = pdfWidth).width(14.dp).fillMaxHeight()
@@ -158,20 +161,31 @@ internal fun pdfTextSelectionAvailable(): Boolean =
         SdkExtensions.getExtensionVersion(Build.VERSION_CODES.S) >= 13
 
 @OptIn(ExperimentalPdfApi::class)
-@Composable private fun NativePdfReader(payload: JSONObject, loadAsset: (suspend (String, String) -> String)?, fullScreen: Boolean, send: (JSONObject) -> Unit) {
+private data class OpenedPdf(val document: PdfDocument, val file: File)
+
+@OptIn(ExperimentalPdfApi::class)
+@Composable private fun NativePdfReader(
+    payload: JSONObject,
+    loadAsset: (suspend (String, String) -> String)?,
+    fullScreen: Boolean,
+    shareInHeader: Boolean,
+    send: (JSONObject) -> Unit,
+) {
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = LocalFocusManager.current
     LaunchedEffect(fullScreen) { if (fullScreen) { focus.clearFocus(); keyboard?.hide() } }
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboard.current
-    val copyFeedback = remember { SnackbarHostState() }
+    val feedback = remember { SnackbarHostState() }
     val viewer = rememberPdfViewerState()
     val textSelectionAvailable = remember { pdfTextSelectionAvailable() }
     val latestSend by rememberUpdatedState<(JSONObject) -> Unit>({ value ->
         send(value.put("graphId", payload.getString("graphId")).put("assetUuid", payload.getString("assetUuid")))
     })
-    var document by remember { mutableStateOf<PdfDocument?>(null) }
+    var openedPdf by remember { mutableStateOf<OpenedPdf?>(null) }
+    val document = openedPdf?.document
+    val title = payload.optString("title")
     var error by remember { mutableStateOf<String?>(null) }
     var retry by remember { mutableIntStateOf(0) }
     var ready by remember { mutableStateOf(false) }
@@ -202,11 +216,11 @@ internal fun pdfTextSelectionAvailable(): Boolean =
             val descriptor = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
             opened = try { SandboxedPdfLoader(context, Dispatchers.IO).openDocument(Uri.fromFile(file), descriptor) }
                 catch (failure: Throwable) { descriptor.close(); throw failure }
-            document = opened
+            openedPdf = OpenedPdf(opened, file)
             awaitCancellation()
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { error = failure.localizedMessage ?: "Unable to open PDF" }
-        finally { document = null; opened?.close() }
+        finally { openedPdf = null; opened?.close() }
     }
 
     LaunchedEffect(document, contentLoaded, payload.optBoolean("loading"), payload.optInt("page", 1),
@@ -304,12 +318,27 @@ internal fun pdfTextSelectionAvailable(): Boolean =
         }
     }
 
+    val shareButton: @Composable () -> Unit = {
+        IconButton(
+            enabled = openedPdf != null,
+            onClick = {
+                val file = openedPdf?.file ?: return@IconButton
+                if (!AndroidPlatformServices(context).sharePdf(file, title)) {
+                    scope.launch { feedback.showSnackbar("Unable to share PDF") }
+                }
+            },
+            modifier = Modifier.testTag("pdf.share"),
+        ) {
+            Icon(Icons.Filled.Share, "Share PDF")
+        }
+    }
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).statusBarsPadding()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { latestSend(JSONObject().put("action", "close")) }, modifier = Modifier.testTag("pdf.close")) {
                 Icon(Icons.Filled.Close, "Close PDF")
             }
-            Text(payload.optString("title"), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+            Text(title, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall)
+            if (shareInHeader) shareButton()
             IconButton(onClick = {
                 latestSend(JSONObject().put("action", "set-fullscreen").put("fullScreen", !fullScreen))
             },
@@ -319,6 +348,7 @@ internal fun pdfTextSelectionAvailable(): Boolean =
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            if (!shareInHeader) shareButton()
             if (textSelectionAvailable) {
                 TextButton(onClick = ::save, enabled = ready && !selecting &&
                     (penSelection != null || (viewer.currentSelection as? TextSelection)?.text?.isNotBlank() == true),
@@ -337,8 +367,8 @@ internal fun pdfTextSelectionAvailable(): Boolean =
             TextButton(onClick = { latestSend(JSONObject().put("action", "open-annotations")) }) { Text("Notes") }
             TextButton(enabled = selectedID != null, onClick = { selectedID?.let { id -> scope.launch {
                 clipboard.setClipEntry(android.content.ClipData.newPlainText("Annotation reference", "[[$id]]").toClipEntry())
-                copyFeedback.currentSnackbarData?.dismiss()
-                copyFeedback.showSnackbar("Reference copied", duration = SnackbarDuration.Short)
+                feedback.currentSnackbarData?.dismiss()
+                feedback.showSnackbar("Reference copied", duration = SnackbarDuration.Short)
             } } }) { Text("Copy reference") }
             TextButton(enabled = selectedID != null, onClick = {
                 latestSend(JSONObject().put("action", "delete").put("id", selectedID)); selectedID = null
@@ -420,7 +450,7 @@ internal fun pdfTextSelectionAvailable(): Boolean =
                         if (textSelectionAvailable) item("logseq-highlight", "Highlight", "Highlight selected text") { save() }
                     },
                     onFirstContentLoad = { contentLoaded = true })
-                SnackbarHost(copyFeedback, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp))
+                SnackbarHost(feedback, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp))
             }
         }
     }
