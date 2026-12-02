@@ -153,6 +153,7 @@ let decode_tasks_view options =
     sort_tasks = (match member "taskSort" with
       | `String "deadline" -> Model.DeadlineDate
       | `String "page-order" -> Model.PageOrder
+      | `String "status" -> Model.Status
       | _ -> defaults.sort_tasks);
     sort_pages = (match member "pageSort" with
       | `String "name" -> Model.PageName
@@ -259,7 +260,8 @@ let encode_tasks_view (options : Model.tasks_view) =
   let task_sort = match options.sort_tasks with
     | ScheduledDate -> "scheduled"
     | DeadlineDate -> "deadline"
-    | PageOrder -> "page-order" in
+    | PageOrder -> "page-order"
+    | Status -> "status" in
   let page_sort = match options.sort_pages with
     | PageName -> "name"
     | PageUpdated -> "updated"

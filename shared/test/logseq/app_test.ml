@@ -7759,6 +7759,64 @@ let journal_agenda_is_retained_across_navigation () =
     check_eq (due ()) (-1)
   ) [true, ios_backend; false, kotlin_backend]
 
+let tasks_sort_by_status_uses_configured_order () =
+  let todo, done_ = match Model.built_in_task_statuses () with
+    | _ :: todo :: _ :: _ :: done_ :: _ -> todo, done_
+    | _ -> fail "Missing built-in task statuses" in
+  let custom uuid title = task_status uuid None title None None None in
+  let waiting = custom "waiting" "Waiting" in
+  let tasks =
+    let task ?(status = `Null) uuid page scheduled =
+      `Assoc ["uuid", `String uuid; "page", `String page; "scheduled", `Int scheduled;
+        "block", `Assoc ["uuid", `String uuid; "pageId", `String page;
+          "title", `String uuid; "status", status]] in
+    let status (choice : Model.task_status) =
+      `Assoc ["uuid", `String choice.uuid; "title", `String choice.title;
+         "ident", Option.fold ~none:`Null ~some:(fun ident -> `String ident) choice.ident] in
+    let legacy_todo = status {todo with uuid = "legacy-todo"} in
+    `List [task ~status:(status done_) "done" "A" 1;
+      task ~status:legacy_todo "todo-later" "A" 5;
+      task ~status:(status todo) "todo-earlier" "A" 2;
+      task ~status:(status waiting) "waiting" "A" 4;
+      task "missing" "A" 1;
+      task ~status:(status (custom "paused" "Paused")) "paused" "B" 1;
+      task ~status:(status (custom "blocked" "Blocked")) "blocked" "B" 6] in
+  let agenda = `Assoc ["today", tasks; "upcoming", tasks; "all", tasks] in
+  let projection = { (empty_core_projection ()) with selected_graph_id = Some "work";
+    graph_name = Some "Work"; journal_tasks = agenda; task_statuses = [todo; waiting; done_] } in
+  List.iter (fun backend ->
+    let app = App.create (backend ()) in
+    start app;
+    let apply action = send app action; flush app in
+    apply (Model.ApplyCoreSnapshot projection);
+    let renderer = Lui_app.runtime app and root = Lui_app.root_node app in
+    let find = descendant_with_identifier renderer root in
+    let tap id = dispatch app (Lui_protocol.Press (find id)); flush app in
+    let rec rendered_tasks node =
+      let identifier = property_string renderer node Lui_protocol.AccessibilityIdentifier in
+      let prefix = "journal-task." in
+      if String.starts_with ~prefix identifier then
+        [String.sub identifier (String.length prefix) (String.length identifier - String.length prefix)]
+      else List.concat_map rendered_tasks (children renderer node) in
+    let order () = rendered_tasks (find "screen.tasks") in
+    tap "tab.bottom.tasks";
+    tap "tasks.menu.status";
+    check_eq (App.model app).tasks_view.sort_tasks Model.Status;
+    check (property_bool renderer (find "tasks.menu.status") Lui_protocol.Selected);
+    check_eq ~msg:"page sorting still controls the order of groups" (order ())
+      ["todo-earlier"; "todo-later"; "waiting"; "done"; "missing"; "blocked"; "paused"];
+    tap "tasks.menu.ungrouped";
+    let expected = ["todo-earlier"; "todo-later"; "waiting"; "done"; "blocked"; "paused"; "missing"] in
+    check_eq (order ()) expected;
+    tap "tasks.tab.upcoming";
+    check_eq (order ()) expected;
+    tap "tasks.tab.all";
+    check_eq (order ()) expected;
+    apply (Model.ApplyCoreSnapshot {projection with task_statuses = [waiting; todo; done_]});
+    check_eq ~msg:"changing only the status catalog reorders visible tasks" (order ())
+      ["waiting"; "todo-earlier"; "todo-later"; "done"; "blocked"; "paused"; "missing"]
+  ) [ios_backend; kotlin_backend]
+
 let journal_task_results_edit_and_select_the_source_block () =
   List.iter (fun (ios, backend) ->
     let app = App.create (backend ()) in
@@ -11931,6 +11989,7 @@ let cases =
     case "downloaded-graph-rearms-initially-exhausted-journals" downloaded_graph_rearms_initially_exhausted_journals;
     case "graph-switch-rearms-journal-pagination" graph_switch_rearms_journal_pagination;
     case "journal-agenda-is-retained-across-navigation" journal_agenda_is_retained_across_navigation;
+    case "tasks-sort-by-status-uses-configured-order" tasks_sort_by_status_uses_configured_order;
     case "journal-task-results-edit-and-select-the-source-block" journal_task_results_edit_and_select_the_source_block;
     case "task view changes settle the editor and respect selection" task_view_changes_settle_the_editor_and_respect_selection;
     case "older-journals-only-appear-at-the-journal-root" older_journals_only_appear_at_the_journal_root;
