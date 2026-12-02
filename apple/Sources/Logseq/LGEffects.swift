@@ -167,7 +167,7 @@ public final class LGPlatformEffectHandler: LGEffectExecuting {
                 runtimeLog.append(level: .error, source: .ui, message: effect.text)
                 return LGEffectResolution(succeeded: true, message: "", output: .discard)
             case "persist-ui-session":
-                UserDefaults.standard.set(effect.text, forKey: "logseq.uiSession")
+                try LGUISessionStore.save(effect.text)
                 return LGEffectResolution(succeeded: true, message: "", output: .discard)
             case "persist-composer-draft":
                 persistComposerDraft(effect.text)

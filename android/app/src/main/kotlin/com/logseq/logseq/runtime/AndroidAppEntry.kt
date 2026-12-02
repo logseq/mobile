@@ -45,9 +45,12 @@ internal data class AndroidImportedAsset(
             .put("assetChecksum", checksum)
             .put("localPath", localPath)
 
-    fun coreRequest(targetBlockId: String? = null): String {
+    fun coreRequest(targetBlockId: String? = null, afterAssetUuid: String? = null): String {
         val payload = payload()
-        if (!targetBlockId.isNullOrEmpty()) payload.put("targetBlockId", targetBlockId)
+        if (!targetBlockId.isNullOrEmpty()) {
+            payload.put("targetBlockId", targetBlockId).put("insertAfterTarget", true)
+            afterAssetUuid?.let { payload.put("afterAssetUuid", it) }
+        }
         return JSONObject()
             .put("apiVersion", 1)
             .put("method", "dispatch")

@@ -8,7 +8,12 @@ import LogseqModel
     @MainActor static func main() async throws {
         let coordinator = LGPlatformPresentationCoordinator()
         var staged: [String] = []
-        let host = LGPlatformPresentationHost(coordinator: coordinator, confirmOutlinerDelete: {}, stageAsset: { staged.append($0) })
+        var placed: [String] = []
+        let host = LGPlatformPresentationHost(coordinator: coordinator, confirmOutlinerDelete: {},
+            stageAsset: { staged.append($0) }, saveOutlinerAsset: { payload in
+                placed.append(payload)
+                return true
+            })
         var errors: [String] = []
         for old in LGAttachmentService.allCases {
             for next in LGAttachmentService.allCases {
@@ -36,20 +41,47 @@ import LogseqModel
         host.importFiles(.success([source]))
         coordinator.presentAttachment("camera", targetBlockID: "camera-target")
         for _ in 0..<100 {
-            if !staged.isEmpty { break }
+            if !placed.isEmpty { break }
             try await Task.sleep(for: .milliseconds(20))
         }
         try await Task.sleep(for: .milliseconds(20))
-        if staged.isEmpty { errors.append("The existing file import was lost") }
+        if placed.isEmpty { errors.append("The existing file import was lost") }
+        if !staged.isEmpty { errors.append("The editor attachment was sent to Capture") }
         if coordinator.attachmentService != .camera || coordinator.attachmentTargetBlockID != "camera-target" {
             errors.append("Finishing a file import cancelled the newer camera request")
         }
-        if let encoded = staged.first {
+        if let encoded = placed.first {
             let json = try JSONSerialization.jsonObject(with: Data(encoded.utf8)) as! [String: Any]
             if json["targetBlockId"] as? String != "file-target" { errors.append("The imported file moved to a newer request's block") }
+            if json["insertAfterTarget"] as? Bool != true { errors.append("The attachment must be placed below its target") }
+        }
+        coordinator.completeAttachment()
+        coordinator.presentAttachment("files")
+        host.importFiles(.success([source]))
+        for _ in 0..<100 {
+            if !staged.isEmpty { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        if let encoded = staged.first {
+            let json = try JSONSerialization.jsonObject(with: Data(encoded.utf8)) as! [String: Any]
             if let path = json["localPath"] as? String, let resolved = LocalAssetPath.resolve(path) {
-                try? FileManager.default.removeItem(at: resolved)
+                if resolved.deletingLastPathComponent().path != LGAssetImporter.draftDirectory.path {
+                    errors.append("Capture staged the draft in temporary storage")
+                }
+                let session = String(decoding: try JSONSerialization.data(withJSONObject: [
+                    "assets": [["localPath": path]],
+                ]), as: UTF8.self)
+                try LGUISessionStore.save(session)
+                if LGUISessionStore.load() != session { errors.append("The Capture draft could not be restored") }
+                try LGUISessionStore.save(#"{"assets":[]}"#)
+                if FileManager.default.fileExists(atPath: resolved.path) {
+                    errors.append("The removed draft file was retained")
+                }
+            } else {
+                errors.append("The staged Capture file is missing")
             }
+        } else {
+            errors.append("The Capture attachment was not staged")
         }
         guard errors.isEmpty else { throw NSError(domain: "AttachmentPresentationCheck", code: 1, userInfo: [NSLocalizedDescriptionKey: errors.joined(separator: "; ")]) }
         coordinator.completeAttachment()

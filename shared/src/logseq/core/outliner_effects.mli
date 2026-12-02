@@ -28,6 +28,8 @@ val sorted_siblings :
   Outliner_state.outliner_context -> string option -> Cache_model.block list
 val next_order :
   Outliner_state.outliner_context -> Cache_model.block -> string option
+val next_order :
+  Outliner_state.outliner_context -> Cache_model.block -> string option
 val operation :
   int ->
   (unit -> string) ->

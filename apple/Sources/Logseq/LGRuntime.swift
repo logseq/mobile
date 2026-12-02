@@ -549,7 +549,7 @@ public final class LGRuntime {
                     break
                 }
             }
-            if resolution.succeeded && (effect.kind == "send-asset" || effect.kind == "send-capture" || effect.kind == "send-task" || effect.kind == "send-tagged") {
+            if resolution.succeeded && (effect.kind == "send-capture" || effect.kind == "send-task" || effect.kind == "send-tagged") {
                 // A send may finish while backgrounded; do not restore already submitted drafts.
                 _ = await enqueueNative(.hostUpdate("save-ui-session", "null")).value
             }

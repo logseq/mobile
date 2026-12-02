@@ -2883,20 +2883,20 @@ let rec update (current : logseq_model) action =
     then clear_task_status closed
     else closed
   | StageComposerAsset asset ->
-    {
+    update {
       current with
       composer_expanded = true;
       composer_autofocus = true;
       composer_assets = current.composer_assets @ [ asset ];
-    }
+    } SaveUISession
   | RemoveComposerAsset uuid ->
-      {
+      update {
         current with
         composer_assets =
           List.filter
             (fun (asset : composer_asset) -> asset.uuid <> uuid)
             current.composer_assets;
-      }
+      } SaveUISession
   | SendComposer ->
     begin
       let tags = current.composer_tags in
@@ -3095,6 +3095,10 @@ let rec update (current : logseq_model) action =
            let ready = cancel_outliner_autosave resolved in
            enqueue_effect ready (SaveOutlinerEditingEffect (ready.next_effect_id, uuid))
          | _ -> resolved in
+       let saved = match succeeded, eff with
+         | true, SendAssetEffect (_, _, _, graph_id) when graph_id = saved.selected_graph_id ->
+           update saved SaveUISession
+         | _ -> saved in
        let needs_sync = succeeded && (saved.has_pending_semantic_operations || saved.has_pending_sync_request)
          && (match eff with SyncNowEffect _ | SyncPendingEffect _ -> false | _ -> true)
          && not (List.exists (function SyncNowEffect _ | SyncPendingEffect _ -> true | _ -> false)

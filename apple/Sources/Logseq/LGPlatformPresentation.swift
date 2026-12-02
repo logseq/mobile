@@ -235,6 +235,7 @@ struct LGPlatformPresentationHost: ViewModifier {
     @Bindable var coordinator: LGPlatformPresentationCoordinator
     let confirmOutlinerDelete: @MainActor () -> Void
     let stageAsset: @MainActor (String) throws -> Void
+    var saveOutlinerAsset: (@MainActor (String) async -> Bool)? = nil
     var openJournal: @MainActor (Int) async throws -> Void = { _ in }
 
     @State private var selectedPhotoItems: [PhotosPickerItem] = []
@@ -318,9 +319,9 @@ struct LGPlatformPresentationHost: ViewModifier {
                         importPhotos(items, closeWhenFinished: false, request: request)
                     } onCapture: { data in
                         importCapturedData(data, targetBlockID: target)
-                    } onPhotoData: { data, fileExtension in
-                        importCapturedData(data, targetBlockID: target,
-                                           title: "Photo-\(UUID().uuidString).\(fileExtension)")
+                    } onPhotoData: { data, fileExtension, previousAssetUuid in
+                        try await importPhoto(data, fileExtension: fileExtension, targetBlockID: target,
+                                              afterAssetUuid: previousAssetUuid)
                     }
                 }
                 .modifier(LGSheetSurface())
@@ -416,9 +417,12 @@ struct LGPlatformPresentationHost: ViewModifier {
             return
         }
         Task {
+            var previousAssetUuid: String?
             for url in urls {
                 do {
-                    try addImportedAsset(try await LGAssetImporter.persist(url), targetBlockID: request.targetBlockID)
+                    let asset = try await LGAssetImporter.persist(url)
+                    previousAssetUuid = try await importAttachment(asset,
+                        targetBlockID: request.targetBlockID, afterAssetUuid: previousAssetUuid)
                 } catch {
                     logger.error("Asset import failed: \(String(describing: error))")
                 }
@@ -433,10 +437,12 @@ struct LGPlatformPresentationHost: ViewModifier {
         selectedPhotoItems = []
         let request = request ?? coordinator.attachmentRequest
         Task {
+            var previousAssetUuid: String?
             for item in items {
                 do {
                     let (data, fileExtension) = try await item.loadImageForAttachment()
-                    try await importPhoto(data, fileExtension: fileExtension, targetBlockID: request.targetBlockID)
+                    previousAssetUuid = try await importPhoto(data, fileExtension: fileExtension,
+                        targetBlockID: request.targetBlockID, afterAssetUuid: previousAssetUuid)
                 } catch {
                     logger.error("Photo import failed: \(String(describing: error))")
                 }
@@ -445,19 +451,20 @@ struct LGPlatformPresentationHost: ViewModifier {
         }
     }
 
-    private func importPhoto(_ data: Data, fileExtension: String, targetBlockID: String?) async throws {
+    @discardableResult
+    private func importPhoto(_ data: Data, fileExtension: String, targetBlockID: String?,
+                             afterAssetUuid: String? = nil) async throws -> String? {
         let title = "Photo-\(UUID().uuidString).\(fileExtension)"
         let asset = try await LGAssetImporter.persist(data: data, title: title)
-        try addImportedAsset(asset, targetBlockID: targetBlockID)
+        return try await importAttachment(asset, targetBlockID: targetBlockID, afterAssetUuid: afterAssetUuid)
     }
 
     #if os(iOS)
-    private func importCapturedData(_ data: Data, targetBlockID: String?,
-                                    title: String = "Camera-\(UUID().uuidString).jpg") {
+    private func importCapturedData(_ data: Data, targetBlockID: String?) {
         Task {
             do {
-                try addImportedAsset(
-                    try await LGAssetImporter.persist(data: data, title: title),
+                _ = try await importAttachment(
+                    try await LGAssetImporter.persist(data: data, title: "Camera-\(UUID().uuidString).jpg"),
                     targetBlockID: targetBlockID
                 )
             } catch {
@@ -467,8 +474,25 @@ struct LGPlatformPresentationHost: ViewModifier {
     }
     #endif
 
+    private func importAttachment(_ asset: LGImportedAsset, targetBlockID: String?, afterAssetUuid: String? = nil)
+        async throws -> String? {
+        guard let targetBlockID, let saveOutlinerAsset else {
+            try addImportedAsset(asset, targetBlockID: targetBlockID)
+            return nil
+        }
+        let payload = LGStagedAssetPayload(asset, targetBlockID: targetBlockID, insertAfterTarget: true,
+                                           afterAssetUuid: afterAssetUuid)
+        defer { try? FileManager.default.removeItem(atPath: asset.path) }
+        let data = try JSONEncoder().encode(payload)
+        guard await saveOutlinerAsset(String(decoding: data, as: UTF8.self)) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        return payload.uuid
+    }
+
     private func addImportedAsset(_ asset: LGImportedAsset, targetBlockID: String? = nil, transcript: String? = nil) throws {
-        let payload = LGStagedAssetPayload(asset, targetBlockID: targetBlockID, transcript: transcript)
+        let draft = try LGAssetImporter.moveToDraftStorage(asset)
+        let payload = LGStagedAssetPayload(draft, targetBlockID: targetBlockID, transcript: transcript)
         let data = try JSONEncoder().encode(payload)
         try stageAsset(String(decoding: data, as: UTF8.self))
     }

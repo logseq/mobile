@@ -4202,6 +4202,56 @@ let task_and_asset_capture_return_optimistic_blocks () =
         "asset-local" );
     ]
 
+let editor_assets_follow_the_target_on_a_non_journal_page () =
+  List.iter (fun empty_target ->
+    let page : Model.entity_summary = { uuid = "album"; title = "Album" } in
+    let parent = Model.local_block "section" "Pictures" page.uuid (Some page.uuid) 1 in
+    let target = { (Model.local_block "target" (if empty_target then "" else "Caption")
+      page.uuid (Some parent.uuid) 1) with order = Some "a0" } in
+    let following = { target with uuid = "following"; title = "Following"; order = Some "a1" } in
+    let rows = ref [parent; target; following] in
+    let inserted = ref [] in
+    let imports = ref 0 in
+    let session = configure_plain_session (Session.create_session { Session.default_options with
+      sync_cursor = Some (fun () -> Some 5);
+      graph_blocks = Some (fun () -> Some []);
+      graph_node_destination = Some (fun uuid -> if uuid = page.uuid then Some (page, false) else None);
+      graph_page_blocks = Some (fun uuid -> if uuid = page.uuid then Some !rows else None);
+      import_asset_file = (fun _ path -> incr imports; Ok path);
+      stage_operation = Some (fun operation ->
+        match operation.Ops.intent with
+        | Ops.Create_asset asset ->
+          inserted := asset :: !inserted;
+          let block = { (Model.local_block asset.uuid asset.title asset.page_uuid
+            (Some asset.parent_uuid) asset.created_at) with order = Some asset.order; is_asset = true } in
+          rows := block :: List.filter (fun (row : Model.block) -> row.uuid <> block.uuid) !rows;
+          Ok ()
+        | _ -> failwith "Expected attachment insertion");
+    }) in
+    ignore (response_result (dispatch_json session "openNode" "{\"uuid\":\"album\"}"));
+    let upload id target previous = dispatch_json session "addAsset" (Json.to_string (`Assoc [
+      "uuid", `String id; "title", `String "Photo.png"; "assetType", `String "png";
+      "assetSize", `Int 42; "assetChecksum", `String "hash"; "localPath", `String ("/" ^ id ^ ".png");
+      "targetBlockId", `String target; "insertAfterTarget", `Bool true;
+      "afterAssetUuid", Option.fold ~none:`Null ~some:(fun uuid -> `String uuid) previous
+    ])) in
+    ignore (response_result (upload "first" "target" None));
+    ignore (response_result (upload "second" "target" (Some "first")));
+    let first, second = match List.rev !inserted with [first; second] -> first, second
+      | _ -> failwith "Expected two attachments" in
+    check_eq first.uuid (if empty_target then target.uuid else "first");
+    check_eq second.uuid "second";
+    List.iter (fun (asset : Ops.pending_asset) ->
+      check_eq asset.page_uuid page.uuid;
+      check_eq asset.parent_uuid parent.uuid) [first; second];
+    check (String.compare first.order second.order < 0);
+    check (String.compare second.order "a1" < 0);
+    check (if empty_target then first.order = "a0" else String.compare first.order "a0" > 0);
+    let missing = upload "unplaced" "missing" None in
+    check_eq (member "code" (member "error" missing)) (`String "asset_target_missing");
+    check_eq !imports 2
+  ) [false; true]
+
 let targeted_assets_retain_parent_and_page_from_cached_block () =
   let session = Session.create_session Session.default_options in
   let target =
@@ -4412,7 +4462,7 @@ let asset_workflow_captures_view_before_caching_and_loads_stage_afterward () =
         fun () ->
           events := !events @ [ "complete" ];
           "done")
-      (fun (asset : Model.block) ->
+      (fun _order (asset : Model.block) ->
         events := !events @ [ "prepare" ];
         check_eq asset.uuid "asset";
         Ok
@@ -4447,7 +4497,7 @@ let asset_workflow_captures_view_before_caching_and_loads_stage_afterward () =
   in
   check_eq result "done";
   check_eq !events
-    [ "view"; "target"; "load-stage"; "prepare"; "stage"; "complete" ];
+    [ "target"; "view"; "load-stage"; "prepare"; "stage"; "complete" ];
   match Model.read_block cache "asset" with
   | Some asset ->
     check_eq asset.Model.page_id "page";
@@ -7213,6 +7263,8 @@ let cases =
       targeted_assets_appear_immediately_in_selected_page_projection;
     case "task and asset capture return optimistic blocks"
       task_and_asset_capture_return_optimistic_blocks;
+    case "editor attachments stay below their target on non-journal pages"
+      editor_assets_follow_the_target_on_a_non_journal_page;
     case "targeted assets retain parent and page from cached block"
       targeted_assets_retain_parent_and_page_from_cached_block;
     case "targeted asset upload uses stable block uuid"

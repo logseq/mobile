@@ -168,7 +168,7 @@ internal class AndroidPlatformEffects(
     private val syncNow: () -> Boolean = { false },
     private val setDiscussionPush: suspend (DiscussionPushPreferences) -> Unit = {},
     private val revokeDiscussionPush: suspend () -> Unit = {},
-    private val persistUISession: (String) -> Unit = {},
+    private val persistUISession: suspend (String) -> Unit = {},
     private val presentJournalCalendar: suspend () -> NativeEffectResolution = {
         NativeEffectResolution.Discard(succeeded = false, message = "Journal calendar is unavailable")
     },

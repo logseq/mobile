@@ -41,6 +41,9 @@ val page_outliner_context :
   string ->
   Outliner_state.outliner_context option
 
+val asset_page_context :
+  Session_types.session -> string -> Outliner_state.outliner_context
+
 val node_route_context :
   Session_types.session ->
   Session_types.node_route ->

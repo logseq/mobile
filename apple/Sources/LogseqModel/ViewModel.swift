@@ -1066,6 +1066,14 @@ private struct CreateSyncGraphPayload: Encodable {
         return true
     }
 
+    public func addOutlinerAsset(_ payload: String) async -> Bool {
+        lastError = nil
+        await dispatchRawAndWait("addAsset", payload: payload)
+        guard lastError == nil else { return false }
+        syncPending()
+        return true
+    }
+
     public func syncPending() {
         pendingSyncRequested = true
         guard pendingSyncTask == nil else { return }

@@ -183,7 +183,7 @@ let asset_destination context (block : Model.block) journal_page_id =
         | None -> None)
      | None -> None)
 
-let asset_datoms_operation cursor state (block : Model.block) load_context
+let asset_datoms_operation ?order cursor state (block : Model.block) load_context
     journal_page_id =
   let ( let* ) = Result.bind in
   match cursor with
@@ -203,8 +203,9 @@ let asset_datoms_operation cursor state (block : Model.block) load_context
             |> List.sort compare
             |> List.fold_left (fun _ order -> Some order) None
           in
-          let* position = match block.order with
-            | Some order when Option.fold ~none:false ~some:(fun db ->
+          let* position = match order, block.order with
+            | Some order, _ -> Ok order
+            | None, Some order when Option.fold ~none:false ~some:(fun db ->
                 Datascript.entid db "block/uuid" (Datascript.Uuid block.uuid) <> None) context.Outliner.db -> Ok order
             | _ -> Order.between last_order None in
           Ok
@@ -544,7 +545,9 @@ let asset_metadata fields =
     Ok (uuid, title, now, asset_type, asset_size, checksum, local_path, target)
   | _ -> Error ("invalid_params", "addAsset requires complete file metadata")
 
-let add_asset ?(prepare_file = (fun _ path -> Ok path)) ?(can_replace_target = fun _ -> true) payload cache clock load_target prepare_view prepare_operation
+let add_asset ?(prepare_file = (fun _ path -> Ok path)) ?(can_replace_target = fun _ -> true)
+    ?(order_after_target = fun _ _ -> Error "Attachment placement is unavailable")
+    payload cache clock (load_target : string -> Model.block option) prepare_view prepare_operation
     load_stage =
   match payload with
   | Some payload ->
@@ -574,18 +577,23 @@ let add_asset ?(prepare_file = (fun _ path -> Ok path)) ?(can_replace_target = f
          | Some now -> now
          | None -> clock ()
        in
+       let* target_block = match target with
+         | None -> Ok None
+         | Some uuid -> (match load_target uuid with
+           | Some block ->
+             let block = match Model.read_block cache uuid with
+               | Some cached when block.is_asset && block.local_path = None ->
+                 { block with local_path = cached.local_path }
+               | _ -> block in
+             Ok (Some block)
+           | None -> Error ("asset_target_missing", "The attachment's target block no longer exists")) in
        let* local_path = Wire.graph_workflow_result "asset_import_failed" (prepare_file uuid local_path) in
        let asset_type = Api.normalize_asset_type asset_type in
        let completed = prepare_view () in
-       (match target with
-        | Some uuid when Model.read_block cache uuid = None ->
-          (match load_target uuid with
-           | Some block -> Model.upsert_blocks cache [ block ] now
-           | None -> ())
-        | _ -> ());
+       let insert_after = List.assoc_opt "insertAfterTarget" fields = Some (`Bool true) in
        let image = List.mem asset_type ["png"; "jpg"; "jpeg"; "gif"; "webp"; "heic"; "heif"; "avif"] in
-       let uuid = match Option.bind target (Model.read_block cache) with
-         | Some block when image &&
+       let uuid = match target_block with
+         | Some block when (image || insert_after) &&
              ((block.is_asset && block.local_path = Some local_path)
               || (String_kit.is_blank block.title && not block.is_asset && block.tags = []
                 && block.status = None && block.priority = None && block.display_type = None
@@ -593,7 +601,14 @@ let add_asset ?(prepare_file = (fun _ path -> Ok path)) ?(can_replace_target = f
                 && not (List.exists (fun (child : Model.block) -> child.parent_id = Some block.uuid)
                   (Model.all_blocks cache)))) -> block.uuid
          | _ -> uuid in
-       Model.cache_local_asset cache uuid title asset_type asset_size
+       let* sibling_order = match target_block with
+         | Some block when insert_after && block.uuid <> uuid ->
+           let* previous = Wire.graph_workflow_result "invalid_params" (Wire.optional_string fields "afterAssetUuid") in
+           let* order = Wire.graph_workflow_result "asset_projection_failed" (order_after_target block previous) in
+           Ok (Some order)
+         | _ -> Ok None in
+       Option.iter (fun block -> Model.upsert_blocks cache [block] now) target_block;
+       Model.cache_local_asset ?sibling_order cache uuid title asset_type asset_size
          checksum local_path now target;
        let cache_transcript submitted = match transcript with
          | None -> ()
@@ -604,7 +619,10 @@ let add_asset ?(prepare_file = (fun _ path -> Ok path)) ?(can_replace_target = f
         | Some stage, Some block ->
           let* operation =
             Wire.graph_workflow_result "asset_projection_failed"
-              (prepare_operation block)
+              (let order = match target_block with
+                 | Some target when target.uuid = uuid -> target.order
+                 | _ -> sibling_order in
+               prepare_operation order block)
           in
           let operation = match operation.Ops.intent with
             | Ops.Create_asset asset ->

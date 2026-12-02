@@ -377,6 +377,11 @@ let outliner_context (session : Types.session) =
       (base_outliner_context session)
       ((Types.state session).related_blocks @ references)
 
+let asset_page_context session page_id =
+  match page_outliner_context session page_id with
+  | Some context -> context
+  | None -> outliner_context session
+
 let project_outliner_operations (context : Outliner.outliner_context)
     operations =
   {

@@ -134,6 +134,9 @@ public struct LogseqRootView : View {
                 stageAsset: { payload in
                     try runtime.lgRuntime.applyHostUpdate(kind: "composer-asset", payload: payload)
                 },
+                saveOutlinerAsset: { payload in
+                    await runtime.store.addOutlinerAsset(payload)
+                },
                 openJournal: { day in
                     let json = await LogseqCore.callAsync(LogseqRPCRequest(method: "dispatch",
                         params: LogseqRPCParams(action: "ensureJournal", payload: String(day))))
@@ -516,9 +519,10 @@ public struct LogseqRootView : View {
         }
         await waitForLocalLaunchLoad()
         logStartupStage("app.local_launch.applied")
-        if let session = UserDefaults.standard.string(forKey: "logseq.uiSession") {
+        if let session = LGUISessionStore.load() {
             do {
                 try lgRuntime.applyHostUpdate(kind: "restore-ui-session", payload: session)
+                await lgRuntime.waitForQueuedPatches()
             } catch {
                 logger.error("Could not restore UI session: \(error)")
             }
@@ -638,8 +642,6 @@ public struct LogseqRootView : View {
     public func pauseLGApplication() {
         if isLGApplicationReady {
             initialWidgetURLAwaitingDelivery = nil
-        }
-        if didApplyLocalLaunchResult {
             do {
                 try lgRuntime.applyHostUpdate(kind: "save-ui-session", payload: "null")
             } catch {

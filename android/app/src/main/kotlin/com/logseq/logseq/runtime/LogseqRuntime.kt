@@ -36,6 +36,7 @@ import com.logseq.logseq.AndroidRuntimeLogSource
 import com.logseq.logseq.AndroidRuntimeLogs
 import org.json.JSONObject
 import com.logseq.logseq.AndroidAppEntryParser
+import java.io.File
 
 // Kotlin port of the former Dart app state: owns the LUI
 // backend, the JNI bridge, the effect drain, bootstrap/restore, graph
@@ -107,7 +108,7 @@ internal class LogseqRuntime(
                 // A provider token can also expire while the app is offline.
             }
         },
-        persistUISession = { encoded -> uiSession.edit().putString("session", encoded).apply() },
+        persistUISession = ::persistUISession,
     )
 
     val backend = LuiBackend(
@@ -743,7 +744,7 @@ internal class LogseqRuntime(
                 if (effect.text == "audio") {
                     presentAudioRecording(null)
                 } else {
-                    for (asset in assetImporter.import(effect.text)) {
+                    for (asset in assetImporter.importDraft(effect.text)) {
                         val payload = AndroidImportedAsset.fromMap(asset).payload()
                         hostUpdate("composer-asset", payload.toString())
                     }
@@ -1058,17 +1059,43 @@ internal class LogseqRuntime(
 
     // --- Attachments / audio ---
 
+    private suspend fun persistUISession(encoded: String) = withContext(Dispatchers.IO) {
+        val previous = uiSession.getString("session", null)?.let {
+            runCatching { attachmentPaths(JSONObject(it)) }.getOrDefault(emptySet())
+        }.orEmpty()
+        val retained = attachmentPaths(JSONObject(encoded))
+        check(uiSession.edit().putString("session", encoded).commit()) { "Could not save the UI session" }
+        for (path in previous - retained) {
+            val file = File(path)
+            if (file.parentFile == assetImporter.draftDirectory) file.delete()
+        }
+    }
+
+    private fun attachmentPaths(session: JSONObject): Set<String> = buildSet {
+        val assets = session.optJSONArray("assets") ?: return@buildSet
+        for (index in 0 until assets.length()) {
+            assets.optJSONObject(index)?.optString("localPath")?.let(::add)
+        }
+    }
+
     suspend fun presentAttachment(kind: String, targetBlockId: String?) {
         logRuntime("info", "ui", "Requesting $kind attachment")
         val assets = assetImporter.import(kind)
         logRuntime("info", "ui", "Imported ${assets.size} $kind attachment(s)")
-        for (asset in assets) {
-            addImportedAsset(AndroidImportedAsset.fromMap(asset), targetBlockId)
+        var previousAssetUuid: String? = null
+        for (imported in assets) {
+            val asset = AndroidImportedAsset.fromMap(imported)
+            addImportedAsset(asset, targetBlockId, previousAssetUuid)
+            previousAssetUuid = asset.uuid
         }
     }
 
-    private suspend fun addImportedAsset(asset: AndroidImportedAsset, targetBlockId: String?) {
-        val response = bridge.callCore(asset.coreRequest(targetBlockId))
+    private suspend fun addImportedAsset(
+        asset: AndroidImportedAsset,
+        targetBlockId: String?,
+        afterAssetUuid: String? = null,
+    ) {
+        val response = bridge.callCore(asset.coreRequest(targetBlockId, afterAssetUuid))
         asset.requireAccepted(response)
         logRuntime("info", "core", "Added attachment ${asset.title}")
         applyCoreResponse(response)

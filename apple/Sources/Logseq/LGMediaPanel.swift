@@ -81,7 +81,7 @@ struct LGMediaPanel: View {
     let initialService: LGAttachmentService
     let onPhotos: ([PhotosPickerItem]) -> Void
     let onCapture: (Data) -> Void
-    let onPhotoData: (Data, String) -> Void
+    let onPhotoData: (Data, String, String?) async throws -> String?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.logseqDarkTheme) private var darkTheme
@@ -91,6 +91,7 @@ struct LGMediaPanel: View {
     @State private var importError: String?
     @State private var selectedPhotos: [PHPickerResult] = []
     @State private var importedPhotoIDs: Set<String> = []
+    @State private var lastImportedAssetUuid: String?
     @State private var isImporting = false
 
     private var isDark: Bool { colorScheme == .dark }
@@ -101,7 +102,7 @@ struct LGMediaPanel: View {
     init(initialService: LGAttachmentService,
          onPhotos: @escaping ([PhotosPickerItem]) -> Void,
          onCapture: @escaping (Data) -> Void,
-         onPhotoData: @escaping (Data, String) -> Void) {
+         onPhotoData: @escaping (Data, String, String?) async throws -> String?) {
         self.initialService = initialService
         self.onPhotos = onPhotos
         self.onCapture = onCapture
@@ -209,7 +210,7 @@ struct LGMediaPanel: View {
             for photo in photos {
                 do {
                     let (data, fileExtension) = try await loadEmbeddedPhoto(photo)
-                    onPhotoData(data, fileExtension)
+                    lastImportedAssetUuid = try await onPhotoData(data, fileExtension, lastImportedAssetUuid)
                     if let id = photo.assetIdentifier { importedPhotoIDs.insert(id) }
                     selectedPhotos.removeAll { $0.assetIdentifier == photo.assetIdentifier }
                 } catch {
