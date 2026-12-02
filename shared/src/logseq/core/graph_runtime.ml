@@ -240,6 +240,7 @@ let rebase_operation runtime server_t projected operation =
          Ops.save runtime.path { operation with state = Ops.Conflicted message };
          Ops.Conflicted message
        | Ok tx ->
+         let tx = Journal_sync.pending_tx !projected tx in
          projected := Journal_sync.replay !projected operation.operation_id
                         (Ops.outliner_op operation.intent) tx;
          if operation.base_t <> server_t then
@@ -554,13 +555,14 @@ let prepare_sync_batch runtime operations =
       else Ok ()
     in
     let* tx = stored_transaction runtime before operation in
-    let items = Dev_sync.Sync_apply.normalize_tx_data_for_rebase (Dev_sync.Transit_codec.of_string tx) in
+    let tx = Journal_sync.pending_tx before tx in
+    let items = Dev_sync.Sync_apply.normalize_tx_data_for_rebase tx in
     Hashtbl.iter (fun uuid value -> Hashtbl.replace created uuid value)
       (Dev_sync.Sync_replay.tx_self_created items);
     if Dev_sync.Sync_replay.pending_tx_unresolvable (Ds.conn_db runtime.conn) ~created items then
       Error "pending transaction is waiting for confirmed dependencies"
     else
-      let* wire = Journal_sync.encode runtime.encrypt_title tx in
+      let* wire = Journal_sync.encode runtime.encrypt_title items in
       Ok (tx, (Ops.outliner_op operation.intent, wire))
   in
   let rec loop before reversed = function

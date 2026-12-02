@@ -173,6 +173,38 @@ let overlay_replays_stored_datoms_and_survives_restart () =
     check (List.exists (fun (op : Ops.pending_operation) -> op.operation_id = "local")
              (Mobile.pending_operations host)))
 
+let offline_edit_preserves_newer_remote_activity () =
+  with_graph ~child_title:"Old" (fun dir _ host _ ->
+    ok (Mobile.stage host
+          { Ops.operation_id = "local"; base_t = 42; state = Ops.Queued;
+            intent = Ops.Save_title { uuid = child; expected_title = "Old"; title = "Mine" } });
+    let read db attr =
+      Pending_projection.one_value db (Pending_projection.lookup child) attr in
+    let projected () = Option.get (Mobile.projected_db host) in
+    let edited_at = Option.get (Graph_read.int_value (read (projected ()) "block/updated-at")) in
+    let remote_at = Int64.of_int (edited_at + 1) in
+    ok (Mobile.apply_sync_event host
+          (message 43 [ row 43 [ add (lookup child) "block/order" (V.String "a2");
+                                add (lookup child) "block/updated-at" (V.Int64 remote_at) ] ]));
+    let check_projection () =
+      let db = projected () in
+      check_eq (title db child) (Some "Mine");
+      check_eq (read db "block/order") (Some (Ds.String "a2"));
+      check_eq (read db "block/updated-at") (Some (Ds.Int64 remote_at)) in
+    check_projection ();
+    ok (Mobile.open_graph host (open_payload dir false));
+    check_projection ();
+    let pending = List.find (fun (op : Ops.pending_operation) -> op.operation_id = "local")
+        (Mobile.pending_operations host) in
+    let _, wire = ok (Mobile.prepare_sync host pending) in
+    let open Dev_sync.Wire in
+    let items = Dev_sync.Sync_apply.normalize_tx_data_for_rebase (Dev_sync.Transit_codec.of_string wire) in
+    check (List.mem (Array [Keyword "db/add"; Array [Keyword "block/uuid"; Uuid child];
+                           Keyword "block/title"; String "Mine"]) items);
+    check (not (List.exists (function
+      | Array (_ :: _ :: Keyword "block/updated-at" :: _) -> true
+      | _ -> false) items)))
+
 let own_ack_keeps_server_corrections_and_only_confirms_named_tx () =
   with_graph (fun _ path host opened ->
     save host "first" "Old" "Mine";
@@ -323,6 +355,7 @@ let cases =
     case "outliner edits preserve creation time and sync edit time"
       outliner_edits_keep_creation_time_and_sync_edit_time;
     case "stored overlay survives remote writes and restart" overlay_replays_stored_datoms_and_survives_restart;
+    case "offline edit preserves newer remote activity" offline_edit_preserves_newer_remote_activity;
     case "ACK applies corrections and confirms only named tx" own_ack_keeps_server_corrections_and_only_confirms_named_tx;
     case "malformed journal is atomic" malformed_journal_does_not_advance_or_partially_commit;
     case "missing ref does not consume journal" missing_journal_ref_fails_without_consuming_the_row;

@@ -109,18 +109,44 @@ let capture_report ?creator report =
 let capture ?creator db tx =
   capture_report ?creator (Ds.with_tx (Dev.Sync_replay.display_db_from_server db) tx)
 
+let pending_tx db tx =
+  let reconcile items =
+    let newer = Hashtbl.create 4 in
+    let timestamp value = Graph_read.int_value (Some (Dev.Ds_wire.value_of_transit value)) in
+    List.iter (function
+      | Wire.Array (Wire.Keyword "db/add" :: (Wire.Array [Wire.Keyword "block/uuid"; Wire.Uuid uuid] as entity)
+                    :: Wire.Keyword "block/updated-at" :: value :: _) ->
+        let current = Option.bind (Ds.entid db "block/uuid" (Ds.Uuid uuid))
+            (fun eid -> Graph_read.int_value (Graph_read.value db eid "block/updated-at")) in
+        (match current, timestamp value with
+         | Some current, Some written when current >= written -> Hashtbl.replace newer entity current
+         | _ -> ())
+      | _ -> ()) items;
+    (* Preserve the recorded edit time on disk. Suppress stale writes and their
+       paired retractions against the current base for both replay and upload. *)
+    if Hashtbl.length newer = 0 then items
+    else List.filter (function
+      | Wire.Array (Wire.Keyword ("db/add" | "db/retract") :: entity :: Wire.Keyword "block/updated-at" :: value :: _) ->
+        (match Hashtbl.find_opt newer entity, timestamp value with
+         | Some current, Some written -> written > current
+         | _ -> true)
+      | _ -> true) items
+  in
+  match Dev.Transit_codec.of_string tx with
+  | Wire.Array items -> Wire.Array (reconcile items)
+  | Wire.List items -> Wire.List (reconcile items)
+  | tx -> tx
+
 let replay db operation_id outliner_op tx =
   let conn = Ds.conn_from_db (Dev.Sync_replay.display_db_from_server db) in
   let entry =
-    { Dev.Sync_client_op.tx_id = operation_id; tx = Dev.Transit_codec.of_string tx;
-      outliner_op = Some outliner_op }
+    { Dev.Sync_client_op.tx_id = operation_id; tx; outliner_op = Some outliner_op }
   in
   Dev.Sync_replay.replay_pending_entry "mobile" conn entry;
   Ds.conn_db conn
 
-let encode encrypt tx =
+let encode encrypt items =
   try
-    let items = Dev.Sync_apply.normalize_tx_data_for_rebase (Dev.Transit_codec.of_string tx) in
     Result.map (fun items -> Dev.Transit_codec.to_string (Wire.Array items))
       (map_protected encrypt items)
   with error -> Error (Printexc.to_string error)
