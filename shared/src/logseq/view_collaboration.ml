@@ -343,7 +343,7 @@ let notification_menu ~android source send =
     ];
   ]
 
-let notification_screen ~bottom_spacing source send =
+let notification_screen (context : Lui_ui.ui_context) ~bottom_spacing source send =
   let items = Signal.map Model.notification_items source in
   let current = Signal.sample source in
   let show_error = Signal.map (fun (current : Model.logseq_model) -> current.push_error) source in
@@ -358,7 +358,7 @@ let notification_screen ~bottom_spacing source send =
   let list_scope = Signal.map2 (fun (current : Model.logseq_model) items ->
     let graph = Option.value ~default:"local" current.selected_graph_id in
     [Printf.sprintf "notifications:%s:%b:%b" graph current.notifications_recent_only (items = [])]) source items in
-  View_base.with_reading_insets
+  let content = View_base.with_reading_insets
     (box ~grow:1.0 [keyed ~source:list_scope ~key:Fun.id ~cmp:String.compare ~mount:(fun scope ->
       let list = View_base.with_selected_signal visible
       (virtual_list ~grow:1.0 ~gap:0 ~style_class:"retained-pane"
@@ -425,4 +425,11 @@ let notification_screen ~bottom_spacing source send =
               ]])) ();
         box ~height:bottom_spacing [];
       ]) in
-      overlay ~grow:1.0 ~alignment:`center [list; if_ ~test:show_empty empty_state])])
+      overlay ~grow:1.0 ~alignment:`center [list; if_ ~test:show_empty empty_state])]) in
+  match Lui_ui.profile context with
+  | { profile_os = IOS; profile_host = SwiftUIHost } ->
+    (* On iOS 18.1 the inset container can intercept touches even when
+       the list inside it is hidden. Gate the whole pane at the stack boundary. *)
+    View_base.with_selected_signal visible
+      (box ~grow:1.0 ~style_class:"retained-pane" [content])
+  | _ -> content
