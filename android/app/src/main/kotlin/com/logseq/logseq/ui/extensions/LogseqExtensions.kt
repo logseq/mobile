@@ -31,17 +31,22 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.IntState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalFocusManager
@@ -100,6 +105,8 @@ private const val SEARCH_FINGERPRINT =
         "5:title:string:required:none,9:presented:bool:required:none|events:" +
         "13:query-changed[5:query:string:required],4:back[5:count:int:required]," +
         "7:dismiss[],7:present[]"
+
+private val LocalBottomChromeHeight = staticCompositionLocalOf<IntState?> { null }
 
 fun logseqExtensionRegistry(
     onOpenImage: ((String, String) -> Unit)? = null,
@@ -329,6 +336,15 @@ fun logseqExtensionRegistry(
         builder = { AuthInput(string("kind") ?: "text") { Children() } },
     )
     registerTweak(
+        "android-result-page-inset",
+        "lui-tweak-v1|25:android-result-page-inset|profiles:android/kotlin|properties:",
+        properties = emptyList(),
+    ) {
+        // Full-page results own a bounded scroll viewport. Keep its last row above the overlay.
+        val bottomInset = with(LocalDensity.current) { (LocalBottomChromeHeight.current?.intValue ?: 0).toDp() }
+        Box(Modifier.fillMaxSize().padding(bottom = bottomInset)) { Children() }
+    }
+    registerTweak(
         "native-adaptive-insets",
         "lui-tweak-v1|22:native-adaptive-insets|profiles:android/kotlin,ios/swiftui|properties:10:breakpoint:int:required:none,10:wide-inset:int:required:none",
         properties = listOf(
@@ -439,10 +455,14 @@ private fun NavigationBoundary(context: LuiExtensionContext) {
                 // intrinsic measurements unsupported by subcomposed LUI layouts.
                 // Editor chrome needs an opaque container because autocomplete rows are
                 // translucent; otherwise journal text bleeds through above the IME.
+                val chromeHeight = remember { mutableIntStateOf(0) }
                 Box(Modifier.fillMaxSize()) {
-                    Column(Modifier.fillMaxSize()) { NavigationContent(context, childIds[0], dismissesComposer) }
+                    CompositionLocalProvider(LocalBottomChromeHeight provides chromeHeight) {
+                        Column(Modifier.fillMaxSize()) { NavigationContent(context, childIds[0], dismissesComposer) }
+                    }
                     val chromeModifier = Modifier
                         .align(Alignment.BottomCenter)
+                        .onSizeChanged { chromeHeight.intValue = it.height }
                         .wrapContentHeight(unbounded = true)
                     Box(
                         if (context.flag("bottom-occupies-layout-space")) {
