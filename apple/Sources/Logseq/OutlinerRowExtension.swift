@@ -109,8 +109,8 @@ struct OutlinerRowPayload: Decodable, Equatable {
 @MainActor final class OutlinerBlockInteractions: NSObject, UIContextMenuInteractionDelegate, UIDragInteractionDelegate, UIDropInteractionDelegate {
     struct DropTarget {
         let id: String
-        let depth: Int
-        let showPlacement: (OutlinerDropPlacement?) -> Void
+        let richRowInset: CGFloat
+        let showPlacement: (OutlinerDropDestination?) -> Void
         let drop: (OutlinerDropPlacement) -> Void
     }
 
@@ -190,23 +190,25 @@ struct OutlinerRowPayload: Decodable, Equatable {
         origin(for: session) != nil
     }
 
-    private func placement(for interaction: UIDropInteraction, session: any UIDropSession) -> OutlinerDropPlacement? {
+    private func destination(for interaction: UIDropInteraction, session: any UIDropSession) -> OutlinerDropDestination? {
         guard let origin = origin(for: session), let target = configuration?.dropTarget,
               let view = interaction.view, let window = view.window else { return nil }
         let point = session.location(in: view)
-        return OutlinerDropZone.placement(startX: origin.x, dropX: session.location(in: window).x,
-            rowX: point.x, rowY: point.y, rowHeight: view.bounds.height, depth: target.depth)
+        let inset = (view as? OutlinerTextRowView)?.leadingInset ?? target.richRowInset
+        let placement = OutlinerDropZone.placement(startX: origin.x, dropX: session.location(in: window).x,
+            rowX: point.x, rowY: point.y, rowHeight: view.bounds.height, leadingInset: inset)
+        return OutlinerDropDestination(placement: placement, leadingInset: inset)
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: any UIDropSession) -> UIDropProposal {
-        let placement = placement(for: interaction, session: session)
-        configuration?.dropTarget?.showPlacement(placement)
-        return UIDropProposal(operation: placement == nil ? .cancel : .move)
+        let destination = destination(for: interaction, session: session)
+        configuration?.dropTarget?.showPlacement(destination)
+        return UIDropProposal(operation: destination == nil ? .cancel : .move)
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, performDrop session: any UIDropSession) {
-        guard let placement = placement(for: interaction, session: session) else { return }
-        configuration?.dropTarget?.drop(placement)
+        guard let destination = destination(for: interaction, session: session) else { return }
+        configuration?.dropTarget?.drop(destination.placement)
         configuration?.dropTarget?.showPlacement(nil)
     }
 
@@ -244,7 +246,8 @@ private struct OutlinerHostedBlockRow<Content: View>: UIViewControllerRepresenta
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiViewController: UIHostingController<AnyView>, context: Context) -> CGSize? {
         guard let width = proposal.width else { return nil }
-        return uiViewController.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
+        let measured = uiViewController.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: width, height: measured.height)
     }
 
     private var hostedContent: AnyView {
@@ -312,8 +315,11 @@ private struct OutlinerHostedBlockRow<Content: View>: UIViewControllerRepresenta
     let context: LUIAppleExtensionViewContext
     let row: OutlinerRowPayload
     let playback: LGYouTubePlaybackState
-    @State private var dropPlacement: OutlinerDropPlacement?
     @State private var titleWidth: CGFloat = 0
+    #if os(iOS)
+    @State private var dropDestination: OutlinerDropDestination?
+    @State private var cappedRichRowInset: CGFloat?
+    #endif
     @Environment(\.luiSemanticColors) private var semanticColors
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.logseqDarkTheme) private var darkTheme
@@ -366,7 +372,7 @@ private struct OutlinerHostedBlockRow<Content: View>: UIViewControllerRepresenta
                 }
             if row.allowsDrag != false {
                 selectable
-                .overlay { OutlinerDropIndicator(placement: dropPlacement, depth: row.depth) }
+                .overlay { OutlinerDropIndicator(destination: dropDestination) }
             } else {
                 selectable
             }
@@ -409,8 +415,8 @@ private struct OutlinerHostedBlockRow<Content: View>: UIViewControllerRepresenta
     #if os(iOS)
     private var blockInteractions: OutlinerBlockInteractions.Configuration {
         let dropTarget: OutlinerBlockInteractions.DropTarget? = context.isUserInteractionEnabled && row.allowsDrag != false
-            ? .init(id: row.uuid, depth: row.depth,
-                showPlacement: { dropPlacement = $0 },
+            ? .init(id: row.uuid, richRowInset: cappedRichRowInset ?? preferredIndent,
+                showPlacement: { dropDestination = $0 },
                 drop: { emit("drop", extra: ["placement": .string($0.eventValue)]) })
             : nil
         return .init(
@@ -522,9 +528,21 @@ private struct OutlinerHostedBlockRow<Content: View>: UIViewControllerRepresenta
     }
     #endif
 
+    private var preferredIndent: CGFloat {
+        CGFloat(max(0, row.depth)) * OutlinerLayoutMetrics.indentation
+    }
+
     private var swiftUIContent: some View {
         HStack(alignment: .top, spacing: 0) {
-            Color.clear.frame(width: CGFloat(max(0, row.depth)) * 22, height: 1)
+            Color.clear
+                .frame(minWidth: 0, maxWidth: preferredIndent)
+                .frame(height: 1)
+                #if os(iOS)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                    let capped = width < preferredIndent ? width : nil
+                    if cappedRichRowInset != capped { cappedRichRowInset = capped }
+                }
+                #endif
             let bullet = Group {
                 if row.journalBullet {
                     IconImage(name: row.collapsed && row.hasChildren ? "outliner_bullet_closed" : "outliner_bullet", size: 24).frame(height: 24)
@@ -658,7 +676,8 @@ private struct OutlinerHostedBlockRow<Content: View>: UIViewControllerRepresenta
                         .accessibilityIdentifier("outliner.sync-failed." + row.uuid)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .clipped()
             #if os(iOS)
             .background(OutlinerScrollAnchorMarker(blockID: row.uuid, anchorID: row.scrollAnchorID ?? row.uuid))
             #endif
@@ -666,6 +685,7 @@ private struct OutlinerHostedBlockRow<Content: View>: UIViewControllerRepresenta
                 let hitSize = OutlinerLayoutMetrics.disclosureHitSize
                 let hitWidth = hitSize + row.disclosureGutter
                 Color.clear.frame(width: hitWidth, height: OutlinerLayoutMetrics.titleLineHeight)
+                    .layoutPriority(1)
                     .overlay(alignment: .topTrailing) {
                         Button { emit("collapse") } label: {
                             HStack(spacing: 0) {
@@ -684,6 +704,7 @@ private struct OutlinerHostedBlockRow<Content: View>: UIViewControllerRepresenta
                     }
             }
         }
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .font(.body)
         .padding(.vertical, OutlinerLayoutMetrics.rowVerticalPadding)
         .background { OutlinerIndentGuides(row: row) }

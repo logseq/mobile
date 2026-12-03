@@ -14,6 +14,11 @@ enum OutlinerDropPlacement: Equatable {
     }
 }
 
+struct OutlinerDropDestination: Equatable {
+    let placement: OutlinerDropPlacement
+    let leadingInset: CGFloat
+}
+
 enum OutlinerDropZone {
     static func placement(
         startX: CGFloat,
@@ -21,12 +26,12 @@ enum OutlinerDropZone {
         rowX: CGFloat,
         rowY: CGFloat,
         rowHeight: CGFloat,
-        depth: Int = 0
+        leadingInset: CGFloat = 0
     ) -> OutlinerDropPlacement {
         let topZone = min(16, max(rowHeight, 1) * 0.25)
         if rowY < topZone { return .before }
         let indent: CGFloat = 22
-        let childX = CGFloat(max(0, depth) + 1) * indent
+        let childX = leadingInset + indent
         if dropX - startX >= indent && rowX >= childX { return .inside }
         return .after
     }

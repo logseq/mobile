@@ -147,6 +147,8 @@ struct OutlinerTextRow: UIViewRepresentable {
         blockInteractions?.configuration = configuration
     }
 
+    var leadingInset: CGFloat { bullet.frame.minX }
+
     private var resolvedLinkColor: UIColor?
 
     func update(_ row: OutlinerRowPayload, semanticColors: [String: Color] = [:], linkColor: Color? = nil,
@@ -292,13 +294,14 @@ struct OutlinerTextRow: UIViewRepresentable {
 
     private func layout(width: CGFloat, apply: Bool) -> CGFloat {
         guard let row else { return 0 }
-        let inset = CGFloat(max(0, row.depth)) * 22
         let statusWidth: CGFloat = row.status == nil ? 0 : OutlinerLayoutMetrics.statusIconSize + OutlinerLayoutMetrics.statusContentSpacing
         let disclosureSize = OutlinerLayoutMetrics.disclosureHitSize
         let trailing = row.hasChildren ? disclosureSize + row.disclosureGutter : 0
         let priorityWidth: CGFloat = row.priority == nil ? 0 : 25
         let iconLeading: CGFloat = row.status != nil ? OutlinerLayoutMetrics.statusLeading : (row.priority != nil ? 20 : 26)
-        let leading = inset + iconLeading + statusWidth + priorityWidth
+        let controlsWidth = iconLeading + statusWidth + priorityWidth
+        let inset = min(CGFloat(max(0, row.depth)) * 22, max(0, width - trailing - controlsWidth - 44))
+        let leading = inset + controlsWidth
         let bodyWidth = max(1, width - leading - trailing)
         let titleHeight = OutlinerNativeTextMeasurement.size(text: title.attributedText?.string ?? "",
             font: title.font, width: bodyWidth, verticalInset: title.verticalInset,
@@ -317,9 +320,13 @@ struct OutlinerTextRow: UIViewRepresentable {
             height += 2
             var x = leading
             for button in tags {
-                let size = button.sizeThatFits(CGSize(width: bodyWidth, height: 22))
-                if apply { button.frame = CGRect(x: x, y: height, width: size.width, height: 22) }
-                x += size.width + 6
+                let tagWidth = min(bodyWidth, button.sizeThatFits(CGSize(width: bodyWidth, height: 22)).width)
+                if x > leading && x + tagWidth > leading + bodyWidth {
+                    x = leading
+                    height += 24
+                }
+                if apply { button.frame = CGRect(x: x, y: height, width: tagWidth, height: 22) }
+                x += tagWidth + 6
             }
             height += 22
         }

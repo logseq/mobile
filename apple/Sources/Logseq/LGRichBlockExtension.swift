@@ -43,15 +43,15 @@ final class LGYouTubePlaybackState {
 }
 
 struct OutlinerDropIndicator: View {
-    let placement: OutlinerDropPlacement?
-    let depth: Int
+    let destination: OutlinerDropDestination?
 
     var body: some View {
         Canvas { context, size in
-            guard let placement else { return }
-            let parentX = min(size.width, CGFloat(max(0, depth)) * 22 + 12)
+            guard let destination else { return }
+            let placement = destination.placement
+            let parentX = min(size.width, destination.leadingInset + OutlinerLayoutMetrics.rootBulletCenterX)
             let y: CGFloat = placement == .before ? 1 : max(1, size.height - 1)
-            let x = placement == .inside ? min(size.width, parentX + 22) : parentX
+            let x = placement == .inside ? min(size.width, parentX + OutlinerLayoutMetrics.indentation) : parentX
             var line = Path()
             if placement == .inside {
                 line.move(to: CGPoint(x: parentX, y: max(1, y - 12)))
@@ -291,12 +291,13 @@ struct LGAssetPreview: View {
                     .accessibilityLabel(selectionLabel.map(Text.init(verbatim:)) ?? Text("Preview image"))
                     .accessibilityIdentifier("image.open." + uuid)
                 } else if let downloadError {
-                    LGInlineImage.placeholder(size: imageDimensions?.previewSize) {
+                    LGInlineImage.placeholder(size: imageDimensions?.previewSize, fitsContent: true) {
                         Button {
                             guard allowsInteraction() else { return }
                             if let selectBlock { selectBlock() } else { retry += 1 }
                         } label: {
                             SwiftUI.Label("Retry image", systemImage: "arrow.clockwise")
+                                .multilineTextAlignment(.center)
                         }
                         .accessibilityLabel(selectionLabel.map(Text.init(verbatim:)) ?? Text("Retry image"))
                         .accessibilityHint(downloadError)
