@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -25,6 +26,7 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -214,6 +216,43 @@ class AndroidQueryResultViewsTest {
 
     @Test fun tableVirtualizesLargeResultsAndEditsDistantCells() = assertVirtualResults("table")
     @Test fun galleryVirtualizesLargeResultsAndRestoresEarlierCards() = assertVirtualResults("gallery")
+
+    @Test fun tagPageTableLastRowsCanBeTappedAboveBottomToolbar() {
+        mount { result ->
+            val query = result.getJSONArray("outlinerRows").getJSONObject(0)
+                .getJSONObject("block").getJSONObject("query")
+            val table = query.getJSONArray("views").getJSONObject(1)
+            val rowTemplate = table.getJSONArray("rows").getJSONObject(0).toString()
+            val rows = JSONArray()
+            repeat(24) { index ->
+                val row = JSONObject(rowTemplate)
+                val title = "Tagged result $index"
+                row.getJSONObject("block").put("uuid", "tag-row-$index").put("title", title)
+                row.getJSONArray("properties").getJSONObject(0).put("text", title)
+                rows.put(row)
+            }
+            table.put("rowsDeferred", true).put("rowCount", rows.length()).put("rowOffset", 0).put("rows", rows)
+            result.put("selectedPage", JSONObject().put("uuid", "collection").put("title", "Collection"))
+            result.put("selectedPageIsTag", true)
+            result.put("resultViews", JSONObject().put("ownerUuid", "collection")
+                .put("featureType", "class-objects").put("views", JSONArray().put(table)))
+        }
+
+        val toolbar = ui.onNodeWithTag("row.bottom.capture").assertIsDisplayed()
+        val viewport = ui.onNodeWithTag("view.table.viewport.table").assertIsDisplayed()
+        val toolbarTop = toolbar.getUnclippedBoundsInRoot().top
+        assertTrue("The table viewport must end above the bottom toolbar",
+            viewport.getUnclippedBoundsInRoot().bottom <= toolbarTop)
+        repeat(4) { viewport.performTouchInput { swipeUp() } }
+        for (index in 22..23) {
+            val cell = ui.onNodeWithTag("view.cell.table.tag-row-$index.block/title").assertIsDisplayed()
+            assertTrue("Row $index must fit above the bottom toolbar at the end of the table",
+                cell.getUnclippedBoundsInRoot().bottom <= toolbarTop)
+            cell.performTouchInput { click() }
+            ui.onNodeWithTag("view.edit.value.table").assertIsDisplayed()
+            ui.onNodeWithTag("view.edit.cancel.table").performClick()
+        }
+    }
 
     @Test fun allViewSelectorAlignsLeadingAndKeepsAdaptiveWidth() {
         mount { result ->

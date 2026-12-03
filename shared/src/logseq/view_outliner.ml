@@ -1098,9 +1098,18 @@ let page_title_inset context =
   if Lui_ui.host context = KotlinHost then outliner_entry_inset + android_bullet_center_inset
   else 16
 
+let with_result_page_inset content =
+  custom (fun context parent ->
+    if Lui_ui.host context = KotlinHost then begin
+      let tweak = Lui_ui.platform_tweak context "android-result-page-inset" in
+      ignore (mount context ~parent:tweak content);
+      attach context parent tweak;
+      tweak
+    end else mount context ?parent content)
+
 let with_result_page ?(root = false) context model_source send fallback : t =
   reactive (fun full_page -> if not full_page then fallback else
-    column ~grow:1.0 ~gap:0 ~cross:`stretch ~accessibility_identifier:"page.results" [
+    with_result_page_inset (column ~grow:1.0 ~gap:0 ~cross:`stretch ~accessibility_identifier:"page.results" [
       box ~height:16 [];
       if_ ~test:(reactive View_base.active_node_has_breadcrumbs_ model_source)
         (node_breadcrumbs model_source send);
@@ -1117,7 +1126,7 @@ let with_result_page ?(root = false) context model_source send fallback : t =
       box ~grow:1.0 ~padding_horizontal:16 ~padding_vertical:8 [
         View_query.collection ~fill_height:true ~render_block:(render_result_block context model_source)
           model_source (Signal.map View_base.active_node_result_views model_source) send];
-    ])
+    ]))
     (Signal.map (fun current ->
       (View_base.current_content_is_tag_ current || View_base.current_content_is_property_ current)
       && View_base.page_content_ready_ current && View_base.active_node_result_views current <> "") model_source)
