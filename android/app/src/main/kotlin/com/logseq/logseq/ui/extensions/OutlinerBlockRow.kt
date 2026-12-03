@@ -350,8 +350,7 @@ private fun OutlinerBlockRow(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth()
-                        .padding(end = if (row.hasChildren) 24.dp else 0.dp)
-                        .clipToBounds(),
+                        .padding(end = if (row.hasChildren) 24.dp else 0.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
                     if (row.depth > 0) {
@@ -470,7 +469,7 @@ private fun OutlinerBlockRow(
                     }
                     if (!row.hasCustomContent && row.tags.isEmpty()) {
                         OutlinerRowRichBody(
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).clipToBounds(),
                             context = context,
                             row = row,
                             resolveAssetPath = resolveAssetPath,
@@ -482,7 +481,7 @@ private fun OutlinerBlockRow(
                             onMenuHold = { menuHeld = it },
                         )
                     } else {
-                        Column(Modifier.weight(1f)) {
+                        Column(Modifier.weight(1f).clipToBounds()) {
                             if (row.hasCustomContent) {
                                 context.Children()
                             } else {

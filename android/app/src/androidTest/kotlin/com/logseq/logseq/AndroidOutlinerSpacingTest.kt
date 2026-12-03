@@ -454,8 +454,19 @@ class AndroidOutlinerSpacingTest {
         render()
         val zoom = ui.onNodeWithTag("button.outliner.zoom.parent.Parent note")
         zoom.assertIsDisplayed().assertTouchWidthIsEqualTo(48.dp).assertTouchHeightIsEqualTo(48.dp)
+        val bullet = zoom.getUnclippedBoundsInRoot()
+        val journal = ui.onNodeWithTag("list.outliner")
+        val viewport = journal.getUnclippedBoundsInRoot()
         ui.runOnIdle { events.clear() }
-        zoom.performTouchInput { click(center) }
-        ui.runOnIdle { assertEquals(1, events.filterIsInstance<LuiEvent.Press>().size) }
+        journal.performTouchInput {
+            click(Offset(
+                (bullet.left - viewport.left - 4.dp).toPx(),
+                ((bullet.top + bullet.bottom) / 2 - viewport.top).toPx(),
+            ))
+        }
+        ui.runOnIdle {
+            assertEquals(listOf("parent"), events.filterIsInstance<LuiEvent.Extension>()
+                .filter { it.name == "open-node" }.map { it.values["uuid"] })
+        }
     }
 }

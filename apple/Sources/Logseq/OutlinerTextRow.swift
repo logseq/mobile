@@ -147,6 +147,8 @@ struct OutlinerTextRow: UIViewRepresentable {
         blockInteractions?.configuration = configuration
     }
 
+    var leadingInset: CGFloat { bullet.frame.minX }
+
     private var resolvedLinkColor: UIColor?
 
     func update(_ row: OutlinerRowPayload, semanticColors: [String: Color] = [:], linkColor: Color? = nil,

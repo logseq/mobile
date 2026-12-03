@@ -127,11 +127,16 @@ private final class LGInlineImageThumbnailCache: @unchecked Sendable {
 struct LGInlineImage: View {
     private struct PreviewLayout: Layout {
         let size: CGSize
+        var fitsContent = false
 
         func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
             // The outliner proposes the width left after indentation and row controls.
             let width = min(proposal.width ?? size.width, size.width)
-            return CGSize(width: width, height: size.height * (width / size.width))
+            let previewHeight = size.height * (width / size.width)
+            let contentHeight = fitsContent
+                ? subviews.first?.sizeThatFits(ProposedViewSize(width: width, height: nil)).height ?? 0
+                : 0
+            return CGSize(width: width, height: max(previewHeight, contentHeight))
         }
 
         func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
@@ -193,13 +198,16 @@ struct LGInlineImage: View {
         }
     }
 
-    static func placeholder<Content: View>(size: CGSize?, @ViewBuilder content: () -> Content) -> some View {
+    static func placeholder<Content: View>(size: CGSize?, fitsContent: Bool = false,
+                                           @ViewBuilder content: () -> Content) -> some View {
         Group {
             if let size {
-                PreviewLayout(size: size) { content() }
+                PreviewLayout(size: size, fitsContent: fitsContent) {
+                    content().frame(minHeight: fitsContent ? 44 : nil)
+                }
                     .background { RoundedRectangle(cornerRadius: 8).fill(.secondary.opacity(0.08)) }
             } else {
-                content().frame(height: 120)
+                content().frame(minHeight: 120)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
