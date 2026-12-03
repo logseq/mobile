@@ -244,7 +244,8 @@ private struct OutlinerHostedBlockRow<Content: View>: UIViewControllerRepresenta
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiViewController: UIHostingController<AnyView>, context: Context) -> CGSize? {
         guard let width = proposal.width else { return nil }
-        return uiViewController.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
+        let measured = uiViewController.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: width, height: measured.height)
     }
 
     private var hostedContent: AnyView {
@@ -524,7 +525,9 @@ private struct OutlinerHostedBlockRow<Content: View>: UIViewControllerRepresenta
 
     private var swiftUIContent: some View {
         HStack(alignment: .top, spacing: 0) {
-            Color.clear.frame(width: CGFloat(max(0, row.depth)) * 22, height: 1)
+            Color.clear
+                .frame(minWidth: 0, maxWidth: CGFloat(max(0, row.depth)) * 22)
+                .frame(height: 1)
             let bullet = Group {
                 if row.journalBullet {
                     IconImage(name: row.collapsed && row.hasChildren ? "outliner_bullet_closed" : "outliner_bullet", size: 24).frame(height: 24)
@@ -658,7 +661,8 @@ private struct OutlinerHostedBlockRow<Content: View>: UIViewControllerRepresenta
                         .accessibilityIdentifier("outliner.sync-failed." + row.uuid)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .clipped()
             #if os(iOS)
             .background(OutlinerScrollAnchorMarker(blockID: row.uuid, anchorID: row.scrollAnchorID ?? row.uuid))
             #endif
@@ -666,6 +670,7 @@ private struct OutlinerHostedBlockRow<Content: View>: UIViewControllerRepresenta
                 let hitSize = OutlinerLayoutMetrics.disclosureHitSize
                 let hitWidth = hitSize + row.disclosureGutter
                 Color.clear.frame(width: hitWidth, height: OutlinerLayoutMetrics.titleLineHeight)
+                    .layoutPriority(1)
                     .overlay(alignment: .topTrailing) {
                         Button { emit("collapse") } label: {
                             HStack(spacing: 0) {
@@ -684,6 +689,7 @@ private struct OutlinerHostedBlockRow<Content: View>: UIViewControllerRepresenta
                     }
             }
         }
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .font(.body)
         .padding(.vertical, OutlinerLayoutMetrics.rowVerticalPadding)
         .background { OutlinerIndentGuides(row: row) }

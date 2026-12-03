@@ -125,6 +125,21 @@ private final class LGInlineImageThumbnailCache: @unchecked Sendable {
 }
 
 struct LGInlineImage: View {
+    private struct PreviewLayout: Layout {
+        let size: CGSize
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            // The outliner proposes the width left after indentation and row controls.
+            let width = min(proposal.width ?? size.width, size.width)
+            return CGSize(width: width, height: size.height * (width / size.width))
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            subviews.first?.place(at: CGPoint(x: bounds.midX, y: bounds.midY),
+                                  anchor: .center, proposal: ProposedViewSize(bounds.size))
+        }
+    }
+
     let url: URL
     let dimensions: LGImageDimensions?
     @State private var thumbnail: CGImage?
@@ -140,14 +155,15 @@ struct LGInlineImage: View {
     var body: some View {
         let size = dimensions?.previewSize ?? LGInlineImageThumbnailCache.shared.previewSize(for: url)
         Group {
-            if let thumbnail {
-                let displaySize = size ?? LGImageDimensions(width: thumbnail.width, height: thumbnail.height).previewSize
-                Image(decorative: thumbnail, scale: 1)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: displaySize?.width, height: displaySize?.height)
-                    .clipShape(.rect(cornerRadius: 8))
-                    .frame(maxWidth: .infinity, alignment: .leading)
+            if let thumbnail,
+               let displaySize = size ?? LGImageDimensions(width: thumbnail.width, height: thumbnail.height).previewSize {
+                PreviewLayout(size: displaySize) {
+                    Image(decorative: thumbnail, scale: 1)
+                        .resizable()
+                        .scaledToFit()
+                        .clipShape(.rect(cornerRadius: 8))
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 Self.placeholder(size: size) { ProgressView() }
             }
@@ -178,14 +194,15 @@ struct LGInlineImage: View {
     }
 
     static func placeholder<Content: View>(size: CGSize?, @ViewBuilder content: () -> Content) -> some View {
-        content()
-            .frame(width: size?.width, height: size?.height ?? 120)
-            .background {
-                if size != nil {
-                    RoundedRectangle(cornerRadius: 8).fill(.secondary.opacity(0.08))
-                }
+        Group {
+            if let size {
+                PreviewLayout(size: size) { content() }
+                    .background { RoundedRectangle(cornerRadius: 8).fill(.secondary.opacity(0.08)) }
+            } else {
+                content().frame(height: 120)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 #endif

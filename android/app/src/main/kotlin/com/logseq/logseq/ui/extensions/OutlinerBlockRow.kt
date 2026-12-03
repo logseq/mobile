@@ -44,7 +44,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
@@ -322,6 +324,7 @@ private fun OutlinerBlockRow(
             val stroke = 1.dp.toPx()
             for (level in 0 until guideCount) {
                 val x = (12 + level * 22).dp.toPx()
+                if (x >= size.width) break
                 val top = if (level == bulletDepth) 17.5.dp.toPx() else 0f
                 if (size.height > top) {
                     drawLine(guideColor, Offset(x, top), Offset(x, size.height), strokeWidth = stroke)
@@ -337,165 +340,174 @@ private fun OutlinerBlockRow(
             markerInsetDp = markerInset,
             onToggleSelection = { currentContext.emit("toggle-selection", "uuid" to row.uuid) },
         ) {
-            Row(
+            Box(
                 modifier = Modifier.fillMaxWidth()
                     .then(
                         if (highlight == Color.Transparent) Modifier
                         else Modifier.background(highlight, RoundedCornerShape(8.dp)),
                     )
                     .padding(vertical = 2.dp),
-                verticalAlignment = Alignment.Top,
             ) {
-                if (row.depth > 0) {
-                    Spacer(Modifier.width((row.depth * 22).dp))
-                }
-                val zoomTarget = row.embedSourceUuid ?: row.uuid
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .semantics {
-                            testTag = "button.outliner.zoom.${row.uuid}.${row.title}"
-                            testTagsAsResourceId = true
-                            if (row.openLabel.isNotEmpty()) contentDescription = row.openLabel
-                        }
-                        .combinedClickable(
-                            role = Role.Button,
-                            onClick = {
-                                if (row.selectionMode) currentContext.emit("toggle-selection", "uuid" to row.uuid)
-                                else currentContext.emit("open-node", "uuid" to zoomTarget)
-                            },
-                            onLongClick = if (row.hasCustomContent) null else ({ menuOpen = true }),
-                        ),
-                    contentAlignment = Alignment.Center,
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(end = if (row.hasChildren) 24.dp else 0.dp)
+                        .clipToBounds(),
+                    verticalAlignment = Alignment.Top,
                 ) {
-                    when {
-                        row.listNumber != null -> Text(
-                            text = "${row.listNumber}.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        row.nodeIconJson != null -> NodeIcon(row.nodeIconJson, size = 18, muted = false)
-                        else -> Icon(
-                            imageVector = masterIcons.getValue(
-                                if (row.collapsed && row.hasChildren) "outliner-bullet-closed" else "outliner-bullet",
-                            ),
-                            contentDescription = null,
-                            tint = bulletColor,
-                            modifier = Modifier
-                                .size(24.dp)
-                                .semantics {
-                                    testTag = "outliner.bullet-glyph.${row.uuid}"
-                                    testTagsAsResourceId = true
+                    if (row.depth > 0) {
+                        Spacer(Modifier.layout { _, constraints ->
+                            val indent = minOf((row.depth * 22).dp.roundToPx(), constraints.maxWidth / 2)
+                            layout(indent, 0) {}
+                        })
+                    }
+                    val zoomTarget = row.embedSourceUuid ?: row.uuid
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .semantics {
+                                testTag = "button.outliner.zoom.${row.uuid}.${row.title}"
+                                testTagsAsResourceId = true
+                                if (row.openLabel.isNotEmpty()) contentDescription = row.openLabel
+                            }
+                            .combinedClickable(
+                                role = Role.Button,
+                                onClick = {
+                                    if (row.selectionMode) currentContext.emit("toggle-selection", "uuid" to row.uuid)
+                                    else currentContext.emit("open-node", "uuid" to zoomTarget)
                                 },
-                        )
-                    }
-                }
-                Spacer(Modifier.width(2.dp))
-                row.status?.let { status ->
-                    OutlinerRowPicker(
-                        id = "button.block-task-status",
-                        title = status.title,
-                        icon = status.icon,
-                        tint = luiThemeColor(status.foreground, foreground = true),
-                        glyphTag = "outliner.task-status-icon.${row.uuid}",
-                        iconAlignment = Alignment.CenterStart,
-                    ) { dismiss ->
-                        row.statuses.forEachIndexed { index, choice ->
-                            OutlinerMenuChoice(
-                                title = choice.title,
-                                icon = choice.icon,
-                                selected = choice.optionId == status.optionId,
-                                index = index,
-                                itemCount = row.statuses.size,
-                                tint = luiThemeColor(choice.foreground, foreground = true),
-                                modifier = outlinerControlTag(choice.optionId),
-                            ) {
-                                dismiss()
-                                currentContext.emit("set-status", "uuid" to row.uuid, "count" to index)
-                            }
-                        }
-                    }
-                }
-                row.priority?.let { priority ->
-                    OutlinerRowPicker("button.block-task-priority", priority.title, priority.icon) { dismiss ->
-                        val choices = row.raw.optJSONArray("priorities")
-                        val count = choices?.length() ?: 0
-                        for (index in 0 until count) {
-                            val choice = choices?.optJSONObject(index) ?: continue
-                            val uuid = choice.optString("uuid")
-                            OutlinerMenuChoice(
-                                title = choice.optString("title"),
-                                icon = choice.optString("icon"),
-                                selected = uuid == priority.uuid,
-                                index = index,
-                                itemCount = count + 1,
-                                modifier = outlinerControlTag("button.block-task-priority-option.$uuid"),
-                            ) {
-                                dismiss()
-                                currentContext.emit("set-priority", "priority" to uuid)
-                            }
-                        }
-                        BlockActionItem(
-                            title = row.raw.optString("clearPriorityTitle", "Clear priority"),
-                            icon = "",
-                            index = count,
-                            itemCount = count + 1,
-                            modifier = outlinerControlTag("button.block-task-priority-clear"),
-                        ) {
-                            dismiss()
-                            currentContext.emit("set-priority", "priority" to "")
-                        }
-                    }
-                }
-                row.pdfPage?.let { page ->
-                    Text(
-                        text = "📌 P$page",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = luiThemeColor("link", foreground = true) ?: MaterialTheme.colorScheme.primary,
-                        modifier = outlinerControlTag("pdf.annotation-page.${row.uuid}")
-                            .clickable { currentContext.emit("menu-action", "payload" to "open-annotation") }
-                            .padding(horizontal = 4.dp, vertical = 6.dp),
-                    )
-                }
-                if (!row.hasCustomContent && row.tags.isEmpty()) {
-                    OutlinerRowRichBody(
-                        modifier = Modifier.weight(1f),
-                        context = context,
-                        row = row,
-                        resolveAssetPath = resolveAssetPath,
-                        youtubeStarts = youtubeStarts,
-                        onOpenImage = onOpenImage,
-                        loadImage = loadImage,
-                        menuOpen = menuOpen,
-                        onMenuOpen = { menuOpen = it },
-                        onMenuHold = { menuHeld = it },
-                    )
-                } else {
-                    Column(Modifier.weight(1f)) {
-                        if (row.hasCustomContent) {
-                            context.Children()
-                        } else {
-                            OutlinerRowRichBody(
-                                modifier = Modifier.fillMaxWidth(),
-                                context = context,
-                                row = row,
-                                resolveAssetPath = resolveAssetPath,
-                                youtubeStarts = youtubeStarts,
-                                onOpenImage = onOpenImage,
-                                loadImage = loadImage,
-                                menuOpen = menuOpen,
-                                onMenuOpen = { menuOpen = it },
-                                onMenuHold = { menuHeld = it },
+                                onLongClick = if (row.hasCustomContent) null else ({ menuOpen = true }),
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        when {
+                            row.listNumber != null -> Text(
+                                text = "${row.listNumber}.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            row.nodeIconJson != null -> NodeIcon(row.nodeIconJson, size = 18, muted = false)
+                            else -> Icon(
+                                imageVector = masterIcons.getValue(
+                                    if (row.collapsed && row.hasChildren) "outliner-bullet-closed" else "outliner-bullet",
+                                ),
+                                contentDescription = null,
+                                tint = bulletColor,
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .semantics {
+                                        testTag = "outliner.bullet-glyph.${row.uuid}"
+                                        testTagsAsResourceId = true
+                                    },
                             )
                         }
-                        if (row.tags.isNotEmpty()) {
-                            FlowRow(
-                                modifier = Modifier.padding(top = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                    }
+                    Spacer(Modifier.width(2.dp))
+                    row.status?.let { status ->
+                        OutlinerRowPicker(
+                            id = "button.block-task-status",
+                            title = status.title,
+                            icon = status.icon,
+                            tint = luiThemeColor(status.foreground, foreground = true),
+                            glyphTag = "outliner.task-status-icon.${row.uuid}",
+                            iconAlignment = Alignment.CenterStart,
+                        ) { dismiss ->
+                            row.statuses.forEachIndexed { index, choice ->
+                                OutlinerMenuChoice(
+                                    title = choice.title,
+                                    icon = choice.icon,
+                                    selected = choice.optionId == status.optionId,
+                                    index = index,
+                                    itemCount = row.statuses.size,
+                                    tint = luiThemeColor(choice.foreground, foreground = true),
+                                    modifier = outlinerControlTag(choice.optionId),
+                                ) {
+                                    dismiss()
+                                    currentContext.emit("set-status", "uuid" to row.uuid, "count" to index)
+                                }
+                            }
+                        }
+                    }
+                    row.priority?.let { priority ->
+                        OutlinerRowPicker("button.block-task-priority", priority.title, priority.icon) { dismiss ->
+                            val choices = row.raw.optJSONArray("priorities")
+                            val count = choices?.length() ?: 0
+                            for (index in 0 until count) {
+                                val choice = choices?.optJSONObject(index) ?: continue
+                                val uuid = choice.optString("uuid")
+                                OutlinerMenuChoice(
+                                    title = choice.optString("title"),
+                                    icon = choice.optString("icon"),
+                                    selected = uuid == priority.uuid,
+                                    index = index,
+                                    itemCount = count + 1,
+                                    modifier = outlinerControlTag("button.block-task-priority-option.$uuid"),
+                                ) {
+                                    dismiss()
+                                    currentContext.emit("set-priority", "priority" to uuid)
+                                }
+                            }
+                            BlockActionItem(
+                                title = row.raw.optString("clearPriorityTitle", "Clear priority"),
+                                icon = "",
+                                index = count,
+                                itemCount = count + 1,
+                                modifier = outlinerControlTag("button.block-task-priority-clear"),
                             ) {
-                                row.tags.forEach { tag ->
-                                    OutlinerRowTagChip(row, tag, currentContext)
+                                dismiss()
+                                currentContext.emit("set-priority", "priority" to "")
+                            }
+                        }
+                    }
+                    row.pdfPage?.let { page ->
+                        Text(
+                            text = "📌 P$page",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = luiThemeColor("link", foreground = true) ?: MaterialTheme.colorScheme.primary,
+                            modifier = outlinerControlTag("pdf.annotation-page.${row.uuid}")
+                                .clickable { currentContext.emit("menu-action", "payload" to "open-annotation") }
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
+                        )
+                    }
+                    if (!row.hasCustomContent && row.tags.isEmpty()) {
+                        OutlinerRowRichBody(
+                            modifier = Modifier.weight(1f),
+                            context = context,
+                            row = row,
+                            resolveAssetPath = resolveAssetPath,
+                            youtubeStarts = youtubeStarts,
+                            onOpenImage = onOpenImage,
+                            loadImage = loadImage,
+                            menuOpen = menuOpen,
+                            onMenuOpen = { menuOpen = it },
+                            onMenuHold = { menuHeld = it },
+                        )
+                    } else {
+                        Column(Modifier.weight(1f)) {
+                            if (row.hasCustomContent) {
+                                context.Children()
+                            } else {
+                                OutlinerRowRichBody(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    context = context,
+                                    row = row,
+                                    resolveAssetPath = resolveAssetPath,
+                                    youtubeStarts = youtubeStarts,
+                                    onOpenImage = onOpenImage,
+                                    loadImage = loadImage,
+                                    menuOpen = menuOpen,
+                                    onMenuOpen = { menuOpen = it },
+                                    onMenuHold = { menuHeld = it },
+                                )
+                            }
+                            if (row.tags.isNotEmpty()) {
+                                FlowRow(
+                                    modifier = Modifier.padding(top = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    row.tags.forEach { tag ->
+                                        OutlinerRowTagChip(row, tag, currentContext)
+                                    }
                                 }
                             }
                         }
@@ -505,6 +517,7 @@ private fun OutlinerBlockRow(
                     val chevron = logseqIconResolver.icon(if (row.collapsed) "chevron-right" else "chevron-down")
                     Box(
                         modifier = Modifier
+                            .align(Alignment.TopEnd)
                             .size(24.dp)
                             .semantics {
                                 testTag = "button.outliner.collapse.${row.uuid}"

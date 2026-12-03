@@ -6,15 +6,16 @@ enum OutlinerGuideGeometry {
         let path = CGMutablePath()
         for level in 0..<max(0, depth) {
             let x = OutlinerLayoutMetrics.guideCenterX(level: level)
+            guard x < size.width else { break }
             path.move(to: CGPoint(x: x, y: 0))
             path.addLine(to: CGPoint(x: x, y: size.height))
         }
         let guideStart = OutlinerLayoutMetrics.rowVerticalPadding + OutlinerLayoutMetrics.bulletHitSize / 2
             + OutlinerLayoutMetrics.bulletInkRadius
-        if expanded, size.height > guideStart {
-            let x = OutlinerLayoutMetrics.bulletCenterX(depth: max(0, depth))
-            path.move(to: CGPoint(x: x, y: guideStart))
-            path.addLine(to: CGPoint(x: x, y: size.height))
+        let bulletX = OutlinerLayoutMetrics.bulletCenterX(depth: max(0, depth))
+        if expanded, bulletX < size.width, size.height > guideStart {
+            path.move(to: CGPoint(x: bulletX, y: guideStart))
+            path.addLine(to: CGPoint(x: bulletX, y: size.height))
         }
         return path
     }
