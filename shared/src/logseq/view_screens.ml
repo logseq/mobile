@@ -529,22 +529,26 @@ let retained_journal_pane (context : Lui_ui.ui_context) model_source send
         if current.home_scroll_request = 0 then ""
         else "home-top-" ^ string_of_int current.home_scroll_request) model_source)
     else None in
+  let visible =
+    Signal.map
+      (fun (current : Model.logseq_model) ->
+        View_base.journal_home_visible_
+          { current with
+            Model.node_routes = [];
+            app_navigation_path = [];
+            search_open = false;
+            search_navigation_path = [];
+          })
+      model_source in
   let content =
     root_outliner_view ?scroll_to_top context
       (Signal.map View_base.journal_navigation_model model_source)
-      (Signal.map
-         (fun (current : Model.logseq_model) ->
-           View_base.journal_home_visible_
-             { current with
-               Model.node_routes = [];
-               app_navigation_path = [];
-               search_open = false;
-               search_navigation_path = [];
-             })
-         model_source)
-      send
-  in
-  box ~grow:1.0 ~accessibility_identifier:"pane.journals" [content]
+      visible send in
+  let ios = uses_ios_native_header context in
+  let pane = box ~grow:1.0 ~accessibility_identifier:"pane.journals"
+    ?style_class:(if ios then Some "retained-pane" else None) [content] in
+  (* The retained Home pane sits above the selected page in the SwiftUI stack. *)
+  if ios then View_base.with_selected_signal visible pane else pane
 
 let journal_tree_panes (context : Lui_ui.ui_context) model_source send : t
     =
@@ -617,7 +621,7 @@ let logseq_main_view (context : Lui_ui.ui_context) model_source send : t
            ~uses_header:(uses_ios_native_header context || Lui_ui.host context = KotlinHost)
            ~bottom_spacing:(if uses_ios_native_header context then 64 else 88)
            shell_model send);
-      View_collaboration.notification_screen
+      View_collaboration.notification_screen context
         ~bottom_spacing:(if uses_ios_native_header context then 72 else 80) shell_model send;
       if_
         ~test:(Signal.map View_base.graphs_destination_ shell_model)
