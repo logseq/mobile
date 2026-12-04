@@ -8,6 +8,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
@@ -39,6 +40,8 @@ fun Modifier.logseqLiquidGlass(
     val style = remember(shape, fallbackTint) {
         GlassStyle.regular.then {
             shape(shape)
+            // Centered light reads as a white dot inside small circular chrome.
+            lightPosition(Alignment.TopCenter)
             if (Build.VERSION.SDK_INT < 33) {
                 tint(fallbackTint)
             }
