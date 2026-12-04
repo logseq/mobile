@@ -379,7 +379,9 @@ fun logseqExtensionRegistry(
                         .clip(CircleShape)
                         .background(selection)
                     if (dragPosition != null) {
-                        indicatorModifier = indicatorModifier.logseqLiquidGlass(CircleShape, elevation = 0.dp)
+                        indicatorModifier = indicatorModifier.logseqLiquidGlass(
+                            CircleShape, elevation = 0.dp, showOutline = false,
+                        )
                     }
                     Box(indicatorModifier)
                 }

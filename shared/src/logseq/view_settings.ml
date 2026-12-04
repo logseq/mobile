@@ -474,12 +474,15 @@ let settings_sign_out_row model_source (context : Lui_ui.ui_context) send : t =
     list_item ~foreground:"red" ~accessibility_identifier:id ~on_press ~text:label []
 
 let sign_in_label ?(centered = false) model_source : t =
-  row ~main:(if centered then `center else `start) ~gap:8 ~cross:`center [
-    if_ ~test:(Signal.map View_base.authentication_signing_in_ model_source)
-      (spinner ~width:16 ~height:16 ~accessibility_identifier:"sign-in.loading" []);
-    text ~value:(reactive (Signal.map (fun current ->
-      if View_base.authentication_signing_in_ current then "Signing in…" else "Sign in") model_source)) [];
-  ]
+  custom (fun context parent ->
+    let signing_in = Signal.map (fun current ->
+      View_base.authentication_signing_in_ current
+      && (Lui_ui.host context <> KotlinHost || not current.Model.authentication_form.opened)) model_source in
+    mount context ?parent (row ~main:(if centered then `center else `start) ~gap:8 ~cross:`center [
+      if_ ~test:signing_in
+        (spinner ~width:16 ~height:16 ~accessibility_identifier:"sign-in.loading" []);
+      text ~value:(reactive (fun busy -> if busy then "Signing in…" else "Sign in") signing_in) [];
+    ]))
 
 let settings_account_row model_source send : t =
   let signed_out = Signal.map View_base.authentication_required_ model_source in
@@ -494,59 +497,24 @@ let settings_account_row model_source send : t =
         ~text:(View_base.tr (Signal.sample model_source) "Edit Profile") []);
   ]
 
-let sign_out_dialog model_source (context : Lui_ui.ui_context) send : t =
-  if Lui_ui.host context = KotlinHost then
-    dialog ~text:(View_base.tr (Signal.sample model_source) "Sign out?") ~height:280
-      ~accessibility_identifier:"dialog.sign-out"
-      ~on_dismiss:(press send Model.CancelSignOut)
-      [
-        column ~gap:16 ~cross:`stretch
-          [
-            text
-              ~value:
-                "Sync will pause. Downloaded graphs remain available on this device."
-              ~grow:1.0 [];
-            spacer ~grow:1.0 [];
-            row ~main:`end_
-              [
-                toolbar ~orientation:`horizontal ~toolbar_gap:12
-                  ~label:(View_base.tr (Signal.sample model_source) "Sign out actions")
-                  ~accessibility_identifier:"toolbar.sign-out"
-                  [
-                    Lui_elements.toolbar_button ~variant:`ghost ~style_class:"cancellation-action"
-                      ~accessibility_identifier:
-                        "button.sign-out.cancel"
-                      ~on_press:(press send Model.CancelSignOut)
-                      ~text:(View_base.tr (Signal.sample model_source) "Cancel") [];
-                    Lui_elements.toolbar_button ~variant:`destructive
-                      ~accessibility_identifier:
-                        "button.sign-out.confirm"
-                      ~on_press:(press send Model.SignOut)
-                      ~text:(View_base.tr (Signal.sample model_source) "Sign Out") [];
-                  ];
-              ];
-          ];
-      ]
-  else
-    (* Text-and-buttons-only children keep the dialog on the native alert
-       path (rich children fall back to a custom sheet). *)
-    dialog ~text:(View_base.tr (Signal.sample model_source) "Sign out?") ~style_class:"alert"
-      ~accessibility_identifier:"dialog.sign-out"
-      ~on_dismiss:(press send Model.CancelSignOut)
-      [
-        text
-          ~value:
-            "Sync will pause. Downloaded graphs remain available on this device."
-          [];
-        button ~style_class:"cancellation-action"
-          ~accessibility_identifier:"button.sign-out.cancel"
-          ~on_press:(press send Model.CancelSignOut)
-          ~text:(View_base.tr (Signal.sample model_source) "Cancel") [];
-        button ~variant:`destructive
-          ~accessibility_identifier:"button.sign-out.confirm"
-          ~on_press:(press send Model.SignOut)
-          ~text:(View_base.tr (Signal.sample model_source) "Sign Out") [];
-      ]
+let sign_out_dialog model_source send : t =
+  dialog ~text:(View_base.tr (Signal.sample model_source) "Sign out?") ~style_class:"alert"
+    ~accessibility_identifier:"dialog.sign-out"
+    ~on_dismiss:(press send Model.CancelSignOut)
+    [
+      text
+        ~value:
+          "Sync will pause. Downloaded graphs remain available on this device."
+        [];
+      button ~style_class:"cancellation-action"
+        ~accessibility_identifier:"button.sign-out.cancel"
+        ~on_press:(press send Model.CancelSignOut)
+        ~text:(View_base.tr (Signal.sample model_source) "Cancel") [];
+      button ~variant:`destructive
+        ~accessibility_identifier:"button.sign-out.confirm"
+        ~on_press:(press send Model.SignOut)
+        ~text:(View_base.tr (Signal.sample model_source) "Sign Out") [];
+    ]
 
 let settings_kotlin_screen (context : Lui_ui.ui_context) model_source
     send : t =
@@ -911,58 +879,26 @@ let settings_sheet (context : Lui_ui.ui_context) model_source send : t =
       node)
   else settings_main_sheet context model_source send
 
-let page_delete_dialog model_source (context : Lui_ui.ui_context) send : t =
+let page_delete_dialog model_source send : t =
   let label page block = Signal.map (fun (model : Model.logseq_model) ->
     View_base.tr model (match model.pending_node_deletion with
       | Some (Model.BlockToDelete _) -> block | _ -> page)) model_source in
   let title = label "Delete page?" "Delete block?" in
   let description = label "The page will be moved to Recycle." "The block and its children will be deleted." in
-  if Lui_ui.host context = KotlinHost then
-    dialog ~text_signal:title ~height:280
-      ~accessibility_identifier:"dialog.page-delete"
-      ~on_dismiss:(press send Model.CancelDeleteActiveNode)
-      [
-        column ~gap:16 ~cross:`stretch
-          [
-            text ~value:(reactive description) ~grow:1.0 [];
-            spacer ~grow:1.0 [];
-            row ~main:`end_
-              [
-                toolbar ~orientation:`horizontal ~toolbar_gap:12
-                  ~label:(View_base.tr (Signal.sample model_source) "Page deletion actions")
-                  ~accessibility_identifier:"toolbar.page-delete"
-                  [
-                    Lui_elements.toolbar_button ~variant:`ghost ~style_class:"cancellation-action"
-                      ~accessibility_identifier:
-                        "button.page-delete.cancel"
-                      ~on_press:(press send Model.CancelDeleteActiveNode)
-                      ~text:(View_base.tr (Signal.sample model_source) "Cancel") [];
-                    Lui_elements.toolbar_button ~variant:`destructive
-                      ~accessibility_identifier:
-                        "button.page-delete.confirm"
-                      ~on_press:(press send Model.ConfirmDeleteActiveNode)
-                      ~text:(View_base.tr (Signal.sample model_source) "Delete") [];
-                  ];
-              ];
-          ];
-      ]
-  else
-    (* Text-and-buttons-only children keep the dialog on the native alert
-       path (rich children fall back to a custom sheet). *)
-    dialog ~text_signal:title ~style_class:"alert"
-      ~accessibility_identifier:"dialog.page-delete"
-      ~on_dismiss:(press send Model.CancelDeleteActiveNode)
-      [
-        text ~value:(reactive description) [];
-        button ~style_class:"cancellation-action"
-          ~accessibility_identifier:"button.page-delete.cancel"
-          ~on_press:(press send Model.CancelDeleteActiveNode)
-          ~text:(View_base.tr (Signal.sample model_source) "Cancel") [];
-        button ~variant:`destructive
-          ~accessibility_identifier:"button.page-delete.confirm"
-          ~on_press:(press send Model.ConfirmDeleteActiveNode)
-          ~text:(View_base.tr (Signal.sample model_source) "Delete") [];
-      ]
+  dialog ~text_signal:title ~style_class:"alert"
+    ~accessibility_identifier:"dialog.page-delete"
+    ~on_dismiss:(press send Model.CancelDeleteActiveNode)
+    [
+      text ~value:(reactive description) [];
+      button ~style_class:"cancellation-action"
+        ~accessibility_identifier:"button.page-delete.cancel"
+        ~on_press:(press send Model.CancelDeleteActiveNode)
+        ~text:(View_base.tr (Signal.sample model_source) "Cancel") [];
+      button ~variant:`destructive
+        ~accessibility_identifier:"button.page-delete.confirm"
+        ~on_press:(press send Model.ConfirmDeleteActiveNode)
+        ~text:(View_base.tr (Signal.sample model_source) "Delete") [];
+    ]
 
 let sync_status_sheet (context : Lui_ui.ui_context) model_source send : t =
   let sync_now ?variant () =

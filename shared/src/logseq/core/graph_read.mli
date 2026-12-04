@@ -6,6 +6,8 @@ type sidebar_pages =
   ; recent_pages : Cache_model.entity_summary list
   }
 
+val recent_page_limit : int
+
 val value : Datascript.db -> int -> string -> Datascript.value option
 val latest_code_language : Datascript.db -> string option
 val display_type_for_eid : Datascript.db -> int -> string option
