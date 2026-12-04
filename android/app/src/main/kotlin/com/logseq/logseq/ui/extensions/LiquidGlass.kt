@@ -1,8 +1,10 @@
 package com.logseq.logseq.ui.extensions
 
+import android.os.Build
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
@@ -31,9 +33,15 @@ fun Modifier.logseqLiquidGlass(
     elevation: Dp = 8.dp,
 ): Modifier {
     val state = LocalLogseqHazeState.current ?: rememberHazeState()
-    val style = remember(shape) {
+    // Haze's non-shader Glass fallback (Android 12L and below) does not
+    // synthesize Regular's base fill, so give only that path a theme tint.
+    val fallbackTint = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
+    val style = remember(shape, fallbackTint) {
         GlassStyle.regular.then {
             shape(shape)
+            if (Build.VERSION.SDK_INT < 33) {
+                tint(fallbackTint)
+            }
         }
     }
     return this
