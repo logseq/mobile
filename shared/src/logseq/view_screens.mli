@@ -3,7 +3,7 @@ val search_result_row :
   Model.search_hit Signal.signal ->
   (Model.logseq_action -> 'a) -> Lui_elements.t
 val search_screen :
-  Model.logseq_model Signal.signal ->
+  ?cross:Lui_elements.cross_alignment -> Model.logseq_model Signal.signal ->
   (Model.logseq_action -> 'a) -> Lui_elements.t
 val capture_and_search_row :
   Lui_ui.ui_context ->

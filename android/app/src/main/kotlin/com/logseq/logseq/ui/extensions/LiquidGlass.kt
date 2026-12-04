@@ -1,6 +1,8 @@
 package com.logseq.logseq.ui.extensions
 
 import android.os.Build
+import androidx.compose.foundation.border
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,6 +21,7 @@ import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.glass.GlassStyle
 import dev.chrisbanes.haze.glass.hazeGlass
 import dev.chrisbanes.haze.rememberHazeState
+import dev.lui.LocalLuiThemeDark
 
 /** Shared capture state for the small floating chrome surfaces. */
 val LocalLogseqHazeState = compositionLocalOf<HazeState?> { null }
@@ -32,21 +35,37 @@ val LocalLogseqHazeState = compositionLocalOf<HazeState?> { null }
 fun Modifier.logseqLiquidGlass(
     shape: RoundedCornerShape,
     elevation: Dp = 8.dp,
+    showOutline: Boolean = true,
 ): Modifier {
     val state = LocalLogseqHazeState.current ?: rememberHazeState()
-    // Haze's non-shader Glass fallback (Android 12L and below) does not
-    // synthesize Regular's base fill, so give only that path a theme tint.
-    val fallbackTint = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
-    val style = remember(shape, fallbackTint) {
+    val colors = MaterialTheme.colorScheme
+    val dark = LocalLuiThemeDark.current ?: isSystemInDarkTheme()
+    val tint = when {
+        Build.VERSION.SDK_INT < 33 -> (if (dark) Color(0xff242424) else colors.surface).copy(alpha = 0.82f)
+        dark -> Color(0xff3f3f3f).copy(alpha = 0.48f)
+        else -> Color.Unspecified
+    }
+    val style = remember(shape, dark, tint) {
         GlassStyle.regular.then {
             shape(shape)
             // Centered light reads as a white dot inside small circular chrome.
             lightPosition(Alignment.TopCenter)
-            if (Build.VERSION.SDK_INT < 33) {
-                tint(fallbackTint)
+            if (dark) {
+                // Regular follows the system appearance. Use its dark optics
+                // when Logseq's own appearance setting selects dark mode.
+                specularIntensity(0.38f)
+                edgeShadow(Color.Black.copy(alpha = 0.32f))
+                ambientResponse(0.08f)
+                contrast(0.08f)
+                whitePoint(-0.22f)
+                chromaMultiplier(1.1f)
             }
+            if (tint != Color.Unspecified) tint(tint)
         }
     }
+    val outline = if (showOutline && dark) {
+        Modifier.border(1.dp, colors.onSurface.copy(alpha = 0.12f), shape)
+    } else Modifier
     return this
         .shadow(
             elevation = elevation,
@@ -55,6 +74,7 @@ fun Modifier.logseqLiquidGlass(
             ambientColor = Color.Black.copy(alpha = 0.16f),
             spotColor = Color.Black.copy(alpha = 0.20f),
         )
+        .then(outline)
         .hazeGlass(
             input = HazeInput.Backdrop(state),
             style = style,
