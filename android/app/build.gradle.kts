@@ -205,6 +205,8 @@ dependencies {
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     implementation("ru.noties:jlatexmath-android:0.2.0")
+    implementation("dev.chrisbanes.haze:haze:2.1.0")
+    implementation("dev.chrisbanes.haze:haze-glass:2.1.0")
 
     // Android provides org.json; only host JVM tests need the separate library.
     testImplementation("org.json:json:20260814")
