@@ -500,8 +500,8 @@ private fun NavigationContent(context: LuiExtensionContext, contentId: Long, dis
         LocalLogseqHazeState.current?.let { state ->
             Box(
                 Modifier.fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background)
-                    .hazeSource(state, zIndex = 0f),
+                    .hazeSource(state, zIndex = 0f)
+                    .background(MaterialTheme.colorScheme.background),
             )
         }
         context.child(contentId)
