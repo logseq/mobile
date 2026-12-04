@@ -2006,7 +2006,7 @@ let native_search_presentation_extension_contract_is_pinned () =
     (Some
        "lui-extension-v1|26:native-search-presentation|profiles:android/kotlin,ios/swiftui|standard-children:1|children:|properties:10:back-title:string:optional:none,11:clear-title:string:optional:none,11:close-title:string:optional:none,12:status-title:string:optional:none,28:bottom-occupies-layout-space:bool:required:none,5:depth:int:required:none,5:query:string:required:none,5:title:string:required:none,9:presented:bool:required:none|events:13:query-changed[5:query:string:required],4:back[5:count:int:required],7:dismiss[],7:present[]")
 
-let liquid_glass_remains_an_ios_local_tweak () =
+let liquid_glass_is_a_native_local_tweak () =
   let registry = View.extension_registry () in
   let schema = Lui_extension.schema registry "liquid-glass" in
   check ~msg:"app-specific appearance does not expand the standard LUI protocol"
@@ -2016,7 +2016,7 @@ let liquid_glass_remains_an_ios_local_tweak () =
      | Some current -> Some (Lui_extension.tweak_fingerprint current)
      | None -> None)
     (Some
-       "lui-tweak-v1|12:liquid-glass|profiles:ios/swiftui|properties:5:shape:string:required:none")
+       "lui-tweak-v1|12:liquid-glass|profiles:android/kotlin,ios/swiftui|properties:5:shape:string:required:none")
 
 let extension_kind runtime node =
   Hashtbl.find_opt runtime.Lui_runtime.runtime_extension_nodes node
@@ -11868,7 +11868,7 @@ let cases =
     case "outliner-block-content-extension-contract-is-pinned" outliner_block_content_extension_contract_is_pinned;
     case "native-navigation-stack-extension-contract-is-pinned" native_navigation_stack_extension_contract_is_pinned;
     case "native-search-presentation-extension-contract-is-pinned" native_search_presentation_extension_contract_is_pinned;
-    case "liquid-glass-remains-an-ios-local-tweak" liquid_glass_remains_an_ios_local_tweak;
+    case "liquid-glass-is-a-native-local-tweak" liquid_glass_is_a_native_local_tweak;
     case "outliner-drag-selects-once-and-drop-keeps-placement" outliner_drag_selects_once_and_drop_keeps_placement;
     case "initial-shell-renders-the-graph-picker-without-a-selected-graph" initial_shell_renders_the_graph_picker_without_a_selected_graph;
     case "graph-picker-not-ready-status-matches-main-copy" graph_picker_not_ready_status_matches_main_copy;

@@ -5,7 +5,7 @@ import SwiftUI
 enum LGLiquidGlassTweak {
     static let identifier = "liquid-glass"
     static let fingerprint =
-        "lui-tweak-v1|12:liquid-glass|profiles:ios/swiftui|properties:5:shape:string:required:none"
+        "lui-tweak-v1|12:liquid-glass|profiles:android/kotlin,ios/swiftui|properties:5:shape:string:required:none"
 
     static func register(in registry: LUIAppleExtensionRegistry) throws {
         try registry.registerTweak(
