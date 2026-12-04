@@ -328,7 +328,8 @@ let native_search_presentation_schema () =
 let liquid_glass_schema () =
   let open Lui_protocol in
   let open Lui_extension in
-  Lui_extension.tweak "liquid-glass" [ profile IOS SwiftUIHost ]
+  Lui_extension.tweak "liquid-glass"
+    [ profile IOS SwiftUIHost; profile AndroidOS KotlinHost ]
     [ Lui_extension.property "shape" StringScalar true None ]
 
 let native_control_tint_schema () =

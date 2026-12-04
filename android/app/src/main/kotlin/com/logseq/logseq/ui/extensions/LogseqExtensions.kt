@@ -1,7 +1,6 @@
 package com.logseq.logseq.ui.extensions
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -144,6 +143,17 @@ fun logseqExtensionRegistry(
         val colors = MaterialTheme.colorScheme
         val group = luiThemeColor("settings-group") ?: colors.surface
         MaterialTheme(colorScheme = colors.copy(surface = group)) { Children() }
+    }
+    registerTweak(
+        "liquid-glass",
+        "lui-tweak-v1|12:liquid-glass|profiles:android/kotlin,ios/swiftui|properties:5:shape:string:required:none",
+        properties = listOf(LuiExtensionProperty("shape", LuiExtensionValueKind.STRING, required = true)),
+    ) {
+        val shape = when (string("shape")) {
+            "container", "rounded-rectangle" -> RoundedCornerShape(20.dp)
+            else -> CircleShape
+        }
+        Box(Modifier.logseqLiquidGlass(shape)) { Children() }
     }
     register(
         "outliner-row-swipe",
@@ -290,13 +300,8 @@ fun logseqExtensionRegistry(
         val inset = (int("inset") ?: 4).dp
         val accent = luiThemeColor("link", foreground = true) ?: MaterialTheme.colorScheme.primary
         val foreground = luiThemeColor("foreground", foreground = true) ?: MaterialTheme.colorScheme.onSurface
-        val glass = luiThemeColor("glass") ?: MaterialTheme.colorScheme.surfaceContainer
         val selection = luiThemeColor("bottom-tab-selected") ?: MaterialTheme.colorScheme.secondaryContainer
-        Surface(
-            shape = CircleShape,
-            color = glass,
-            border = BorderStroke(1.dp, luiThemeColor("border") ?: MaterialTheme.colorScheme.outlineVariant),
-        ) {
+        LogseqLiquidGlassSurface(shape = CircleShape) {
             Row(Modifier.padding(inset).selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
                 for (index in 0 until items.length()) {
                     val item = items.getJSONObject(index)
@@ -307,7 +312,7 @@ fun logseqExtensionRegistry(
                     Box(
                         modifier = Modifier.size(width = cellWidth, height = 50.dp)
                             .clip(CircleShape)
-                            .background(if (active) selection else Color.Transparent)
+                            .background(if (active) selection.copy(alpha = 0.58f) else Color.Transparent)
                             .selectable(selected = active, role = Role.Tab, onClick = { emit("select", "index" to index) })
                             .testTag("tab.bottom.$name")
                             .semantics { contentDescription = title },

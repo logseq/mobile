@@ -272,9 +272,7 @@ let bottom_tab_row ~android ~tab_width ~action_width model_source send : t =
     action "capture-circle" "Capture" "button.composer.expand" Model.ExpandComposer
       ?on_long_press:(if android then None else Some (press send (Model.ChooseAttachment "quick-photos")));
   ] in
-  let actions =
-    if android then box ~background:"glass" ~border_width:1 ~border_color:"border" ~corner_radius:29 [actions]
-    else View_base.with_liquid_glass "bottom-actions" actions in
+  let actions = View_base.with_native_liquid_glass "bottom-actions" actions in
   row ~grow:1.0 ~gap:8 ~main:`space_between ~cross:`center
     ~accessibility_identifier:"row.bottom.capture" [tabs; actions]
 
@@ -721,8 +719,9 @@ let journal_overflow_menu ~android model_source send =
   ]
 
 let android_header_action action =
-  column ~width:44 ~height:44 ~corner_radius:22
-    ~background:"glass" ~main:`center ~cross:`center [action]
+  View_base.with_native_liquid_glass "circle"
+    (column ~width:44 ~height:44 ~corner_radius:22
+       ~main:`center ~cross:`center [action])
 
 let tasks_options_visible current =
   View_base.tasks_destination_ current && View_base.node_navigation_inactive_ current

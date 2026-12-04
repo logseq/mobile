@@ -404,6 +404,7 @@ val with_float_prop_signal :
   float Signal.signal -> Lui_elements.t -> Lui_elements.t
 
 val with_liquid_glass : string -> Lui_elements.t -> Lui_elements.t
+val with_native_liquid_glass : string -> Lui_elements.t -> Lui_elements.t
 val rich_block_content :
   ?show_code_language:bool -> ?interaction:string ->
   ?row_actions:Lui_protocol.wire_value Signal.signal -> Model.outline_row Signal.signal ->
