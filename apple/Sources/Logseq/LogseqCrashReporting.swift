@@ -111,10 +111,33 @@ enum LogseqCrashReporting {
         return result
     }
 
-    nonisolated static func runtime(_ state: RuntimeState) {
+    nonisolated static func runtime(_ state: RuntimeState, at timestamp: Date? = nil) {
         let breadcrumb = Breadcrumb(level: .info, category: "runtime")
         breadcrumb.data = ["state": state.rawValue]
+        if let timestamp { breadcrumb.timestamp = timestamp }
         SentrySDK.addBreadcrumb(breadcrumb)
+    }
+
+    struct RuntimeDrain {
+        private let start: ContinuousClock.Instant
+        private let timestamp = Date()
+        private var began = false
+
+        init(start: ContinuousClock.Instant = .now) {
+            self.start = start
+        }
+
+        mutating func recordWork() {
+            guard !began else { return }
+            began = true
+            LogseqCrashReporting.runtime(.drainBegin, at: timestamp)
+        }
+
+        mutating func finish(at end: ContinuousClock.Instant = .now) {
+            guard began || start.duration(to: end) >= .milliseconds(100) else { return }
+            recordWork()
+            LogseqCrashReporting.runtime(.drainEnd)
+        }
     }
 
     private struct UIState: Equatable {
