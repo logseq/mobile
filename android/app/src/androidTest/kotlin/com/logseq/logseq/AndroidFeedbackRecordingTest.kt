@@ -266,8 +266,9 @@ class AndroidFeedbackRecordingTest(private val scenario: String) {
             }
             "confirmation-spacing" -> {
                 mount(1, dark = true)
-                fun checkDialog(dialogTag: String, actionTag: String) {
+                fun checkDialog(title: String, dialogTag: String, actionTag: String) {
                     pause()
+                    ui.onNodeWithText(title).assertIsDisplayed()
                     val dialog = ui.onNodeWithTag(dialogTag, useUnmergedTree = true)
                         .assertIsDisplayed().getUnclippedBoundsInRoot()
                     val action = ui.onNodeWithTag(actionTag, useUnmergedTree = true)
@@ -276,24 +277,21 @@ class AndroidFeedbackRecordingTest(private val scenario: String) {
                         dialog.bottom - action.bottom <= 32.dp)
                 }
                 ui.onNodeWithTag("button.overflow-menu").performClick()
-                ui.onNodeWithText("Delete", ignoreCase = true).performClick()
-                checkDialog("dialog.page-delete", "button.page-delete.confirm")
+                ui.onNodeWithTag("button.page.delete").performClick()
+                checkDialog("Delete page?", "dialog.page-delete", "button.page-delete.confirm")
                 ui.onNodeWithTag("button.page-delete.cancel").performClick()
-                ui.onNodeWithTag("button.search").performClick()
-                ui.onNodeWithTag("field.search").performTextInput("print")
-                waitForSearchResult(uuid(12))
-                pause()
-                ui.onNodeWithTag("search.result." + uuid(12)).performClick()
+                ui.onNodeWithTag("button.outliner.zoom.${uuid(11)}.Journal content").performClick()
                 pause()
                 ui.onNodeWithTag("button.overflow-menu").performClick()
-                ui.onNodeWithText("Delete", ignoreCase = true).performClick()
-                checkDialog("dialog.page-delete", "button.page-delete.confirm")
+                ui.onNodeWithTag("button.block.delete").performClick()
+                checkDialog("Delete block?", "dialog.page-delete", "button.page-delete.confirm")
                 ui.onNodeWithTag("button.page-delete.cancel").performClick()
-                ui.onNodeWithTag("button.search.close").performClick()
+                ui.onNodeWithTag("button.navigation.back").performClick()
+                drain()
                 ui.onNodeWithTag("button.sidebar").performClick()
                 ui.onNodeWithTag("button.sidebar.settings").performClick()
                 ui.onNodeWithTag("button.sign-out").performScrollTo().performClick()
-                checkDialog("dialog.sign-out", "button.sign-out.confirm")
+                checkDialog("Sign out?", "dialog.sign-out", "button.sign-out.confirm")
                 ui.onNodeWithTag("button.sign-out.cancel").performClick()
             }
             "recent-navigation" -> {
