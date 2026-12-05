@@ -62,7 +62,6 @@ let request ~now ~fresh_id payload =
       json "openNode" ["uuid", `String uuid; "reveal", `Bool (kind = "open-search-result")]
     | "close-node" -> empty "closeNode"
     | "select-sidebar-page" -> raw "selectPage"
-    | "record-sidebar-page-visit" -> raw "recordSidebarPageVisit"
     | "clear-selected-page" -> empty "clearSelectedPage"
     | "load-older-journals" -> empty "loadOlderJournals"
     | "load-flashcards" -> Ok ("loadFlashcards", Some (string_of_int (now ())))

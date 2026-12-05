@@ -297,7 +297,6 @@ type core_projection =
   ; is_pending_sync_patch : bool
   ; is_pending_sync_projection : bool
   ; is_graph_catalog_patch : bool
-  ; is_recent_pages_patch : bool
   ; is_graph_snapshot_recovery : bool
   ; projection_search_query : string
   ; search_offset : int
@@ -395,7 +394,6 @@ type logseq_effect =
   | CloseSearchNodeEffect of int * string
   | AddRootBlockEffect of int * string
   | SelectSidebarPageEffect of int * string
-  | RecordSidebarPageVisitEffect of int * string * string
   | ClearSelectedPageEffect of int
   | LoadOlderJournalsEffect of int
   | FlashcardDeckEffect of int * string
@@ -1084,7 +1082,6 @@ let effect_id eff =
   | CloseSearchNodeEffect (id, _) -> id
   | AddRootBlockEffect (id, _) -> id
   | SelectSidebarPageEffect (id, _) -> id
-  | RecordSidebarPageVisitEffect (id, _, _) -> id
   | ClearSelectedPageEffect id -> id
   | LoadOlderJournalsEffect id -> id
   | LoadFlashcardsEffect id | FlashcardDeckEffect (id, _) -> id
@@ -2642,7 +2639,6 @@ let rec update (current : logseq_model) action =
     (* Uploads need the existing subscription to receive acknowledgements. *)
     let updated =
       if not projection.is_pending_sync_patch && not projection.is_pending_sync_projection
-        && not projection.is_recent_pages_patch
         && (applied.has_pending_semantic_operations || applied.has_pending_sync_request)
         && not (List.exists (function SyncNowEffect _ | SyncPendingEffect _ -> true | _ -> false)
           (applied.pending_effects @ applied.in_flight_effects))
@@ -3272,10 +3268,8 @@ let rec update (current : logseq_model) action =
         }
         uuid
     in
-    if not reusable then enqueue_effect updated (SelectSidebarPageEffect (updated.next_effect_id, uuid))
-    else (match updated.selected_graph_id with
-      | Some graph_id -> enqueue_effect updated (RecordSidebarPageVisitEffect (updated.next_effect_id, graph_id, uuid))
-      | None -> updated)
+    if reusable then updated
+    else enqueue_effect updated (SelectSidebarPageEffect (updated.next_effect_id, uuid))
   | OpenQuickAction kind ->
     if not (List.mem kind ["capture"; "audio"; "camera"; "journal"; "task"]) then
       current
@@ -3868,10 +3862,7 @@ and apply_core_snapshot (current : logseq_model)
       Journal_task_dates.apply_delta (if same_graph then current.journal_tasks else `Null) tasks
     | _ when same_graph -> current.journal_tasks
     | _ -> `Null in
-  if projection.is_recent_pages_patch then
-    if same_graph && Option.is_some graph_id then {current with recent_pages = projection.sidebar.recent_pages}
-    else current
-  else if Option.is_some projection.reference_candidates_update then
+  if Option.is_some projection.reference_candidates_update then
     match projection.reference_candidates_update with
     | Some (query, candidates) when projection.selected_graph_id = current.selected_graph_id
                                    && current.composer_reference_query = Some query ->

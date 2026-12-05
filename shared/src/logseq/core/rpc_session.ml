@@ -1512,31 +1512,11 @@ let select_page session payload =
        clear_node_navigation session;
        let destination, zoom = So.sidebar_node_destination session page in
        set_sidebar_page session page ~zoom;
-       So.record_page_visit session destination.uuid;
+       So.record_page_visit ~sidebar:pages session destination.uuid;
        snapshot_visible session
      | None ->
        Rpc.failure "unknown_page" "The selected page is not available")
   | _ -> Rpc.failure "invalid_params" "selectPage requires a page id"
-
-let record_sidebar_page_visit session fields =
-  match Rpc.required_string fields "graphId", Rpc.required_string fields "uuid" with
-  | Ok graph_id, Ok uuid ->
-    let graph, recent =
-      match (state session).selected_sidebar_page with
-      | Some (page : Model.entity_summary) when page.uuid = uuid && So.recent_graph_id session = Some graph_id ->
-        let destination, _ = So.sidebar_node_destination session page in
-        So.record_page_visit session destination.uuid;
-        let recent = match So.load_sidebar_pages session with
-          | Some sidebar -> sidebar.Graph_read.recent_pages
-          | None -> [] in
-        `String graph_id, recent
-      | _ -> `Null, [] in
-    Rpc.success (Rpc.json_object [
-      "isRecentPagesPatch", `Bool true;
-      "recentPagesGraphId", graph;
-      "recentPages", Rpc.json_list (List.map (summary_json session) recent);
-    ])
-  | Error message, _ | _, Error message -> Rpc.failure "invalid_params" message
 
 let after_finishing_outliner_edit session navigate =
   match Outliner.editing_uuid (state session).outliner_state with
@@ -2690,9 +2670,6 @@ let rec dispatch session action payload =
     with_object "setJournalTitleFormat" payload "A date format is required"
       (fun _ fields -> set_journal_title_format session fields)
   | "selectPage" -> select_page session payload
-  | "recordSidebarPageVisit" ->
-    with_object action payload "A graph and page ID are required"
-      (fun _ fields -> record_sidebar_page_visit session fields)
   | "hydrateOutlinerRows" -> hydrate_outliner_rows session payload
   | "queryBlock" ->
     (match payload, query_db session with

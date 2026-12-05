@@ -21,33 +21,8 @@ let recent_page_visits (session : Types.session) graph_id =
     Hashtbl.replace session.recent_page_visits graph_id visits;
     visits
 
-let favorite_member (sidebar : Graph_read.sidebar_pages) uuid =
-  List.exists (fun (page : Model.entity_summary) -> page.uuid = uuid) sidebar.favorites
-
-let record_page_visit (session : Types.session) uuid =
-  Option.iter (fun graph_id ->
-    let previous = recent_page_visits session graph_id in
-    match previous with
-    | first :: _ when first = uuid -> ()
-    | _ ->
-      let is_favorite =
-        let db = if (Types.state session).sidebar_deferred then
-            Option.bind session.host.graph_db (fun load -> load ()) else None in
-        match db with
-        | Some db -> Graph_read.page_is_favorite db
-        | None ->
-          let sidebar = Option.bind session.host.graph_sidebar_pages (fun load -> load ()) in
-          fun uuid -> Option.exists (fun sidebar -> favorite_member sidebar uuid) sidebar in
-      if not (is_favorite uuid) then begin
-        let previous = List.filter (fun page -> page <> uuid && not (is_favorite page)) previous in
-        let visits = List.take Graph_read.recent_page_limit (uuid :: previous) in
-        Hashtbl.replace session.recent_page_visits graph_id visits;
-        Option.iter (fun save ->
-          try save graph_id visits with
-          | Failure message | Sqlite3.Error message -> Types.debug ("Could not save recent pages: " ^ message))
-          session.host.save_recent_pages
-      end)
-    (recent_graph_id session)
+let page_member pages uuid =
+  List.exists (fun (page : Model.entity_summary) -> page.uuid = uuid) pages
 
 let merge_recent_pages (session : Types.session) (sidebar : Graph_read.sidebar_pages) visits resolve =
   match !(session.recent_pages_cache) with
@@ -59,7 +34,7 @@ let merge_recent_pages (session : Types.session) (sidebar : Graph_read.sidebar_p
       else (Hashtbl.add seen page.uuid (); true) in
     let opened = List.filter_map (fun uuid -> match resolve uuid with
       | Some ((page : Model.entity_summary), false) when
-          not (favorite_member sidebar page.uuid) && newly_seen page -> Some page
+          not (page_member sidebar.favorites page.uuid) && newly_seen page -> Some page
       | _ -> None) visits in
     let recent_pages = List.take Graph_read.recent_page_limit
       (opened @ List.filter newly_seen sidebar.recent_pages) in
@@ -82,6 +57,30 @@ let sidebar_pages (session : Types.session) =
      off the launch path; the "loadSidebar" dispatch disarms this. *)
   if (Types.state session).sidebar_deferred then Types.empty_sidebar
   else Option.value (load_sidebar_pages session) ~default:Types.empty_sidebar
+
+let record_page_visit ?sidebar (session : Types.session) uuid =
+  Option.iter (fun graph_id ->
+    let previous = recent_page_visits session graph_id in
+    if not (List.mem uuid previous) then begin
+      let pages = match sidebar with Some pages -> pages | None -> sidebar_pages session in
+      let is_favorite =
+        if Option.is_none sidebar && (Types.state session).sidebar_deferred then
+          match Option.bind session.host.graph_db (fun load -> load ()) with
+          | Some db -> Graph_read.page_is_favorite db
+          | None ->
+            let loaded = Option.bind session.host.graph_sidebar_pages (fun load -> load ()) in
+            fun uuid -> Option.exists (fun (pages : Graph_read.sidebar_pages) -> page_member pages.favorites uuid) loaded
+        else page_member pages.favorites in
+      if not (page_member pages.recent_pages uuid || is_favorite uuid) then begin
+        let visits = List.take Graph_read.recent_page_limit (uuid :: List.filter (fun page -> not (is_favorite page)) previous) in
+        Hashtbl.replace session.recent_page_visits graph_id visits;
+        Option.iter (fun save ->
+          try save graph_id visits with
+          | Failure message | Sqlite3.Error message -> Types.debug ("Could not save recent pages: " ^ message))
+          session.host.save_recent_pages
+      end
+    end)
+    (recent_graph_id session)
 
 let summary_candidate (page : Model.entity_summary) =
   { Outliner.label = page.title; value = page.uuid }

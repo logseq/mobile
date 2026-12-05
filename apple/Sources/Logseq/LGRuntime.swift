@@ -44,18 +44,12 @@ private struct LGCoreResponseEnvelope: Decodable, Sendable {
         let isSearchPatch: Bool?
         let isReferencePatch: Bool?
         let isQueryPatch: Bool?
-        let isRecentPagesPatch: Bool?
         let graphName: String?
         let outlinerCommandRevision: Int?
         let outlinerCommands: [LogseqOutlinerCommand]?
         let hasPendingSemanticOperations: Bool?
         let pendingSyncRequest: PendingSyncRequest?
         let pendingSyncError: String?
-
-        var isContentPatch: Bool {
-            isOutlinerPatch == true || isOutlinerContentPatch == true || isSearchPatch == true
-                || isReferencePatch == true || isQueryPatch == true || isRecentPagesPatch == true
-        }
     }
 
     struct PendingSyncRequest: Decodable, Sendable {}
@@ -240,7 +234,7 @@ public final class LGRuntime {
         if result.isPendingSyncPatch == true {
             return syncProjection(result) != lastCoreSyncProjection
         }
-        if result.isContentPatch {
+        if result.isOutlinerPatch == true || result.isOutlinerContentPatch == true || result.isSearchPatch == true || result.isReferencePatch == true || result.isQueryPatch == true {
             return true
         }
         return response != lastAuthoritativeCoreResponse
@@ -258,7 +252,7 @@ public final class LGRuntime {
         if result.isPendingSyncPatch == true {
             lastCoreSyncProjection = syncProjection(result)
             authoritativeCoreResponseInvalidated = true
-        } else if result.isContentPatch {
+        } else if result.isOutlinerPatch == true || result.isOutlinerContentPatch == true || result.isSearchPatch == true || result.isReferencePatch == true || result.isQueryPatch == true {
             if result.isOutlinerPatch == true {
                 lastCoreSyncProjection = syncProjection(result)
             }

@@ -296,7 +296,9 @@ class AndroidFeedbackRecordingTest(private val scenario: String) {
             }
             "recent-navigation" -> {
                 mount(1, dark = true)
-                apply(request("loadSidebar"))
+                val sidebar = request("loadSidebar")
+                val before = JSONObject(sidebar).getJSONObject("result").getJSONArray("recentPages")
+                apply(sidebar)
                 ui.onNodeWithTag("button.search").performClick()
                 ui.onNodeWithTag("field.search").performTextInput("Formula")
                 val hits = JSONObject(request("searchNodes", "Formula")).getJSONObject("result").getJSONArray("searchResults")
@@ -311,7 +313,8 @@ class AndroidFeedbackRecordingTest(private val scenario: String) {
                 pause()
                 if (verify) {
                     val result = JSONObject(request("loadSidebar")).getJSONObject("result")
-                    assertEquals(target, result.getJSONArray("recentPages").getJSONObject(0).getString("uuid"))
+                    assertTrue((0 until before.length()).any { before.getJSONObject(it).getString("uuid") == target })
+                    assertEquals(before.toString(), result.getJSONArray("recentPages").toString())
                     ui.onNodeWithTag("link.sidebar.page.$target").assertIsDisplayed()
                 }
             }

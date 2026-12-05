@@ -491,8 +491,7 @@ let core_projection fields =
           (string_member "query" fields)
       | _ -> None);
     graph_name = string_member "graphName" fields;
-    selected_graph_id = string_member
-      (if bool_member "isRecentPagesPatch" fields then "recentPagesGraphId" else "selectedGraphId") fields;
+    selected_graph_id = string_member "selectedGraphId" fields;
     journal_title_format = string_member "journalTitleFormat" fields;
     graphs = List.filter_map graph (list_member "graphs" fields);
     is_graph_encrypted = bool_member "isGraphEncrypted" fields;
@@ -583,7 +582,6 @@ let core_projection fields =
     is_pending_sync_patch = bool_member "isPendingSyncPatch" fields;
     is_pending_sync_projection = bool_member "isPendingSyncProjection" fields;
     is_graph_catalog_patch = bool_member "isGraphCatalogPatch" fields;
-    is_recent_pages_patch = bool_member "isRecentPagesPatch" fields;
     is_graph_snapshot_recovery = bool_member "isGraphSnapshotRecovery" fields }
 
 let error_message fields =

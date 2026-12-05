@@ -476,7 +476,7 @@ let recent_pages_follow_navigation_and_survive_offline_restart () =
       cache id;
       let db = match Graph_store.restore_db (path id) with
         | Ok db -> db | Error message -> fail message in
-      let pages = List.init (cap + 1) (fun index ->
+      let pages = List.init (2 * cap) (fun index ->
         let eid = Ds.Entity_id (10 + index) in
         [ Ds.Add (eid, "block/uuid", Ds.Uuid (page index));
           Ds.Add (eid, "block/name", Ds.String (page index));
@@ -494,14 +494,19 @@ let recent_pages_follow_navigation_and_survive_offline_restart () =
     prepare "graph-b";
     let initial = recent (select_graph "graph-a") in
     check_eq (List.length initial) cap;
-    check (not (List.mem (page 0) initial));
+    check (not (List.mem (page 0) initial || List.mem (page 1) initial));
+    check_eq ~msg:"opening a page already listed in the edited-page fallback keeps its position"
+      (open_page "select-sidebar-page" (List.hd (List.rev initial))) initial;
     let from_link = open_page "open-node" (page 0) in
-    check_eq ~msg:"journal links promote pages outside the original Recent list"
-      (List.hd from_link) (page 0);
+    check_eq ~msg:"journal links add pages absent from Recent"
+      from_link (page 0 :: List.take (cap - 1) initial);
     let from_search = open_page "open-search-result" (page 1) in
-    let expected = List.take cap (page 1 :: page 0 :: List.filter ((<>) (page 1)) initial) in
-    Alcotest.(check (list string)) "search results promote pages without duplicates" expected from_search;
-    check_eq (List.length from_search) cap;
+    check_eq ~msg:"search adds new pages at the top"
+      from_search (page 1 :: List.take (cap - 1) from_link);
+    check_eq ~msg:"searching for a listed page retains its position"
+      (open_page "open-search-result" (page 0)) from_search;
+    check_eq ~msg:"following a link to a listed page retains its position"
+      (open_page "open-node" (page 0)) from_search;
     let full_history = List.init cap (fun i -> page (cap - 1 - i)) in
     List.iter (fun uuid -> ignore (open_page "open-node" uuid)) (List.rev full_history);
     check_eq ~msg:"opening a favorite from the sidebar keeps all visited pages"
@@ -513,31 +518,19 @@ let recent_pages_follow_navigation_and_survive_offline_restart () =
     restart ();
     check_eq ~msg:"a favorite leaves the visit order intact after restart"
       (recent (select_graph "graph-a")) full_history;
-    let from_sidebar = open_page "select-sidebar-page" (page 0) in
-    check_eq ~msg:"a page added to Recent can be reopened from the sidebar"
-      (List.take 2 from_sidebar) [page 0; page (cap - 1)];
-    ignore (open_page "open-search-result" (page cap));
-    let session () = !(host.Mobile_session.session) in
-    ignore (Rpc_test.response_result (Rpc_test.dispatch_json (session ()) "closeNode" ""));
-    let state = (Session_types.state (session ())).outliner_state in
-    let record graph_id = call "executeEffect" ["kind", `String "record-sidebar-page-visit";
-      "text", `String (Yojson.Basic.to_string (`Assoc ["graphId", `String graph_id; "uuid", `String (page 0)]))] in
-    let stale = record "graph-b" in
-    check_eq ~msg:"a visit for a different graph does not publish a recent list"
-      (U.member "recentPagesGraphId" stale) `Null;
-    let reselected = record "graph-a" in
-    check_eq ~msg:"a repeat tap returns only a graph-scoped Recent patch"
-      (U.member "isRecentPagesPatch" reselected, U.member "recentPagesGraphId" reselected,
-       U.member "selectedGraphId" reselected, U.member "outlinerRows" reselected)
-      (`Bool true, `String "graph-a", `Null, `Null);
-    check ~msg:"reselecting keeps the core outliner state" ((Session_types.state (session ())).outliner_state == state);
-    check_eq ~msg:"reselecting the open page promotes it after search"
-      (List.take 2 (recent reselected)) [page 0; page cap];
+    check_eq ~msg:"reopening a page from the sidebar after restart keeps its position"
+      (open_page "select-sidebar-page" (page 0)) full_history;
+    let after_new_page = open_page "open-search-result" (page cap) in
+    check_eq ~msg:"adding another page evicts only the oldest entry"
+      after_new_page (page cap :: List.take (cap - 1) full_history);
+    ignore (Rpc_test.response_result (Rpc_test.dispatch_json !(host.Mobile_session.session) "closeNode" ""));
+    check_eq ~msg:"opening a listed page after closing search keeps the new order"
+      (open_page "select-sidebar-page" (page 1)) after_new_page;
     check_eq ~msg:"visits are isolated between graphs that share page UUIDs"
       (recent (select_graph "graph-b")) initial;
     restart ();
     check_eq ~msg:"the local catalog retains Recent across a restart without credentials"
-      (recent (select_graph "graph-a")) (recent reselected))
+      (recent (select_graph "graph-a")) after_new_page)
 
 let collapsed_nodes_survive_navigation_restart_and_graph_switches () =
   with_host (fun host dir ->
