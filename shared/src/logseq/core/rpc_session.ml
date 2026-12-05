@@ -1501,12 +1501,7 @@ let set_journal_title_format session fields =
   | Error message -> Rpc.failure "date_format_failed" message
 
 let select_page session payload =
-  match
-    ( payload
-    , match (host session).Types.graph_sidebar_pages with
-      | Some load -> load ()
-      | None -> None )
-  with
+  match payload, So.load_sidebar_pages session with
   | Some uuid, Some pages ->
     (match
        List.find_opt
@@ -1515,8 +1510,9 @@ let select_page session payload =
      with
      | Some page ->
        clear_node_navigation session;
-       let _, zoom = So.sidebar_node_destination session page in
+       let destination, zoom = So.sidebar_node_destination session page in
        set_sidebar_page session page ~zoom;
+       So.record_page_visit ~sidebar:pages session destination.uuid;
        snapshot_visible session
      | None ->
        Rpc.failure "unknown_page" "The selected page is not available")
@@ -1554,6 +1550,7 @@ let open_node_with_route ~replace session fields =
        let open_route () =
          if replace then clear_node_navigation session;
          push_node_route session route;
+         So.record_page_visit session page.uuid;
          snapshot_visible session in
        if replace then after_finishing_outliner_edit session open_route
        else open_route ()

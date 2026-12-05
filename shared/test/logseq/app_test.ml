@@ -9612,9 +9612,10 @@ let reselecting_the_current_page_preserves_loaded_rows () =
   List.iter (fun is_tag ->
     let application = App.create (ios_backend ()) in
     let page = { Model.uuid = "page-a"; title = "Project"; page_journal_day = None} in
+    let other = {page with Model.uuid = "page-b"; title = "Other project"} in
     let rows = thousand_nested_rows () in
     let sidebar = { (empty_sidebar_projection ()) with
-      Model.favorites = [ page ]; selected_page = Some page;
+      Model.recent_pages = [ other; page ]; selected_page = Some page;
       selected_page_is_tag = is_tag;
       related_rows = if is_tag then rows else [] } in
     start application;
@@ -9635,6 +9636,8 @@ let reselecting_the_current_page_preserves_loaded_rows () =
     check ~msg:"reselecting the already loaded root does not request another full snapshot"
       (not (List.exists (function Model.SelectSidebarPageEffect _ -> true | _ -> false)
         (App.model application).pending_effects));
+    check_eq ~msg:"reselecting a loaded page keeps its position in Recent"
+      (App.model application).recent_pages [other; page];
     check_eq ~msg:"a loaded page never returns to a loading placeholder"
       (descendant_with_identifier renderer (main_root renderer application)
          "status.page-loading") (-1)

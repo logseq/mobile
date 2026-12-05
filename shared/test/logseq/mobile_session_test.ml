@@ -465,6 +465,73 @@ let cold_launch_defers_sidebar_but_switching_graphs_loads_it () =
     check_eq ~msg:"switching back replaces favorites with the selected graph"
       (favorite_ids (call "bootstrapGraph" (fields "graph-a"))) ["graph-a-page"])
 
+let recent_pages_follow_navigation_and_survive_offline_restart () =
+  with_favorite_graphs (fun host call fields cache _ ->
+    let module Ds = Datascript in
+    let module U = Yojson.Basic.Util in
+    let page index = "recent-page-" ^ string_of_int index in
+    let path id = List.assoc "activePath" (fields id) |> U.to_string in
+    let cap = Graph_read.recent_page_limit in
+    let prepare id =
+      cache id;
+      let db = match Graph_store.restore_db (path id) with
+        | Ok db -> db | Error message -> fail message in
+      let pages = List.init (2 * cap) (fun index ->
+        let eid = Ds.Entity_id (10 + index) in
+        [ Ds.Add (eid, "block/uuid", Ds.Uuid (page index));
+          Ds.Add (eid, "block/name", Ds.String (page index));
+          Ds.Add (eid, "block/title", Ds.String (page index));
+          Ds.Add (eid, "block/updated-at", Ds.Int64 (Int64.of_int index)) ]) in
+      ignore (Ds.store (Ds.db_with (List.flatten pages) db)) in
+    let recent result = result |> U.member "recentPages" |> U.to_list
+      |> List.map (fun value -> U.member "uuid" value |> U.to_string) in
+    let select_graph id =
+      ignore (call "configure" ["graphId", `String id; "baseUrl", `String "https://example.com";
+        "token", `String ""]);
+      call "bootstrapGraph" (("allowSnapshotDownload", `Bool false) :: fields id) in
+    let open_page kind uuid = recent (call "executeEffect" ["kind", `String kind; "text", `String uuid]) in
+    prepare "graph-a";
+    prepare "graph-b";
+    let initial = recent (select_graph "graph-a") in
+    check_eq (List.length initial) cap;
+    check (not (List.mem (page 0) initial || List.mem (page 1) initial));
+    check_eq ~msg:"opening a page already listed in the edited-page fallback keeps its position"
+      (open_page "select-sidebar-page" (List.hd (List.rev initial))) initial;
+    let from_link = open_page "open-node" (page 0) in
+    check_eq ~msg:"journal links add pages absent from Recent"
+      from_link (page 0 :: List.take (cap - 1) initial);
+    let from_search = open_page "open-search-result" (page 1) in
+    check_eq ~msg:"search adds new pages at the top"
+      from_search (page 1 :: List.take (cap - 1) from_link);
+    check_eq ~msg:"searching for a listed page retains its position"
+      (open_page "open-search-result" (page 0)) from_search;
+    check_eq ~msg:"following a link to a listed page retains its position"
+      (open_page "open-node" (page 0)) from_search;
+    let full_history = List.init cap (fun i -> page (cap - 1 - i)) in
+    List.iter (fun uuid -> ignore (open_page "open-node" uuid)) (List.rev full_history);
+    check_eq ~msg:"opening a favorite from the sidebar keeps all visited pages"
+      (open_page "select-sidebar-page" "graph-a-page") full_history;
+    check_eq ~msg:"opening a favorite via a node link keeps all visited pages"
+      (open_page "open-node" "graph-a-page") full_history;
+    let catalog_path = Filename.concat (Filename.dirname (path "graph-a")) "catalog.sqlite" in
+    let restart () = ignore (Mobile_session.call host (open_request catalog_path)) in
+    restart ();
+    check_eq ~msg:"a favorite leaves the visit order intact after restart"
+      (recent (select_graph "graph-a")) full_history;
+    check_eq ~msg:"reopening a page from the sidebar after restart keeps its position"
+      (open_page "select-sidebar-page" (page 0)) full_history;
+    let after_new_page = open_page "open-search-result" (page cap) in
+    check_eq ~msg:"adding another page evicts only the oldest entry"
+      after_new_page (page cap :: List.take (cap - 1) full_history);
+    ignore (Rpc_test.response_result (Rpc_test.dispatch_json !(host.Mobile_session.session) "closeNode" ""));
+    check_eq ~msg:"opening a listed page after closing search keeps the new order"
+      (open_page "select-sidebar-page" (page 1)) after_new_page;
+    check_eq ~msg:"visits are isolated between graphs that share page UUIDs"
+      (recent (select_graph "graph-b")) initial;
+    restart ();
+    check_eq ~msg:"the local catalog retains Recent across a restart without credentials"
+      (recent (select_graph "graph-a")) after_new_page)
+
 let collapsed_nodes_survive_navigation_restart_and_graph_switches () =
   with_host (fun host dir ->
     let path = Filename.concat dir "catalog.sqlite" in
@@ -931,6 +998,7 @@ let cases =
     case "sync errors follow operations through other acceptances and lost replies" sync_errors_follow_their_operations_through_other_acceptances_and_lost_replies;
     case "server rejections survive restart and stay graph scoped" server_rejections_survive_restart_and_remain_scoped_to_the_graph;
     case "collapsed nodes survive navigation restart and graph switches" collapsed_nodes_survive_navigation_restart_and_graph_switches;
+    case "recent pages follow navigation and survive an offline restart" recent_pages_follow_navigation_and_survive_offline_restart;
     case "first cached graph bootstrap loads favorites" first_cached_graph_bootstrap_loads_favorites;
     case "first download import loads favorites" first_download_import_loads_favorites;
     case "cold launch defers sidebar but switching graphs loads it" cold_launch_defers_sidebar_but_switching_graphs_loads_it; case "assets are stored inside the open graph" assets_are_stored_inside_the_open_graph; case "configured identity authors new nodes and survives reopen" configured_identity_authors_new_nodes_and_survives_reopen;

@@ -488,6 +488,8 @@ let built_in_class db eid =
   | Some (Ds.Keyword ident) -> S.starts_with ~prefix:"logseq.class/" ident
   | _ -> false
 
+let recent_page_limit = 15
+
 let sidebar_pages decrypt_title db =
   let favorites =
     match favorite_page_eid db with
@@ -615,7 +617,7 @@ let sidebar_pages decrypt_title db =
       | Seq.Nil -> Seq.Nil
       | Seq.Cons (x, rest) -> Seq.Cons (x, take (n - 1) rest)
   in
-  { favorites; recent_pages = List.of_seq (take 15 recent_seq) }
+  { favorites; recent_pages = List.of_seq (take recent_page_limit recent_seq) }
 
 let page_block decrypt_title db eid =
   match page_summary decrypt_title db eid with

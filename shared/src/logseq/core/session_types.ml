@@ -146,6 +146,8 @@ type host_options =
   ; load_graph_catalog : (unit -> string option) option
   ; load_collapsed_nodes : (string -> string list) option
   ; save_collapsed_nodes : (string -> string list -> unit) option
+  ; load_recent_pages : (string -> string list) option
+  ; save_recent_pages : (string -> string list -> unit) option
   ; save_graph_catalog : (string -> unit) option
   }
 
@@ -187,6 +189,8 @@ type session =
   { host : host_options
   ; state : session_state ref
   ; collapsed_nodes : (string, Outliner_state.Sset.t) Hashtbl.t
+  ; recent_page_visits : (string, string list) Hashtbl.t
+  ; recent_pages_cache : (Graph.sidebar_pages * string list * Graph.sidebar_pages) option ref
   ; reference_cache : (string, Model.block list) Hashtbl.t
   ; reference_collapsed : (string option * string, bool) Hashtbl.t
   ; result_view_cache : Result_view.cache
@@ -262,6 +266,8 @@ let default_options =
     save_graph_catalog = None;
     load_collapsed_nodes = None;
     save_collapsed_nodes = None;
+    load_recent_pages = None;
+    save_recent_pages = None;
   }
 
 let state session = !(session.state)
@@ -321,6 +327,8 @@ let create_session ?(journal_tasks = Journal_task_dates.create_cache ()) options
   {
     host = options;
     collapsed_nodes = Hashtbl.create 4;
+    recent_page_visits = Hashtbl.create 4;
+    recent_pages_cache = ref None;
     reference_cache = Hashtbl.create 8;
     reference_collapsed = Hashtbl.create 32;
     result_view_cache = Result_view.create_cache ();
