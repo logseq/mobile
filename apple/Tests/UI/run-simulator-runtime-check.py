@@ -35,7 +35,7 @@ def terminate_app(simulator, bundle):
         pass
 
 
-def launch_with_result_file(simulator, bundle, environment, timeout):
+def launch_with_result_file(simulator, bundle, environment, result_name, timeout):
     # CoreSimulator can still be busy registering apps after the first install.
     command_timeout = max(60, timeout)
     try:
@@ -43,8 +43,7 @@ def launch_with_result_file(simulator, bundle, environment, timeout):
                              capture_output=True, text=True, timeout=command_timeout).stdout.strip())
     except subprocess.TimeoutExpired:
         raise SystemExit(f"Simulator app container lookup timed out after {command_timeout} seconds") from None
-    result_file = container / "Library/Caches/runtime-check-result.txt"
-    result_file.unlink(missing_ok=True)
+    result_file = container / "Library/Caches" / result_name
     # CoreSimulator can run the app while the launch client still waits for a reply.
     with subprocess.Popen(["xcrun", "simctl", "launch", "--terminate-running-process", simulator, bundle],
                           env=environment) as launcher:
@@ -78,6 +77,7 @@ def launch_with_result_file(simulator, bundle, environment, timeout):
         finally:
             if launcher.poll() is None:
                 launcher.kill()
+            result_file.unlink(missing_ok=True)
 
 
 def main():
@@ -94,9 +94,11 @@ def main():
         fcntl.flock(build_lock, fcntl.LOCK_SH)
         directory = Path(temporary)
         source = directory / "check.swift"
-        result_report = """
+        # Each invocation has its own result, including when reusing the test app's data container.
+        result_name = f"{directory.name}-result.txt"
+        result_report = f"""
         try? FileManager.default.createDirectory(at: URL.cachesDirectory, withIntermediateDirectories: true)
-        try? message.write(to: URL.cachesDirectory.appendingPathComponent("runtime-check-result.txt"),
+        try? message.write(to: URL.cachesDirectory.appendingPathComponent("{result_name}"),
                            atomically: true, encoding: .utf8)""" if use_result_file else ""
         source.write_text(Path(entry).read_text() if benchmark else Path(entry).read_text().replace("@main", "", 1) + f"""
 import SwiftUI
@@ -245,7 +247,7 @@ import SwiftUI
             print("Launching the simulator runtime check", flush=True)
             if use_result_file:
                 # The app owns the result, even if the simulator's console disconnects.
-                launch_with_result_file(SIMULATOR, bundle, launch_environment, timeout)
+                launch_with_result_file(SIMULATOR, bundle, launch_environment, result_name, timeout)
                 return
             output = subprocess.run(["xcrun", "simctl", "launch", "--console", "--terminate-running-process", SIMULATOR, bundle],
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
