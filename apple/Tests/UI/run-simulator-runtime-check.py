@@ -45,23 +45,39 @@ def launch_with_result_file(simulator, bundle, environment, timeout):
         raise SystemExit(f"Simulator app container lookup timed out after {command_timeout} seconds") from None
     result_file = container / "Library/Caches/runtime-check-result.txt"
     result_file.unlink(missing_ok=True)
-    try:
-        run(["xcrun", "simctl", "launch", "--terminate-running-process", simulator, bundle],
-            env=environment, timeout=command_timeout)
-    except subprocess.TimeoutExpired:
-        raise SystemExit(f"Simulator app launch timed out after {command_timeout} seconds") from None
-    deadline = time.monotonic() + timeout
-    result = ""
-    while time.monotonic() < deadline:
-        result = result_file.read_text() if result_file.is_file() else ""
-        if result == "RUNTIME_CHECK_COMPLETE":
-            print(result, flush=True)
-            return
-        if result.startswith("RUNTIME_CHECK_FAILED"):
-            raise SystemExit(result)
-        time.sleep(0.2)
-    raise SystemExit(f"Simulator runtime check did not finish within {timeout} seconds "
-                     f"(last status: {result or 'app produced no status'})")
+    # CoreSimulator can run the app while the launch client still waits for a reply.
+    with subprocess.Popen(["xcrun", "simctl", "launch", "--terminate-running-process", simulator, bundle],
+                          env=environment) as launcher:
+        try:
+            launch_deadline = time.monotonic() + command_timeout
+            check_deadline = None
+            while True:
+                try:
+                    result = result_file.read_text()
+                except FileNotFoundError:
+                    result = ""
+                if result == "RUNTIME_CHECK_COMPLETE":
+                    print(result, flush=True)
+                    return
+                if result.startswith("RUNTIME_CHECK_FAILED"):
+                    raise SystemExit(result)
+
+                now = time.monotonic()
+                status = launcher.poll()
+                if check_deadline is None:
+                    if result == "RUNTIME_CHECK_RUNNING" or status == 0:
+                        check_deadline = now + timeout
+                    elif status is not None:
+                        raise SystemExit(f"Simulator app launch failed (exit {status})")
+                    elif now >= launch_deadline:
+                        raise SystemExit(f"Simulator app launch timed out after {command_timeout} seconds")
+                elif now >= check_deadline:
+                    raise SystemExit(f"Simulator runtime check did not finish within {timeout} seconds "
+                                     f"(last status: {result or 'app produced no status'})")
+                time.sleep(0.2)
+        finally:
+            if launcher.poll() is None:
+                launcher.kill()
 
 
 def main():
