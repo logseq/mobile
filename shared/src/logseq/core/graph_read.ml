@@ -63,6 +63,87 @@ let has_tag db eid ident =
   Option.exists (has_ref db eid "block/tags")
     (Ds.entid db "db/ident" (Ds.Keyword ident))
 
+let list_type_attr = "logseq.property/order-list-type"
+
+let list_type db eid =
+  let label = function
+    | Some (Ds.String value | Ds.Keyword value) -> Some (String.lowercase_ascii value)
+    | _ -> None in
+  match value db eid list_type_attr with
+  | None -> None
+  | Some value_ ->
+    match Ds_value.ref_eid db list_type_attr value_ with
+    | Some id -> (match label (value db id "block/title") with
+        | Some _ as title -> title
+        | None -> label (value db id "block/name"))
+    | None -> label (Some value_)
+
+let outline_list_item db eid =
+  value db eid "block/order" <> None
+  && value db eid "block/closed-value-property" = None
+  && value db eid "logseq.property/created-from-property" = None
+
+let has_numbered_lists db =
+  Seq.uncons (Ds.Db.datoms db Ds.Aevt ~a:list_type_attr ()) <> None
+
+let numbered_list_markers db =
+  let numbers = Hashtbl.create 8 in
+  let styles = Hashtbl.create 8 in
+  let numbered eid = list_type db eid = Some "number" in
+  let style parent =
+    let seen = Hashtbl.create 4 in
+    let rec depth count eid =
+      match Hashtbl.find_opt styles eid with
+      | Some cached -> (count + cached) mod 3
+      | None ->
+        if Hashtbl.mem seen eid || not (numbered eid) then count mod 3
+        else begin
+          Hashtbl.add seen eid ();
+          match ref_eids db eid "block/parent" with
+          | next :: _ -> depth (count + 1) next
+          | [] -> (count + 1) mod 3
+        end in
+    let result = depth 0 parent in
+    Hashtbl.replace styles parent result;
+    result in
+  let rec alphabetic n =
+    let letter = String.make 1 (Char.chr (Char.code 'a' + (n - 1) mod 26)) in
+    if n <= 26 then letter else alphabetic ((n - 1) / 26) ^ letter in
+  let roman n =
+    let result = Buffer.create 8 in
+    ignore (List.fold_left (fun remaining (value, numeral) ->
+      for _ = 1 to remaining / value do Buffer.add_string result numeral done;
+      remaining mod value) n
+      [1000, "m"; 900, "cm"; 500, "d"; 400, "cd"; 100, "c"; 90, "xc"; 50, "l";
+       40, "xl"; 10, "x"; 9, "ix"; 5, "v"; 4, "iv"; 1, "i"]);
+    Buffer.contents result in
+  let table parent =
+    match Hashtbl.find_opt numbers parent with
+    | Some table -> table
+    | None ->
+      let table = Hashtbl.create 16 in
+      let siblings = Ds_value.datoms_by_ref db Ds.Aevt "block/parent" parent
+        |> Seq.filter_map (fun (d : Ds.datom) ->
+             if outline_list_item db d.e then
+               Option.map (fun order -> order, d.e) (string_value (value db d.e "block/order"))
+             else None)
+        |> List.of_seq |> List.sort compare in
+      let style = style parent in
+      ignore (List.fold_left (fun count (_, eid) ->
+        if numbered eid then begin
+          let marker = match style with
+            | 1 -> alphabetic count | 2 when count < 4000 -> roman count | _ -> string_of_int count in
+          Hashtbl.add table eid (count, marker ^ ".");
+          count + 1
+        end else 1) 1 siblings);
+      Hashtbl.add numbers parent table;
+      table in
+  fun eid ->
+    if not (numbered eid) then None
+    else match ref_eids db eid "block/parent" with
+      | [] -> Some (1, "1.")
+      | parent :: _ -> Hashtbl.find_opt (table parent) eid
+
 let is_comments_area db eid = has_tag db eid "logseq.class/Comments"
 
 let is_comment db eid =

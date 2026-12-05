@@ -62,6 +62,7 @@ let split uuid expected before after =
       split_uuid = uuid;
       split_placement = State.After;
       split_expected_title = expected;
+      start_numbered = false;
       before;
       after;
     }

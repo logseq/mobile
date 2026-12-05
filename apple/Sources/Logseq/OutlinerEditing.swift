@@ -137,6 +137,11 @@ enum NativeEditorInputPolicy {
         let emptyPairs: [EmptyPair]?
         let multiline: Bool?
         let code: Bool?
+        let numberPrefix: String?
+    }
+
+    static func numberPrefix(_ inputPolicy: String) -> String? {
+        (try? JSONDecoder().decode(Policy.self, from: Data(inputPolicy.utf8)))?.numberPrefix
     }
 
     static func usesCodePresentation(_ inputPolicy: String) -> Bool {
@@ -165,6 +170,11 @@ enum NativeEditorInputPolicy {
 }
 
 enum OutlinerLayoutMetrics {
+    static let listMarkerTextWidth: CGFloat = 30
+    static let listMarkerIconWidth: CGFloat = 18
+    static let listMarkerSpacing: CGFloat = 2
+    static var listMarkerWidth: CGFloat { listMarkerTextWidth + listMarkerIconWidth + listMarkerSpacing }
+
     static let outerHorizontalInset: CGFloat = 8
     static let indentation: CGFloat = 22
     static let bulletHitSize: CGFloat = 24

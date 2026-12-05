@@ -2539,14 +2539,19 @@ let rec dispatch session action payload =
            let* assets = match List.assoc_opt "assets" fields with
              | Some (`List (_ :: _ as assets)) -> Ok assets
              | _ -> Error "Image paste requires at least one image" in
-           let* assets = List.fold_left (fun result asset ->
+           let numbering = match List.assoc_opt "numbering" fields with Some (`List values) -> values | _ -> [] in
+           let* assets = List.fold_left (fun result (index, asset) ->
              let* prepared = result in
              match asset with
              | `Assoc fields ->
                (match Rpc.asset_metadata fields with
                 | Error (_, message) -> Error message
-                | Ok _ -> Ok (`Assoc (("targetBlockId", `String uuid) :: List.remove_assoc "targetBlockId" fields) :: prepared))
-             | _ -> Error "Invalid pasted image metadata") (Ok []) assets in
+                | Ok _ ->
+                  let style = match List.nth_opt numbering index with
+                    | Some (`Bool _ as numbered) -> ["copiedNumbered", numbered] | _ -> [] in
+                  let fields = List.remove_assoc "copiedNumbered" (List.remove_assoc "targetBlockId" fields) in
+                  Ok (`Assoc (("targetBlockId", `String uuid) :: style @ fields) :: prepared))
+             | _ -> Error "Invalid pasted image metadata") (Ok []) (List.mapi (fun index asset -> index, asset) assets) in
            Ok (title, caret, List.rev assets) in
          (match prepared with
           | Error message -> Rpc.failure "invalid_image_paste" message
@@ -3187,7 +3192,14 @@ let rec dispatch session action payload =
           && Graph_read.value db eid "logseq.property/deleted-at" = None) in
     Rpc.add_asset ~prepare_file:h.import_asset_file ~can_replace_target ~order_after_target
       payload s.model now_ms target prepare_view
-      (fun order block -> Pump.asset_datoms_operation ?order session block Ops.Applied)
+      (fun order block ->
+        Pump.asset_datoms_operation ?order session block Ops.Applied |> Result.map
+          (fun (operation : Ops.pending_operation) ->
+            match operation.intent, asset_field "copiedNumbered" with
+            | Ops.Create_asset asset, Some (`Bool numbered) ->
+              let numbering = Some (if numbered then `Numbered (fresh_squuid ()) else `Bullet) in
+              {operation with intent = Ops.Create_asset {asset with numbering}}
+            | _ -> operation))
       stage
   | "addChildBlock" ->
     Rpc.add_child_block payload s.model now_ms

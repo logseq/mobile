@@ -311,13 +311,13 @@ let plan db ~now ~fresh_uuid operation =
       @ (match lang with None -> [] | Some lang -> [set db uuid "logseq.property.code/lang" (Some (Ops.String_value lang))])
     | Apply (uuid, Number children) ->
       let targets = if children then Datascript_value.datoms_by_ref db Ds.Aevt "block/parent" (eid db uuid)
-        |> List.of_seq |> List.filter_map (fun (d : Ds.datom) -> Read.uuid_for_eid db d.e) else [uuid] in
-      let attr = "logseq.property/order-list-type" in
-      let on = List.exists (fun uuid -> Read.value db (eid db uuid) attr <> None) targets in
-      List.concat_map (fun uuid -> if on then [set db uuid attr None] else
-        let value_uuid = fresh_uuid () in
-        [Ops.Create_property_value {uuid = value_uuid; owner_uuid = uuid; property_ident = attr;
-          content = Ops.String_value "number"; created_at = now};
-         set db uuid attr (Some (Ops.Ref_uuid value_uuid))]) targets
+        |> Seq.filter (fun (d : Ds.datom) -> Read.outline_list_item db d.e)
+        |> Seq.filter_map (fun (d : Ds.datom) -> Read.uuid_for_eid db d.e)
+        |> List.of_seq else [uuid] in
+      let numbered = List.for_all (fun uuid -> Read.list_type db (eid db uuid) = Some "number") targets in
+      let set_list_type = Pending_projection.list_type_writer db ~now ~fresh_uuid in
+      let changes = List.concat_map (fun uuid ->
+        set_list_type ~uuid (if numbered then None else Some "number")) targets in
+      if changes = [] then [] else [Ops.Atomic changes]
     | Apply (_, _) -> [])
   with Invalid_argument message | Failure message -> Error message

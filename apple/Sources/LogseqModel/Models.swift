@@ -487,6 +487,7 @@ public struct LogseqOutlinerCommand: Codable, Equatable, Sendable {
         public struct Asset: Codable, Equatable, Sendable {
             public let uuid: String
             public let assetType: String
+            public let numbered: Bool?
         }
 
         public let graphId: String

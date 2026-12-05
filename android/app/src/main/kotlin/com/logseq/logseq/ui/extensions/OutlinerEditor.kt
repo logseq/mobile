@@ -148,6 +148,9 @@ internal fun OutlinerEditor(
     val selectionRevision = context.int("selection-revision") ?: 0
     val inputPolicy = context.string("input-policy") ?: "{}"
     val focusEnabled = context.bool("focus-enabled") == true
+    val numberPrefix = remember(inputPolicy) {
+        runCatching { JSONObject(inputPolicy).optString("numberPrefix") }.getOrDefault("")
+    }
     val code = remember(inputPolicy) { runCatching { org.json.JSONObject(inputPolicy).optBoolean("code") }.getOrDefault(false) }
     val multiline = remember(inputPolicy) { runCatching { org.json.JSONObject(inputPolicy).optBoolean("multiline") }.getOrDefault(false) }
     val codeLanguage = remember(inputPolicy) { runCatching { org.json.JSONObject(inputPolicy).optString("language") }.getOrDefault("") }
@@ -164,6 +167,8 @@ internal fun OutlinerEditor(
     var rememberedModelTitle: String by remember { EditorRef(modelTitle) }
     var rememberedSelectionRevision: Int by remember { EditorRef(selectionRevision) }
     var rememberedBlockId: String by remember { EditorRef(blockId) }
+    var numberedShortcutBlockId: String? by remember { EditorRef<String?>(null) }
+    if (numberPrefix.isEmpty()) numberedShortcutBlockId = null
     var awaitingHandoff: Boolean by remember { EditorRef(false) }
     var retainedReturn: EditorHandoff.Return? by remember { EditorRef<EditorHandoff.Return?>(null) }
     // Each segment buffers native edits after a structural edit until acknowledgement.
@@ -303,6 +308,21 @@ internal fun OutlinerEditor(
             (composing && publishedInput == Triple(title, caret, false)) ||
             (title == modelTitle && publishedInput == null)
         ) return
+        if (!composing && numberPrefix.isNotEmpty() && numberedShortcutBlockId != blockId &&
+            caret >= numberPrefix.length && title.startsWith(numberPrefix)
+        ) {
+            numberedShortcutBlockId = blockId
+            val normalized = title.removePrefix(numberPrefix)
+            val selection = TextRange(
+                (input.selection.start - numberPrefix.length).coerceAtLeast(0),
+                (input.selection.end - numberPrefix.length).coerceAtLeast(0),
+            )
+            applyNativeValue(TextFieldValue(normalized, selection))
+            publishedTitles.add(normalized)
+            publishedInput = Triple(normalized, selection.start, false)
+            context.emit("start-numbered-list", "title" to title, "caret-utf16-offset" to caret)
+            return
+        }
         if (publishedTitles.lastOrNull() != title) publishedTitles.add(title)
         publishedInput = published
         context.emit(if (composing) "composing-text-change" else "text-change",
@@ -579,7 +599,7 @@ internal fun OutlinerEditor(
     }
 
     fun submitPaste() {
-        val images = AndroidBlockClipboard.imageUris(androidContext, clipboard.primaryClip)
+        val images = AndroidBlockClipboard.images(androidContext, clipboard.primaryClip)
         if (images.isNotEmpty()) {
             val importer = importPastedImage ?: return
             if (importingImages || awaitingHandoff) return
@@ -588,9 +608,10 @@ internal fun OutlinerEditor(
                 val assets = mutableListOf<JSONObject>()
                 var handedOff = false
                 try {
-                    for (uri in images) assets.add(importer(uri))
+                    for (image in images) assets.add(importer(image.uri))
                     if (latestBlockId == blockId && latestSelectionRevision == selectionRevision && !awaitingHandoff) {
                         val payload = JSONObject().put("assets", JSONArray(assets))
+                            .put("numbering", JSONArray(images.map { it.numbered }))
                             .put("targetBlockId", blockId).put("beforeTitle", value.text)
                             .put("selectionStart", value.selection.min)
                             .put("selectionLength", value.selection.max - value.selection.min)

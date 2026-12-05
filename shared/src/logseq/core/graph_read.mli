@@ -16,6 +16,11 @@ val uuid_value : Datascript.value option -> string option
 val int_value : Datascript.value option -> int option
 val uuid_for_eid : Datascript.db -> int -> string option
 val has_ref : Datascript.db -> int -> string -> int -> bool
+val list_type_attr : string
+val list_type : Datascript.db -> int -> string option
+val outline_list_item : Datascript.db -> int -> bool
+val has_numbered_lists : Datascript.db -> bool
+val numbered_list_markers : Datascript.db -> int -> (int * string) option
 val ref_eids : Datascript.db -> int -> string -> int list
 val recycled : Datascript.db -> int -> bool
 val is_comments_area : Datascript.db -> int -> bool

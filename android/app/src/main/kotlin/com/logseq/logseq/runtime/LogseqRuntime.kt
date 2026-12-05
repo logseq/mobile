@@ -1169,7 +1169,7 @@ internal class LogseqRuntime(
                 val paths = clipboard.images.map { image ->
                     graphAssetLoader.load(image.uuid, image.assetType, clipboard.graphId)
                 }
-                platformServices.copyImages(paths, replacing = timestamp)
+                platformServices.copyImages(paths, replacing = timestamp, numbering = clipboard.images.map { it.numbered })
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

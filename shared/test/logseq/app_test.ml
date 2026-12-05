@@ -447,7 +447,7 @@ let journal_outline_row uuid page_id title journal_title journal_day depth =
     Model.row_uuid = uuid;
     row_loaded = true;
     row_cached = false;
-    row_metadata_json = "{}"; row_task_dates_json = ""; row_list_number = None;
+    row_metadata_json = "{}"; row_task_dates_json = ""; row_list_number = None; row_list_marker = None;
     row_display_type = None;
     row_is_embed = false;
     row_embed_source_uuid = None;
@@ -1967,7 +1967,7 @@ let authentication_screen_uses_the_product_name_on_every_host () =
 let outliner_editor_extension_contract_is_pinned () =
   check_eq ~msg:"the native editor registry must match the LG wire schema"
     (Lui_extension.fingerprint (View.outliner_editor_schema ()))
-    "lui-extension-v1|15:outliner-editor|profiles:android/kotlin,ios/swiftui|standard-children:0|children:|properties:12:input-policy:string:required:none,13:focus-enabled:bool:required:none,18:caret-utf16-offset:int:required:none,18:selection-revision:int:required:none,5:title:string:required:none,8:block-id:string:required:none|events:11:text-change[18:caret-utf16-offset:int:required,5:title:string:required],12:caret-change[18:caret-utf16-offset:int:required],13:ime-dismissed[],13:paste-content[5:value:string:required],21:composing-text-change[18:caret-utf16-offset:int:required,5:title:string:required],5:paste[18:caret-utf16-offset:int:required,5:title:string:required],6:return[18:caret-utf16-offset:int:required,5:title:string:required],9:backspace[16:selection-length:int:required,5:title:string:required]"
+    "lui-extension-v1|15:outliner-editor|profiles:android/kotlin,ios/swiftui|standard-children:0|children:|properties:12:input-policy:string:required:none,13:focus-enabled:bool:required:none,18:caret-utf16-offset:int:required:none,18:selection-revision:int:required:none,5:title:string:required:none,8:block-id:string:required:none|events:11:text-change[18:caret-utf16-offset:int:required,5:title:string:required],12:caret-change[18:caret-utf16-offset:int:required],13:ime-dismissed[],13:paste-content[5:value:string:required],19:start-numbered-list[18:caret-utf16-offset:int:required,5:title:string:required],21:composing-text-change[18:caret-utf16-offset:int:required,5:title:string:required],5:paste[18:caret-utf16-offset:int:required,5:title:string:required],6:return[18:caret-utf16-offset:int:required,5:title:string:required],9:backspace[16:selection-length:int:required,5:title:string:required]"
 
 let outliner_block_content_extension_contract_is_pinned () =
   check_eq ~msg:"the rich block renderer must match the LG wire schema"
@@ -2710,7 +2710,7 @@ let outline_row uuid title =
     Model.row_uuid = uuid;
     row_loaded = true;
     row_cached = false;
-    row_metadata_json = "{}"; row_task_dates_json = ""; row_list_number = None;
+    row_metadata_json = "{}"; row_task_dates_json = ""; row_list_number = None; row_list_marker = None;
     row_display_type = None;
     row_is_embed = false;
     row_embed_source_uuid = None;

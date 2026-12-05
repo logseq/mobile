@@ -60,6 +60,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.logseq.logseq.runtime.logseqIconResolver
@@ -150,7 +151,7 @@ private data class OutlinerRowPayload(
     val title: String,
     val embedSourceUuid: String?,
     val pdfPage: Int?,
-    val listNumber: Int?,
+    val listMarker: String?,
     val nodeIconJson: String?,
     val markupJson: String,
     val plainText: String?,
@@ -222,7 +223,8 @@ private fun parseOutlinerRowPayload(encoded: String?): OutlinerRowPayload? {
         title = title,
         embedSourceUuid = if (raw.isNull("embedSourceUuid")) null else raw.optString("embedSourceUuid").ifEmpty { null },
         pdfPage = raw.optJSONObject("pdfAnnotation")?.optInt("page"),
-        listNumber = if (raw.isNull("listNumber")) null else raw.optInt("listNumber"),
+        listMarker = raw.optString("listMarker").takeUnless { it.isEmpty() || it == "null" }
+            ?: if (raw.isNull("listNumber")) null else "${raw.optInt("listNumber")}.",
         nodeIconJson = nodeIconObj?.toString(),
         markupJson = markup,
         plainText = plainText,
@@ -315,7 +317,7 @@ private fun OutlinerBlockRow(
     }
     val guideCount = row.depth + if (row.hasChildren && !row.collapsed) 1 else 0
     val bulletDepth = if (row.hasChildren && !row.collapsed) row.depth else -1
-    val markerInset = row.depth * 22 + if (row.listNumber != null) 0 else 3
+    val markerInset = row.depth * 22 + if (row.listMarker != null) 0 else 3
 
     val guideModifier = if (guideCount <= 0) {
         Modifier.fillMaxWidth()
@@ -362,7 +364,7 @@ private fun OutlinerBlockRow(
                     val zoomTarget = row.embedSourceUuid ?: row.uuid
                     Box(
                         modifier = Modifier
-                            .size(24.dp)
+                            .size(width = if (row.listMarker != null) 50.dp else 24.dp, height = 24.dp)
                             .semantics {
                                 testTag = "button.outliner.zoom.${row.uuid}.${row.title}"
                                 testTagsAsResourceId = true
@@ -379,11 +381,23 @@ private fun OutlinerBlockRow(
                         contentAlignment = Alignment.Center,
                     ) {
                         when {
-                            row.listNumber != null -> Text(
-                                text = "${row.listNumber}.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            row.listMarker != null -> Row(
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+                                    row.nodeIconJson?.let { NodeIcon(it, size = 18, muted = false) }
+                                }
+                                Text(
+                                    text = row.listMarker,
+                                    modifier = Modifier.width(30.dp).testTag("outliner.number.${row.uuid}"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    textAlign = TextAlign.End,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
                             row.nodeIconJson != null -> NodeIcon(row.nodeIconJson, size = 18, muted = false)
                             else -> Icon(
                                 imageVector = masterIcons.getValue(

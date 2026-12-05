@@ -1,3 +1,4 @@
+val number_prefix : string
 val native_input_policy : string
 
 (** Outliner reducer state, commands, and pure editing operations. *)
@@ -98,6 +99,7 @@ type outliner_message =
   | Text_pasted of outliner_text
   | Text_composing of outliner_text
   | Text_changed of outliner_text
+  | Start_numbered_list of outliner_text
   | Caret_moved of int
   | Return_pressed
   | Return_pressed_with_text of outliner_text
@@ -126,6 +128,7 @@ type outliner_split =
   { split_uuid : string
   ; split_placement : outliner_placement
   ; split_expected_title : string
+  ; start_numbered : bool
   ; before : string
   ; after : string
   }
@@ -153,6 +156,7 @@ type outliner_command =
   | Editor_error of string
   | Commit_title of Pending_ops.pending_title
   | Split_at of outliner_split
+  | Set_numbered of string * bool
   | Merge_into_previous of outliner_merge
   | Reparent_blocks of Pending_ops.pending_move list
   | Request_delete_confirmation of string list

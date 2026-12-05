@@ -15,14 +15,14 @@ internal data class OutlinerPlatformCommand(
     val imageClipboard: ImageClipboard? = null,
 ) {
     data class ImageClipboard(val graphId: String, val images: List<Asset>) {
-        data class Asset(val uuid: String, val assetType: String)
+        data class Asset(val uuid: String, val assetType: String, val numbered: Boolean? = null)
 
         companion object {
             fun fromJson(value: JSONObject): ImageClipboard {
                 val images = value.getJSONArray("images")
                 return ImageClipboard(value.getString("graphId"), (0 until images.length()).map { index ->
                     val asset = images.getJSONObject(index)
-                    Asset(asset.getString("uuid"), asset.getString("assetType"))
+                    Asset(asset.getString("uuid"), asset.getString("assetType"), asset.opt("numbered") as? Boolean)
                 })
             }
         }

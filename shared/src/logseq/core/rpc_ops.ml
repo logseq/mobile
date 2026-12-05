@@ -226,7 +226,7 @@ let asset_datoms_operation ?order cursor state (block : Model.block) load_contex
                     asset_size;
                     asset_checksum;
                     image_dimensions = None;
-                    transcript = None;
+                    transcript = None; numbering = None;
                   };
             }
         | None -> Error "asset destination is not available")

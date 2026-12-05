@@ -109,6 +109,7 @@ type pending_asset =
   ; asset_checksum : string
   ; image_dimensions : (int * int) option
   ; transcript : pending_insert option
+  ; numbering : [ `Bullet | `Numbered of string ] option
   }
 
 type pending_moves =
@@ -673,7 +674,10 @@ let rec intent_json intent =
           ("assetChecksum", `String value.asset_checksum);
         ] @ Option.fold ~none:[] ~some:(fun (width, height) ->
           ["imageDimensions", json_object ["width", `Int width; "height", `Int height]]) value.image_dimensions
-          @ (match value.transcript with None -> [] | Some child -> ["transcript", json_object (insert_fields child)]) )
+          @ (match value.transcript with None -> [] | Some child -> ["transcript", json_object (insert_fields child)])
+          @ (match value.numbering with
+             | None -> [] | Some `Bullet -> ["listType", `Bool false]
+             | Some (`Numbered uuid) -> ["listType", `String uuid]) )
     | Move_block value ->
       ( "move-block"
       , [
@@ -831,6 +835,11 @@ let rec intent_of_json input =
         asset_size = int_field fields "assetSize";
         asset_checksum = string_field fields "assetChecksum";
         image_dimensions = Option.bind (field fields "imageDimensions") image_dimensions_of_json;
+        numbering = (match field fields "listType" with
+          | None | Some `Null -> None
+          | Some (`Bool false) -> Some `Bullet
+          | Some (`String uuid) -> Some (`Numbered uuid)
+          | _ -> invalid_arg "Invalid asset list type");
         transcript = (match field fields "transcript" with
           | None | Some `Null -> None
           | Some input ->

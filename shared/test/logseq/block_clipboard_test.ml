@@ -350,7 +350,7 @@ let copy_image_uses_native_clipboard_assets () = R.with_runtime (fun session run
     intent = Pending_ops.Create_asset {
       uuid; title = "Photo." ^ kind; page_uuid = Q.page; parent_uuid = Q.page;
       order; created_at = 1234; asset_type = kind; asset_size = 12;
-      asset_checksum = "image-checksum"; image_dimensions = None; transcript = None;
+      asset_checksum = "image-checksum"; image_dimensions = None; transcript = None; numbering = None;
     };
   }) in
   stage_image child "png" "az";
@@ -362,7 +362,7 @@ let copy_image_uses_native_clipboard_assets () = R.with_runtime (fun session run
     let images = List.find_opt (fun command -> member "type" command = `String "setClipboardImages") commands in
     check_eq ~msg:"Copy exports the native image encoding and block identity"
       (Option.map (fun command -> member "images" (member "imageClipboard" command)) images)
-      (Some (`List [`Assoc ["uuid", `String uuid; "assetType", `String kind]])))
+      (Some (`List [`Assoc ["uuid", `String uuid; "assetType", `String kind; "numbered", `Bool false]])))
     [child, "png"; grandchild, "bmp"];
   check ~msg:"Copy leaves the original image block in the graph"
     (List.mem child (ids (Graph_runtime.blocks_for_page runtime Q.page)));
@@ -372,6 +372,70 @@ let copy_image_uses_native_clipboard_assets () = R.with_runtime (fun session run
   let copied = copy session [child] in
   check ~msg:"an image with children keeps the whole subtree on the clipboard"
     (String_kit.includes ~sub:"Photo credit" (text (member "plainText" copied))))
+
+let numbered_clipboard_keeps_the_copied_style () = R.with_runtime (fun session runtime conn ->
+  let set_number uuid title =
+    block_event session "tapBlock" uuid;
+    let source = "1. " ^ title in
+    success (event session ["type", `String "startNumberedList"; "uuid", `String uuid;
+      "title", `String source; "caretUTF16Offset", `Int (Outliner_state.utf16_length source)]);
+    Editor_command_test.save session in
+  set_number Q.alpha "First";
+  set_number Q.beta "Second";
+  let copied = copy session [Q.alpha; Q.beta] in
+  check_eq (text (member "plainText" copied)) "1. First\n2. Second\n";
+  Composer_tag_test.sync_all runtime conn;
+  let db = Graph_runtime.db runtime in
+  let source = Option.get (D.entid db "block/uuid" (D.Uuid Q.alpha)) in
+  let list_value = List.hd (Graph_read.ref_eids db source Graph_read.list_type_attr) in
+  Editor_command_test.rebase runtime conn [D.RetractEntity (D.Entity_id list_value);
+    Editor_command_test.put target "block/title" (D.String "")];
+  check_eq (value runtime Q.alpha Graph_read.list_type_attr) None;
+  success (paste_copy session runtime copied);
+  let db = Graph_runtime.db runtime in
+  let marker uuid = Option.bind (D.entid db "block/uuid" (D.Uuid uuid)) (Graph_read.numbered_list_markers db) in
+  check_eq (marker target) (Some (1, "1."));
+  let pasted_id = List.hd (List.rev (children runtime Q.page)) in
+  check_eq (marker pasted_id.uuid) (Some (2, "2."));
+  let plain = "- Separator\n1. Restart\n  1. Nested\n" in
+  success (paste session pasted_id.uuid "Second" plain);
+  let db = Graph_runtime.db runtime in
+  let marker (block : Cache_model.block) =
+    Option.bind (D.entid db "block/uuid" (D.Uuid block.uuid)) (Graph_read.numbered_list_markers db) in
+  let restart = List.find (fun (b : Cache_model.block) -> b.title = "Restart") (children runtime Q.page) in
+  check_eq (marker restart) (Some (1, "1."));
+  check_eq (List.map marker (children runtime restart.uuid)) [Some (1, "a.")])
+
+let copied_image_numbering_is_projected_atomically () = R.with_runtime (fun session runtime _ ->
+  let db = Graph_runtime.db runtime in
+  let value_uuid = Graph_runtime.fresh_uuid () in
+  let make_asset uuid order numbering = Pending_ops.Create_asset {
+    uuid; title = "Photo.png"; page_uuid = Q.page; parent_uuid = Q.page; order; created_at = 1234;
+    asset_type = "png"; asset_size = 12; asset_checksum = "image-checksum";
+    image_dimensions = None; transcript = None; numbering
+  } in
+  let staged = make_asset child "az" (Some (`Numbered value_uuid)) in
+  check_eq (Pending_ops.intent_of_json (Pending_ops.intent_json staged)) staged;
+  check_ok (Graph_runtime.stage runtime {operation_id = Graph_runtime.fresh_uuid (); base_t = 42;
+    state = Pending_ops.Queued; intent = staged});
+  let copy = event session ["type", `String "blockToolbar"; "uuid", `String child; "action", `String "copy"] in
+  success copy;
+  let batch = Q.items "outlinerCommands" (member "result" copy) in
+  let command = List.find (fun command -> member "type" command = `String "setClipboardImages") batch in
+  let image = List.hd (Q.items "images" (member "imageClipboard" command)) in
+  check_eq (member "numbered" image) (`Bool true);
+  let after = Graph_runtime.db runtime in
+  check (Pending_projection.satisfied after staged);
+  let reused = Pending_projection.list_type_writer db ~now:1234 ~fresh_uuid:Graph_runtime.fresh_uuid
+    ~uuid:target (Some "number") in
+  let apply db intent = match Pending_projection.compile db intent with
+    | Ok transaction -> D.db_with transaction db | Error message -> fail message in
+  let projected = apply db (Pending_ops.Atomic
+    (Pending_ops.Save_title {uuid = target; expected_title = "Gamma result"; title = ""} :: reused)) in
+  let bullet = make_asset target "a4" (Some `Bullet) in
+  let bullet_db = apply projected bullet in
+  check ~msg:"a copied bullet image clears the marker on an empty numbered paste target"
+    (Pending_projection.satisfied bullet_db bullet))
 
 let cut_rejects_a_partial_selection () = R.with_runtime (fun _ runtime _ ->
   let open Outliner_state in
@@ -383,6 +447,8 @@ let cut_rejects_a_partial_selection () = R.with_runtime (fun _ runtime _ ->
     (match commands with [Editor_error _] -> true | _ -> false))
 
 let cases = [
+  case "native image copy and atomic paste retain the attachment list type" copied_image_numbering_is_projected_atomically;
+  case "numbered clipboard snapshots retain ordered and nested formatting" numbered_clipboard_keeps_the_copied_style;
   case "Cut rejects the entire selection if it contains an unsupported value" cut_rejects_a_partial_selection;
   case "Copy on an image block exports an image asset" copy_image_uses_native_clipboard_assets;
   case "Cut copies a subtree before removing it" cut_exports_blocks_before_removing_them;

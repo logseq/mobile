@@ -9,6 +9,14 @@ import org.json.JSONObject
 
 internal object AndroidBlockClipboard {
     private const val MIME = "application/logseq"
+    private const val IMAGE_LIST_TYPE = "com.logseq.image-list-type"
+
+    data class Image(val uri: Uri, val numbered: Boolean?)
+
+    fun imageItem(uri: Uri, numbered: Boolean?): ClipData.Item {
+        val metadata = numbered?.let { Intent().putExtra(IMAGE_LIST_TYPE, it) }
+        return ClipData.Item(null, null, metadata, uri)
+    }
 
     fun copy(context: Context, payload: String) {
         val fields = JSONObject(payload)
@@ -30,13 +38,18 @@ internal object AndroidBlockClipboard {
             .put("blocksEDN", item.intent?.getStringExtra(MIME).orEmpty()).toString()
     }
 
-    fun imageUris(context: Context, clip: ClipData?): List<Uri> {
+    fun imageUris(context: Context, clip: ClipData?): List<Uri> = images(context, clip).map { it.uri }
+
+    fun images(context: Context, clip: ClipData?): List<Image> {
         if (clip == null || !clip.description.hasMimeType("image/*")) return emptyList()
         return (0 until clip.itemCount).mapNotNull { index ->
-            clip.getItemAt(index).uri?.takeIf { uri ->
-                uri.scheme == "content" &&
-                    runCatching { context.contentResolver.getType(uri) }.getOrNull()?.startsWith("image/") == true
-            }
+            val item = clip.getItemAt(index)
+            val uri = item.uri ?: return@mapNotNull null
+            if (uri.scheme != "content" ||
+                runCatching { context.contentResolver.getType(uri) }.getOrNull()?.startsWith("image/") != true
+            ) return@mapNotNull null
+            val numbered = item.intent?.takeIf { it.hasExtra(IMAGE_LIST_TYPE) }?.getBooleanExtra(IMAGE_LIST_TYPE, false)
+            Image(uri, numbered)
         }
     }
 }

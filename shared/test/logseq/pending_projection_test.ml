@@ -450,7 +450,7 @@ let asset_projection_keeps_upload_metadata_and_built_in_class () =
         asset_size = 2048;
         asset_checksum = "abc123";
         image_dimensions = Some (1200, 800);
-        transcript = None;
+        transcript = None; numbering = None;
       }
   in
   check_eq (Ops.intent_of_json (Ops.intent_json intent)) intent;
