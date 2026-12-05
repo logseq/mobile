@@ -800,17 +800,17 @@ let normalize_title_text create_tag db uuid title =
       , entity_summaries (fun value -> Ok value) db eid "block/tags" )
     | None -> ([], [])
   in
-  let visible = function
-    | Some uuid as found when Option.exists (fun eid -> not (page_is_hidden db eid))
+  let live = function
+    | Some uuid as found when Option.exists (fun eid -> not (recycled db eid))
         (Ds.entid db "block/uuid" (Ds.Uuid uuid)) -> found
     | _ -> None in
   Ref_text.to_ids
     (fun name ->
-      match visible (known_title (refs @ tags) name) with
+      match live (known_title (refs @ tags) name) with
       | Some uuid -> Some uuid
       | None -> unique_named_uuid false db name)
     (fun name ->
-      match visible (known_title tags name) with
+      match live (known_title tags name) with
       | Some uuid -> Some uuid
       | None ->
         (match unique_named_uuid true db name with

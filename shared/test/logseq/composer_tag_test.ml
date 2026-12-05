@@ -437,7 +437,65 @@ let desktop_namespace_roots_are_reused () = R.with_runtime (fun session runtime 
   sync_all runtime conn;
   check_eq (read ()) child)
 
+let append_to_capture session suffix =
+  succeed (Rpc_test.dispatch_json session "openNode" (J.to_string (`Assoc ["uuid", `String captured])));
+  let opened = Editor_command_test.event session "tapBlock" ["uuid", `String captured] in
+  let route = items "nodeRoutes" opened |> List.rev |> List.hd in
+  let title = text (member "title" (member "editing" (member "outlinerState" route))) ^ suffix in
+  ignore (Editor_command_test.type_at session title (Outliner_state.utf16_length title));
+  Editor_command_test.save session
+
+let with_title_normalization f = R.with_runtime (fun session runtime conn ->
+  let session = Rpc_session.create_session { (Rpc_session.host session) with
+    graph_normalize_titles = Some (Graph_runtime.normalize_titles runtime) } in
+  ignore (Rpc_test.configure_plain_session session);
+  Q.open_results session;
+  f session runtime conn)
+
+let editing_a_note_preserves_its_hidden_page_link () = with_title_normalization (fun session runtime conn ->
+  let module D = Datascript in
+  let lookup name = Graph_read.unique_named_uuid false (Graph_runtime.db runtime) name in
+  succeed (send session ~body:"See [[Project Notes]]" (tags [] []));
+  let hidden = Option.get (lookup "Project Notes") in
+  sync_all runtime conn;
+  let visible = "80000000-0000-4000-8000-000000000082" in
+  let id = D.Entity_id ((Graph_runtime.db runtime).D.max_eid + 1) in
+  ignore (D.transact_conn conn [
+    D.Add (D.Lookup_ref ("block/uuid", D.Uuid hidden), "logseq.property/hide?", D.Bool true);
+    D.Add (id, "block/uuid", D.Uuid visible);
+    D.Add (id, "block/name", D.String "project notes");
+    D.Add (id, "block/title", D.String "Project Notes");
+  ]);
+  Graph_runtime.rebase runtime ((Graph_runtime.state runtime).server_t + 1) [] [hidden; visible];
+  check_eq ~msg:"fresh lookups prefer the visible homonym" (lookup "Project Notes") (Some visible);
+  append_to_capture session " after approval";
+  sync_all runtime conn;
+  check_eq ~msg:"editing an existing link preserves its hidden live target"
+    (Editor_command_test.value runtime captured "block/title")
+    (Some (D.String ("See [[" ^ hidden ^ "]] after approval"))))
+
+let editing_a_note_does_not_recreate_its_deleted_tag () = with_title_normalization (fun session runtime conn ->
+  let module D = Datascript in
+  let lookup name = Graph_read.unique_named_uuid true (Graph_runtime.db runtime) name in
+  succeed (send session ~body:"Draft #[[Weekly Review]]" (tags [] []));
+  let tag = Option.get (lookup "Weekly Review") in
+  sync_all runtime conn;
+  check_eq (tag_titles runtime captured) ["Weekly Review"];
+  check_ok (Graph_runtime.delete_page runtime tag "delete-weekly-review" 1792719000000);
+  check_eq (Editor_command_test.value runtime captured "block/title") (Some (D.String "Draft \\#Weekly Review"));
+  append_to_capture session " finished";
+  sync_all runtime conn;
+  let db = Graph_runtime.db runtime in
+  let eid = Option.get (D.entid db "block/uuid" (D.Uuid captured)) in
+  let block = Option.get (Graph_read.block (fun text -> Ok text) db eid) in
+  check_eq (Markup.parse block.references block.tags block.title |> Markup.plain_text) "Draft #Weekly Review finished";
+  check_eq (tag_titles runtime captured) [];
+  check_eq (lookup "Weekly") None;
+  check_eq (lookup "Weekly Review") None)
+
 let cases = [
+  case "unrelated edits preserve existing links to hidden live pages" editing_a_note_preserves_its_hidden_page_link;
+  case "editing a note keeps a deleted inline tag as literal text" editing_a_note_does_not_recreate_its_deleted_tag;
   case "creating children reuses desktop namespace roots under Library" desktop_namespace_roots_are_reused;
   case "recycled names do not interfere with live namespaces" recycled_names_do_not_interfere_with_live_namespaces;
   case "namespace deletion protects children and unlinks deleted leaves"

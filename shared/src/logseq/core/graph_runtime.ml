@@ -213,12 +213,16 @@ let confirmed_operation confirmed server_t _authoritative
 
 let stored_transaction runtime database (operation : Ops.pending_operation) =
   let recompile = operation.base_t <> (state runtime).server_t &&
-    match operation.intent with Ops.Add_comment _ | Ops.Set_reaction _ -> true | _ -> false in
+    match operation.intent, operation.state with
+    | Ops.Add_comment _, _ | Ops.Set_reaction _, _ -> true
+    | Ops.Delete_page _, Ops.Accepted _ -> false
+    | Ops.Delete_page _, _ -> true
+    | _ -> false in
   match Graph_sqlite.pending_tx runtime.path operation.operation_id with
   | Some (tx, _) when not recompile -> Ok tx
   | _ ->
-    (* Discussion writes depend on the current thread and actor's reactions.
-       Other operations retain their resolved transaction during reconciliation. *)
+    (* Re-resolve discussion writes and pending page deletions when the graph
+       changes. In particular, unlink references from the current titles. *)
     let ( let* ) = Result.bind in
     let* () =
       if operation.base_t <> (state runtime).server_t && not (Ops.safe_to_rebase operation.intent) then

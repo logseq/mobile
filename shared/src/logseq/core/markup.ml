@@ -263,6 +263,8 @@ let emphasis = function
   | `Strike_through -> "strike-through"
   | `Highlight -> "highlight"
 
+let escaped_hash_or_backslash = Str.regexp {|\\[\\#]|}
+
 let rec tag_part node =
   match node with
   | Inline.Nested_link link -> node_name link
@@ -304,7 +306,7 @@ and convert_macro (macro : Inline.Macro.t) raw =
       ]
     | _ -> raw
 
-and convert_nodes source references tags nodes =
+and convert_nodes ~decode_escaped_hash source references tags nodes =
   let rec collect converted = function
     | (Inline.Inline_Html "<ins>", _) :: rest ->
       let rec closing inside = function
@@ -313,19 +315,27 @@ and convert_nodes source references tags nodes =
         | [] -> None in
       (match closing [] rest with
        | Some (inside, rest) -> collect (append_node converted
-           (Markup_emphasis ("underline", convert_nodes source references tags inside))) rest
+           (Markup_emphasis ("underline", convert_nodes ~decode_escaped_hash source references tags inside))) rest
        | None -> collect (append_node converted (Markup_text "<ins>")) rest)
     | (node, position) :: rest -> collect
-        (List.fold_left append_node converted (convert_node source references tags node position)) rest
+        (List.fold_left append_node converted
+          (convert_node ~decode_escaped_hash source references tags node position)) rest
     | [] -> converted in
   collect [] nodes
 
-and convert_node source references tags node position =
+and convert_node ~decode_escaped_hash source references tags node position =
   let raw = [ Markup_text (match position with
     | None -> Inline.ascii node
     | Some _ -> source_slice source position) ] in
   match node with
-  | Inline.Plain value -> [ Markup_text value ]
+  | Inline.Plain value ->
+    (* The inline parser keeps Markdown escapes. The block parser already
+       decodes table cells, so only plain text from inline parsing needs this. *)
+    let value = if decode_escaped_hash && S.includes ~sub:"\\#" value then
+        Str.global_substitute escaped_hash_or_backslash
+          (fun text -> String.sub (Str.matched_string text) 1 1) value
+      else value in
+    [ Markup_text value ]
   | Inline.Spaces value -> [ Markup_text value ]
   | Inline.Break_Line -> [ Markup_text "\n" ]
   | Inline.Hard_Break_Line -> [ Markup_text "\n" ]
@@ -333,7 +343,8 @@ and convert_node source references tags node position =
   | Inline.Inline_Html html when S.starts_with ~prefix:"<ins>" html && S.ends_with ~suffix:"</ins>" html ->
     let inner = String.sub html 5 (String.length html - 11) in
     let children = match Angstrom.parse_string ~consume:Angstrom.Consume.All (Inline.parse config) inner with
-      | Ok nodes -> convert_nodes inner references tags nodes | Error _ -> [Markup_text inner] in
+      | Ok nodes -> convert_nodes ~decode_escaped_hash:true inner references tags nodes
+      | Error _ -> [Markup_text inner] in
     [Markup_emphasis ("underline", children)]
   | Inline.Verbatim value -> [ Markup_code value ]
   | Inline.Latex_Fragment (Inline.Inline expression) ->
@@ -346,7 +357,7 @@ and convert_node source references tags node position =
     [
       Markup_emphasis
         ( emphasis style
-        , convert_nodes source references tags
+        , convert_nodes ~decode_escaped_hash source references tags
             (List.map (fun child -> (child, None)) children) );
     ]
   | Inline.Nested_link link ->
@@ -383,7 +394,7 @@ and convert_node source references tags node position =
           (match link.label with
            | [] | [ Inline.Plain "" ] -> [ Markup_text value ]
            | label ->
-             convert_nodes source references tags
+             convert_nodes ~decode_escaped_hash source references tags
                (List.map (fun child -> (child, None)) label)))
      | _ ->
        let url = (match link.url with
@@ -399,7 +410,7 @@ and convert_node source references tags node position =
                 when S.includes ~sub:(protocol ^ "://") link.full_text ->
                 protocol ^ "://" ^ value
               | url -> Inline.string_of_url url)
-           , convert_nodes source references tags
+           , convert_nodes ~decode_escaped_hash source references tags
                (List.map (fun child -> (child, None)) link.label) );
        ])
   | _ -> raw
@@ -409,7 +420,7 @@ let parse_inline references tags source =
     Angstrom.parse_string ~consume:Angstrom.Consume.All (Inline.parse config)
       source
   with
-  | Ok nodes -> convert_nodes source references tags nodes
+  | Ok nodes -> convert_nodes ~decode_escaped_hash:true source references tags nodes
   | Error _ -> [ Markup_text source ]
 
 let heading_prefix = Str.regexp "^ ? ? ?#+[ \t]+"
@@ -434,7 +445,7 @@ let parse_blocks references tags source =
   else
     let blocks = Mldoc.Parser.parse config source |> List.filter_map (function
       | Mldoc.Type.Table table, (position : Mldoc.Pos.pos_meta) ->
-        let cell nodes = convert_nodes source references tags
+        let cell nodes = convert_nodes ~decode_escaped_hash:false source references tags
           (List.map (fun node -> node, None) nodes) in
         let row cells = List.map cell cells in
         let header = Option.map row table.header in

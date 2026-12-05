@@ -618,14 +618,31 @@ let refresh index db =
 let query_rows index sql binds =
   try search_query index.path sql binds with Failure _ -> []
 
-let namespace_query_tail query =
-  match String.rindex_opt query '/' with
-  | Some slash when slash > 0 && not (String.starts_with ~prefix:"../" query
-      || String.starts_with ~prefix:"./" query || String_kit.includes ~sub:"://" query
-      || Dev_query.Date_time_util.valid_journal_title query) ->
-    let tail = String.trim (String.sub query (slash + 1) (String.length query - slash - 1)) in
-    if utf8_length tail < 3 then None else Some tail
-  | _ -> None
+let namespace_query_parts query =
+  if not (String.contains query '/')
+     || String.starts_with ~prefix:"../" query || String.starts_with ~prefix:"./" query
+     || String_kit.includes ~sub:"://" query || Dev_query.Date_time_util.valid_journal_title query
+  then None
+  else
+    let parts = List.rev_map String.trim (String.split_on_char '/' query) in
+    if List.mem "" parts then None else Some parts
+
+let title_matches_namespace parts title =
+  let titles = List.rev (String.split_on_char '/' title) in
+  let rec matches parts titles = match parts, titles with
+    | [], _ -> true
+    | part :: parts, title :: titles ->
+      String_kit.includes ~sub:part title && matches parts titles
+    | _ -> false in
+  matches parts titles
+
+let literal_match term =
+  if utf8_length term < 3 then
+    let escaped = List.fold_left (fun value symbol ->
+      String_kit.replace value ~match_:symbol ~replacement:("\\" ^ symbol))
+      term ["\\"; "%"; "_"] in
+    "title LIKE ? ESCAPE '\\'", "%" ^ escaped ^ "%"
+  else "title MATCH ?", fts_phrase_input term
 
 let full_text_rows ?(prioritize_pages = false) ?exclude_uuid ~offset ~limit index query =
   let query = String.trim query in
@@ -634,20 +651,9 @@ let full_text_rows ?(prioritize_pages = false) ?exclude_uuid ~offset ~limit inde
   if query = "" || limit <= 0 then [] else
     (* Trigram MATCH cannot find one or two characters. Search the same indexed
        content literally, keeping the result window bounded before hydration. *)
-    let predicate, search_binds =
-      if utf8_length query < 3 then
-        let escaped = List.fold_left (fun value symbol ->
-          String_kit.replace value ~match_:symbol ~replacement:("\\" ^ symbol))
-          query ["\\"; "%"; "_"] in
-        "title LIKE ? ESCAPE '\\'", [Sqlite3.Data.TEXT ("%" ^ escaped ^ "%")]
-      else
-        let input = Sqlite3.Data.TEXT (get_match_input query) in
-        match namespace_query_tail query with
-        | Some tail -> "(title MATCH ? OR title MATCH ?)", [input; Sqlite3.Data.TEXT (get_match_input tail)]
-        | None -> "title MATCH ?", [input] in
-    let predicate, search_binds = match exclude_uuid with
-      | Some uuid -> predicate ^ " AND id <> ?", search_binds @ [Sqlite3.Data.TEXT uuid]
-      | None -> predicate, search_binds in
+    let predicate, input =
+      if utf8_length query < 3 then literal_match query
+      else "title MATCH ?", get_match_input query in
     let order, rank_binds =
       if prioritize_pages then
         (* Rank page titles before LIMIT/OFFSET. Preserve the existing FTS
@@ -659,9 +665,27 @@ let full_text_rows ?(prioritize_pages = false) ?exclude_uuid ~offset ~limit inde
         List.init 5 (fun _ -> Sqlite3.Data.TEXT query)
       else "", [] in
     try Sql.with_search_db index.path (fun connection ->
+      let rows = "SELECT rowid, id, page, title FROM blocks_fts WHERE " in
+      let from, search_binds = match namespace_query_parts query with
+        | None -> "(" ^ rows ^ predicate ^ ")", [Sqlite3.Data.TEXT input]
+        | Some parts ->
+          let parts = List.map Dev_query.Unicode.lowercase parts in
+          let anchor = List.fold_left (fun longest part ->
+            if utf8_length part > utf8_length longest then part else longest) "" parts in
+          let candidate, term = literal_match anchor in
+          Sqlite3.create_fun1 connection "matches_namespace" (function
+            | Sqlite3.Data.TEXT title when title_matches_namespace parts (Dev_query.Unicode.lowercase title) ->
+              Sqlite3.Data.INT 1L
+            | _ -> Sqlite3.Data.INT 0L);
+          "(" ^ rows ^ predicate ^ " AND id <> page UNION ALL "
+          ^ rows ^ candidate ^ " AND id = page AND matches_namespace(title))",
+          [Sqlite3.Data.TEXT input; Sqlite3.Data.TEXT term] in
+      let filter, filter_binds = match exclude_uuid with
+        | Some uuid -> " WHERE id <> ?", [Sqlite3.Data.TEXT uuid]
+        | None -> "", [] in
       Sql.query connection
-        ("SELECT id, page, title FROM blocks_fts WHERE " ^ predicate ^ order ^ " LIMIT ? OFFSET ?")
-        (search_binds @ rank_binds @ [Sqlite3.Data.INT (Int64.of_int limit);
+        ("SELECT id, page, title FROM " ^ from ^ filter ^ order ^ " LIMIT ? OFFSET ?")
+        (search_binds @ filter_binds @ rank_binds @ [Sqlite3.Data.INT (Int64.of_int limit);
          Sqlite3.Data.INT (Int64.of_int (max 0 offset))])
         (fun row ->
           let uuid = Sqlite3.column_text row 0 and page_uuid = Sqlite3.column_text row 1 in

@@ -241,7 +241,7 @@ let unlink uuid label title =
     if reference.name <> uuid then None
     else match reference.kind with
       | Page -> Some (Option.value ~default:label alias)
-      | Tag -> Some ("#" ^ label)) title
+      | Tag -> Some ("\\#" ^ label)) title
 
 let to_text tag_title ref_title title =
   rewrite (fun reference _ ->

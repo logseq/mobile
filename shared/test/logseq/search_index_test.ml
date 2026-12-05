@@ -385,6 +385,27 @@ let namespace_search_includes_parent_titles_and_tags () = with_index (fun index 
   check_eq ~msg:"restoring a namespace restores its search entries"
     (matching_child moved "Renamed Child") (Some moved_hit))
 
+let qualified_search_respects_the_requested_namespace () = with_index (fun index ->
+  let db = Ds.conn_db (seeded_conn ()) in
+  Search.search_upsert index.path [
+    "other-child", "Other Page/Child", "other-child";
+    "parent-grandchild", "Parent Page/Child Page/Grandchild", "parent-grandchild";
+    "visible-child", "Plans/Parent Page/Child Page", "visible-child";
+    "leaf-only", "Child Page", "leaf-only";
+    "block-leaf", "Child Page discussion", page_uuid;
+    "block-path", "Follow Parent/Child for details", page_uuid;
+    "short-path", "父计划/孩子页", "short-path";
+  ];
+  let ids ~offset ~limit query =
+    let hits, more = Search.search_hits_page ~offset ~limit index db query in
+    List.map (fun (hit : Search.indexed_search_hit) -> hit.uuid) hits, more in
+  check_eq (ids ~offset:0 ~limit:1 "Parent/Child") (["visible-child"], true);
+  check_eq (ids ~offset:1 ~limit:1 "Parent/Child") (["block-path"], false);
+  check_eq (ids ~offset:2 ~limit:1 "Parent/Child") ([], false);
+  check_eq (ids ~offset:0 ~limit:20 " pArEnT / ChIlD ") (["visible-child"], false);
+  check_eq (ids ~offset:0 ~limit:20 "Plans/Child") ([], false);
+  check_eq (ids ~offset:0 ~limit:20 "父/孩子") (["short-path"], false))
+
 let page_title_matches_joins_sparse_pages_and_dynamic_journals () =
   let conn = Ds.create_conn ~schema () in
   check_eq (Search.page_title_matches ~limit:12 (Ds.conn_db conn) "needle") [];
@@ -416,6 +437,8 @@ let cases =
   [
     case "namespace search matches parent titles and returns ancestors and tags"
       namespace_search_includes_parent_titles_and_tags;
+    case "qualified search matches the requested parent and leaf before paging"
+      qualified_search_respects_the_requested_namespace;
     case "page completion joins sparse pages and dynamic journals"
       page_title_matches_joins_sparse_pages_and_dynamic_journals;
     case "graph search preserves FTS matches for long queries" graph_search_preserves_fts_matches_for_long_queries;
