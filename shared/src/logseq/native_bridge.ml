@@ -532,6 +532,10 @@ let encode_effect ?(model : Model.logseq_model option) (eff : Model.logseq_effec
     "{\"id\":" ^ string_of_int id
     ^ ",\"kind\":\"select-sidebar-page\",\"text\":" ^ Lui_wire.quoted uuid
     ^ "}"
+  | RecordSidebarPageVisitEffect (id, graph_id, uuid) ->
+    let payload = Yojson.Basic.to_string (`Assoc ["graphId", `String graph_id; "uuid", `String uuid]) in
+    "{\"id\":" ^ string_of_int id
+    ^ ",\"kind\":\"record-sidebar-page-visit\",\"text\":" ^ Lui_wire.quoted payload ^ "}"
   | ClearSelectedPageEffect id ->
     "{\"id\":" ^ string_of_int id
     ^ ",\"kind\":\"clear-selected-page\",\"text\":\"\"}"

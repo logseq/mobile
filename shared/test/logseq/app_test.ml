@@ -364,6 +364,7 @@ let empty_core_projection () =
     is_pending_sync_projection = false;
     is_graph_snapshot_recovery = false;
     is_graph_catalog_patch = false;
+    is_recent_pages_patch = false;
     projection_search_query = "";
     search_offset = 0;
     search_has_more = false;
@@ -9613,8 +9614,9 @@ let reselecting_the_current_page_preserves_loaded_rows () =
     let application = App.create (ios_backend ()) in
     let page = { Model.uuid = "page-a"; title = "Project"; page_journal_day = None} in
     let rows = thousand_nested_rows () in
+    let other = { page with Model.uuid = "page-b"; title = "Searched page" } in
     let sidebar = { (empty_sidebar_projection ()) with
-      Model.favorites = [ page ]; selected_page = Some page;
+      Model.recent_pages = [ other; page ]; selected_page = Some page;
       selected_page_is_tag = is_tag;
       related_rows = if is_tag then rows else [] } in
     start application;
@@ -9635,6 +9637,22 @@ let reselecting_the_current_page_preserves_loaded_rows () =
     check ~msg:"reselecting the already loaded root does not request another full snapshot"
       (not (List.exists (function Model.SelectSidebarPageEffect _ -> true | _ -> false)
         (App.model application).pending_effects));
+    check ~msg:"reselecting the already loaded root records a graph-scoped visit"
+      (List.exists (function Model.RecordSidebarPageVisitEffect (_, "test-graph", "page-a") -> true | _ -> false)
+        (App.model application).pending_effects);
+    let patch graph = Response_snapshot.decode_json_response (`Assoc ["ok", `Bool true; "result", `Assoc [
+      "isRecentPagesPatch", `Bool true; "recentPagesGraphId", `String graph;
+      "recentPages", `List [`Assoc ["uuid", `String page.uuid; "title", `String page.title];
+                           `Assoc ["uuid", `String other.uuid; "title", `String other.title]]]]) in
+    let apply_patch graph = match patch graph with
+      | Ok projection -> send application (Model.ApplyCoreSnapshot projection); flush application
+      | Error message -> fail message in
+    apply_patch "another-graph";
+    check_eq (App.model application).recent_pages [other; page];
+    apply_patch "test-graph";
+    check_eq (App.model application).recent_pages [page; other];
+    check_eq ~msg:"a Recent patch keeps the open outline mounted"
+      (descendant_with_identifier renderer (main_root renderer application) "outliner.block.large-0") first;
     check_eq ~msg:"a loaded page never returns to a loading placeholder"
       (descendant_with_identifier renderer (main_root renderer application)
          "status.page-loading") (-1)

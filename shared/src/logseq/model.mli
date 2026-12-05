@@ -282,6 +282,7 @@ type core_projection =
   ; is_pending_sync_patch : bool
   ; is_pending_sync_projection : bool
   ; is_graph_catalog_patch : bool
+  ; is_recent_pages_patch : bool
   ; is_graph_snapshot_recovery : bool
   ; projection_search_query : string
   ; search_offset : int
@@ -379,6 +380,7 @@ type logseq_effect =
   | CloseSearchNodeEffect of int * string
   | AddRootBlockEffect of int * string
   | SelectSidebarPageEffect of int * string
+  | RecordSidebarPageVisitEffect of int * string * string
   | ClearSelectedPageEffect of int
   | LoadOlderJournalsEffect of int
   | FlashcardDeckEffect of int * string

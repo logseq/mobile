@@ -502,17 +502,42 @@ let recent_pages_follow_navigation_and_survive_offline_restart () =
     let expected = List.take cap (page 1 :: page 0 :: List.filter ((<>) (page 1)) initial) in
     Alcotest.(check (list string)) "search results promote pages without duplicates" expected from_search;
     check_eq (List.length from_search) cap;
-    check_eq ~msg:"opening a favorite keeps it in the Favorites section"
-      (open_page "open-node" "graph-a-page") from_search;
+    let full_history = List.init cap (fun i -> page (cap - 1 - i)) in
+    List.iter (fun uuid -> ignore (open_page "open-node" uuid)) (List.rev full_history);
+    check_eq ~msg:"opening a favorite from the sidebar keeps all visited pages"
+      (open_page "select-sidebar-page" "graph-a-page") full_history;
+    check_eq ~msg:"opening a favorite via a node link keeps all visited pages"
+      (open_page "open-node" "graph-a-page") full_history;
+    let catalog_path = Filename.concat (Filename.dirname (path "graph-a")) "catalog.sqlite" in
+    let restart () = ignore (Mobile_session.call host (open_request catalog_path)) in
+    restart ();
+    check_eq ~msg:"a favorite leaves the visit order intact after restart"
+      (recent (select_graph "graph-a")) full_history;
     let from_sidebar = open_page "select-sidebar-page" (page 0) in
     check_eq ~msg:"a page added to Recent can be reopened from the sidebar"
-      (List.take 2 from_sidebar) [page 0; page 1];
+      (List.take 2 from_sidebar) [page 0; page (cap - 1)];
+    ignore (open_page "open-search-result" (page cap));
+    let session () = !(host.Mobile_session.session) in
+    ignore (Rpc_test.response_result (Rpc_test.dispatch_json (session ()) "closeNode" ""));
+    let state = (Session_types.state (session ())).outliner_state in
+    let record graph_id = call "executeEffect" ["kind", `String "record-sidebar-page-visit";
+      "text", `String (Yojson.Basic.to_string (`Assoc ["graphId", `String graph_id; "uuid", `String (page 0)]))] in
+    let stale = record "graph-b" in
+    check_eq ~msg:"a visit for a different graph does not publish a recent list"
+      (U.member "recentPagesGraphId" stale) `Null;
+    let reselected = record "graph-a" in
+    check_eq ~msg:"a repeat tap returns only a graph-scoped Recent patch"
+      (U.member "isRecentPagesPatch" reselected, U.member "recentPagesGraphId" reselected,
+       U.member "selectedGraphId" reselected, U.member "outlinerRows" reselected)
+      (`Bool true, `String "graph-a", `Null, `Null);
+    check ~msg:"reselecting keeps the core outliner state" ((Session_types.state (session ())).outliner_state == state);
+    check_eq ~msg:"reselecting the open page promotes it after search"
+      (List.take 2 (recent reselected)) [page 0; page cap];
     check_eq ~msg:"visits are isolated between graphs that share page UUIDs"
       (recent (select_graph "graph-b")) initial;
-    let catalog_path = Filename.concat (Filename.dirname (path "graph-a")) "catalog.sqlite" in
-    ignore (Mobile_session.call host (open_request catalog_path));
+    restart ();
     check_eq ~msg:"the local catalog retains Recent across a restart without credentials"
-      (recent (select_graph "graph-a")) from_sidebar)
+      (recent (select_graph "graph-a")) (recent reselected))
 
 let collapsed_nodes_survive_navigation_restart_and_graph_switches () =
   with_host (fun host dir ->

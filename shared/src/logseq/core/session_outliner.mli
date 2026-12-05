@@ -2,6 +2,7 @@
 
 val load_sidebar_pages : Session_types.session -> Graph_read.sidebar_pages option
 val sidebar_pages : Session_types.session -> Graph_read.sidebar_pages
+val recent_graph_id : Session_types.session -> string option
 val record_page_visit : Session_types.session -> string -> unit
 val uses_paged_tag_objects : Session_types.session -> bool
 

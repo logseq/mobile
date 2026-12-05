@@ -21,18 +21,32 @@ let recent_page_visits (session : Types.session) graph_id =
     Hashtbl.replace session.recent_page_visits graph_id visits;
     visits
 
+let favorite_member (sidebar : Graph_read.sidebar_pages) uuid =
+  List.exists (fun (page : Model.entity_summary) -> page.uuid = uuid) sidebar.favorites
+
 let record_page_visit (session : Types.session) uuid =
   Option.iter (fun graph_id ->
     let previous = recent_page_visits session graph_id in
     match previous with
     | first :: _ when first = uuid -> ()
     | _ ->
-      let visits = List.take Graph_read.recent_page_limit (uuid :: List.filter ((<>) uuid) previous) in
-      Hashtbl.replace session.recent_page_visits graph_id visits;
-      Option.iter (fun save ->
-        try save graph_id visits with
-        | Failure message | Sqlite3.Error message -> Types.debug ("Could not save recent pages: " ^ message))
-        session.host.save_recent_pages)
+      let is_favorite =
+        let db = if (Types.state session).sidebar_deferred then
+            Option.bind session.host.graph_db (fun load -> load ()) else None in
+        match db with
+        | Some db -> Graph_read.page_is_favorite db
+        | None ->
+          let sidebar = Option.bind session.host.graph_sidebar_pages (fun load -> load ()) in
+          fun uuid -> Option.exists (fun sidebar -> favorite_member sidebar uuid) sidebar in
+      if not (is_favorite uuid) then begin
+        let previous = List.filter (fun page -> page <> uuid && not (is_favorite page)) previous in
+        let visits = List.take Graph_read.recent_page_limit (uuid :: previous) in
+        Hashtbl.replace session.recent_page_visits graph_id visits;
+        Option.iter (fun save ->
+          try save graph_id visits with
+          | Failure message | Sqlite3.Error message -> Types.debug ("Could not save recent pages: " ^ message))
+          session.host.save_recent_pages
+      end)
     (recent_graph_id session)
 
 let merge_recent_pages (session : Types.session) (sidebar : Graph_read.sidebar_pages) visits resolve =
@@ -45,8 +59,7 @@ let merge_recent_pages (session : Types.session) (sidebar : Graph_read.sidebar_p
       else (Hashtbl.add seen page.uuid (); true) in
     let opened = List.filter_map (fun uuid -> match resolve uuid with
       | Some ((page : Model.entity_summary), false) when
-          not (List.exists (fun (favorite : Model.entity_summary) -> favorite.uuid = page.uuid) sidebar.favorites)
-          && newly_seen page -> Some page
+          not (favorite_member sidebar page.uuid) && newly_seen page -> Some page
       | _ -> None) visits in
     let recent_pages = List.take Graph_read.recent_page_limit
       (opened @ List.filter newly_seen sidebar.recent_pages) in
