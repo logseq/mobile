@@ -304,6 +304,108 @@ let builtin_content_tags_are_searchable () =
       (not (List.exists (fun (hit : Search.indexed_search_hit) -> hit.title = "Node title")
         (Search.search_hits 100 index db "Node title"))))
 
+let namespace_search_includes_parent_titles_and_tags () = with_index (fun index ->
+  let bootstrap = match Graph_bootstrap.database "test" false (fun value -> Ok value) with
+    | Ok db -> db | Error message -> fail message in
+  let first = bootstrap.Ds.max_eid + 1 in
+  let parent, child, tag, root, similar, block = first, first + 1, first + 2, first + 3, first + 4, first + 5 in
+  let root_uuid = "01927850-0000-7da0-8b3f-6dbb64aa4ec1" in
+  let similar_uuid = "01927850-0000-7da0-8b3f-6dbb64aa4ec2" in
+  let inside_uuid = "01927850-0000-7da0-8b3f-6dbb64aa4ec3" in
+  let library = Ds.Db.datoms bootstrap Ds.Avet ~a:"block/name" ~v:(Ds.String "library") ()
+    |> Seq.uncons |> Option.get |> fst in
+  let db = Ds.db_with [
+    add root "block/uuid" (Ds.Uuid root_uuid);
+    add root "block/name" (Ds.String "计划");
+    add root "block/title" (Ds.String "计划");
+    add root "block/parent" (Ds.Ref library.Ds.e);
+    add parent "block/uuid" (Ds.Uuid page_uuid);
+    add parent "block/name" (Ds.String "parent page");
+    add parent "block/title" (Ds.String "Parent Page");
+    add parent "block/parent" (Ds.Ref root);
+    add child "block/uuid" (Ds.Uuid block_uuid);
+    add child "block/name" (Ds.String "child page");
+    add child "block/title" (Ds.String "Child Page");
+    add child "block/parent" (Ds.Ref parent);
+    add tag "block/uuid" (Ds.Uuid ref_block_uuid);
+    add tag "block/title" (Ds.String "Projects");
+    add tag "block/name" (Ds.String "projects");
+    add tag "block/tags" (Ds.Ref_to (Ds.Ident "logseq.class/Tag"));
+    add child "block/tags" (Ds.Ref tag);
+    add child "block/tags" (Ds.Ref_to (Ds.Ident "logseq.class/Page"));
+    add child "block/tags" (Ds.Ref_to (Ds.Ident "logseq.class/Task"));
+    add similar "block/uuid" (Ds.Uuid similar_uuid);
+    add similar "block/name" (Ds.String "child page notes");
+    add similar "block/title" (Ds.String "Child Page Notes");
+    add block "block/uuid" (Ds.Uuid inside_uuid);
+    add block "block/title" (Ds.String "Child Page block");
+    add block "block/page" (Ds.Ref child);
+  ] bootstrap in
+  Search.refresh index db;
+  let matching_child db query =
+    let hits, _ = Search.search_hits_page ~offset:0 ~limit:20 index db query in
+    List.find_opt (fun (hit : Search.indexed_search_hit) -> hit.uuid = block_uuid) hits in
+  let hit = match matching_child db "Parent Child" with
+    | Some hit -> hit | None -> fail "The child page must match terms across its namespace" in
+  check_eq hit.title "Child Page";
+  check_eq (List.map (fun (page : Cache_model.entity_summary) -> page.title) hit.breadcrumbs) ["计划"; "Parent Page"];
+  check_eq (List.map (fun (tag : Cache_model.entity_summary) -> tag.title) hit.tags |> List.sort String.compare)
+    ["Projects"; "Task"];
+  List.iter (fun query ->
+    check_eq ~msg:query (matching_child db query) (Some hit))
+    ["Child Page"; "计划"; "parent child"; "计划/Parent Page/Child Page"; "Parent/Child"];
+  let ids hits = List.map (fun (hit : Search.indexed_search_hit) -> hit.uuid) hits in
+  let page offset = let hits, more = Search.search_hits_page ~offset ~limit:1 index db "Child Page" in
+    ids hits, more in
+  check_eq ~msg:"an exact leaf sorts ahead of title prefixes and block matches" (page 0) ([block_uuid], true);
+  check_eq (page 1) ([similar_uuid], true);
+  check_eq (page 2) ([inside_uuid], false);
+  check_eq (page 3) ([], false);
+  check ~msg:"unpaged queries hydrate the same metadata"
+    (List.mem hit (Search.search_hits 20 index db "Parent Child"));
+  check ~msg:"short unpaged queries preserve metadata"
+    (List.mem hit (Search.search_hits 20 index db "Ch"));
+  let renamed = Ds.db_with [add parent "block/title" (Ds.String "Renamed Page")] db in
+  Search.refresh_uuids index db renamed [page_uuid];
+  check_eq (matching_child renamed "Parent Child") None;
+  check ~msg:"ancestor renames refresh the indexed child path"
+    (Option.is_some (matching_child renamed "Renamed Child"));
+  let moved = Ds.db_with [add parent "block/parent" (Ds.Ref similar)] renamed in
+  Search.refresh_uuids index renamed moved [page_uuid];
+  check_eq (matching_child moved "计划") None;
+  let moved_hit = Option.get (matching_child moved "Renamed Child") in
+  check_eq (List.map (fun (page : Cache_model.entity_summary) -> page.uuid) moved_hit.breadcrumbs)
+    [similar_uuid; page_uuid];
+  let recycled = Ds.db_with [add parent "logseq.property/deleted-at" (Ds.Int64 1234L)] moved in
+  Search.refresh_uuids index moved recycled [page_uuid];
+  check_eq (matching_child recycled "Renamed Child") None;
+  check_eq (ids (fst (Search.search_hits_page ~offset:0 ~limit:20 index recycled "Child Page")))
+    [similar_uuid];
+  Search.refresh_uuids index recycled moved [page_uuid];
+  check_eq ~msg:"restoring a namespace restores its search entries"
+    (matching_child moved "Renamed Child") (Some moved_hit))
+
+let qualified_search_respects_the_requested_namespace () = with_index (fun index ->
+  let db = Ds.conn_db (seeded_conn ()) in
+  Search.search_upsert index.path [
+    "other-child", "Other Page/Child", "other-child";
+    "parent-grandchild", "Parent Page/Child Page/Grandchild", "parent-grandchild";
+    "visible-child", "Plans/Parent Page/Child Page", "visible-child";
+    "leaf-only", "Child Page", "leaf-only";
+    "block-leaf", "Child Page discussion", page_uuid;
+    "block-path", "Follow Parent/Child for details", page_uuid;
+    "short-path", "父计划/孩子页", "short-path";
+  ];
+  let ids ~offset ~limit query =
+    let hits, more = Search.search_hits_page ~offset ~limit index db query in
+    List.map (fun (hit : Search.indexed_search_hit) -> hit.uuid) hits, more in
+  check_eq (ids ~offset:0 ~limit:1 "Parent/Child") (["visible-child"], true);
+  check_eq (ids ~offset:1 ~limit:1 "Parent/Child") (["block-path"], false);
+  check_eq (ids ~offset:2 ~limit:1 "Parent/Child") ([], false);
+  check_eq (ids ~offset:0 ~limit:20 " pArEnT / ChIlD ") (["visible-child"], false);
+  check_eq (ids ~offset:0 ~limit:20 "Plans/Child") ([], false);
+  check_eq (ids ~offset:0 ~limit:20 "父/孩子") (["short-path"], false))
+
 let page_title_matches_joins_sparse_pages_and_dynamic_journals () =
   let conn = Ds.create_conn ~schema () in
   check_eq (Search.page_title_matches ~limit:12 (Ds.conn_db conn) "needle") [];
@@ -333,6 +435,10 @@ let page_title_matches_joins_sparse_pages_and_dynamic_journals () =
 
 let cases =
   [
+    case "namespace search matches parent titles and returns ancestors and tags"
+      namespace_search_includes_parent_titles_and_tags;
+    case "qualified search matches the requested parent and leaf before paging"
+      qualified_search_respects_the_requested_namespace;
     case "page completion joins sparse pages and dynamic journals"
       page_title_matches_joins_sparse_pages_and_dynamic_journals;
     case "graph search preserves FTS matches for long queries" graph_search_preserves_fts_matches_for_long_queries;

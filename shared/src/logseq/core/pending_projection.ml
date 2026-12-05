@@ -348,6 +348,28 @@ let page_entity db eid =
   || (match Db.datoms db Ds.Eavt ~e:eid ~a:"block/journal-day" () with
       | seq -> Seq.uncons seq <> None)
 
+let unlink_deleted_page db eid uuid =
+  let plain title = Ok title in
+  match Graph_read.entity_summary plain db eid with
+  | None -> []
+  | Some page ->
+    let ancestors = Graph_read.namespace_breadcrumbs plain db eid in
+    let label = String.concat "/" (List.map (fun (part : Cache_model.entity_summary) ->
+      part.title) (ancestors @ [page])) in
+    Datascript_value.datoms_by_ref db Ds.Aevt "block/refs" eid
+    |> Seq.filter_map (fun (datom : Ds.datom) ->
+      let source = datom.e in
+      if source = eid || has_ref db source "block/page" eid
+         || List.mem (Graph_read.display_type_for_eid db source) [Some "code"; Some "math"] then None
+      else
+        Option.bind (Graph_read.string_value (Graph_read.value db source "block/title")) (fun title ->
+          let unlinked = Ref_text.unlink uuid label title in
+          if title = unlinked then None else
+            let source = Ds.Entity_id source in
+            Some [Ds.Add (source, "block/title", Ds.String unlinked);
+                  Ds.Retract (source, "block/refs", Some datom.v)]))
+    |> List.of_seq |> List.concat
+
 let would_create_cycle db moving_eid parent_eid =
   List.exists (fun eid -> eid = parent_eid) (subtree db [ moving_eid ])
 
@@ -872,7 +894,7 @@ let rec compile_with_literals literal_blocks updated_at db (intent : Ops.pending
         | title :: rest ->
           let existing = Ds.Db.datoms db Ds.Avet ~a:"block/name" ~v:(Ds.String (Node_title.name title)) ()
             |> Seq.filter (fun (d : Ds.datom) -> not (Graph_read.page_is_hidden db d.e)
-              && Graph_read.ref_eids db d.e "block/parent" = Option.to_list parent)
+              && Graph_read.namespace_parent db d.e = parent)
             |> List.of_seq in
           match existing with
           | [d] -> create db (Some d.Ds.e) reversed rest
@@ -1075,6 +1097,8 @@ let rec compile_with_literals literal_blocks updated_at db (intent : Ops.pending
        else if
          not (Node_title.can_delete ~now:value.deleted_at db page_eid)
        then Error "Protected page cannot be deleted"
+       else if not (Seq.is_empty (Graph_read.namespace_children db page_eid)) then
+         Error "This page has child pages. Move or delete them first."
        else
          let parent =
            match one_value db reference "block/parent" with
@@ -1114,7 +1138,8 @@ let rec compile_with_literals literal_blocks updated_at db (intent : Ops.pending
                 ]
                 @ parent
                 @ order);
-           ] @ (subtree db [page_eid] |> List.concat_map (fun target ->
+           ] @ unlink_deleted_page db page_eid value.page_uuid
+           @ (subtree db [page_eid] |> List.concat_map (fun target ->
              List.concat_map (fun (attr, (spec : Ds.schema_attr)) ->
                if spec.value_type <> Some Ds.RefType || not
                  (String.starts_with ~prefix:"user.property/" attr

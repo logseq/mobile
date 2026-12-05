@@ -88,6 +88,27 @@ let preview ?(on_reference = fun _ -> ()) db =
 
 let decorate ?actor ?on_comment_reference db =
   let preview = preview ?on_reference:on_comment_reference db in
+  let recycled_refs = Hashtbl.create 16 in
+  let recycled uuid =
+    match Hashtbl.find_opt recycled_refs uuid with
+    | Some result -> result
+    | None ->
+      let result = Option.exists (Read.recycled db)
+        (Ds.entid db "block/uuid" (Ds.Uuid uuid)) in
+      Hashtbl.add recycled_refs uuid result;
+      result in
+  (* References saved before page deletion removed links still carry a UUID. *)
+  let rec unlink_recycled = function
+    | `Assoc fields ->
+      (match List.assoc_opt "type" fields, List.assoc_opt "uuid" fields,
+             List.assoc_opt "title" fields with
+       | Some (`String ("nodeReference" | "tagReference" as kind)),
+         Some (`String uuid), Some (`String title) when recycled uuid ->
+         let text = if kind = "tagReference" then "#" ^ title else title in
+         `Assoc ["type", `String "text"; "text", `String text]
+       | _ -> `Assoc (List.map (fun (key, value) -> key, unlink_recycled value) fields))
+    | `List nodes -> `List (List.map unlink_recycled nodes)
+    | value -> value in
   let discussions = Hashtbl.create 16 in
   let discussion eid = match Hashtbl.find_opt discussions eid with
     | Some fields -> fields
@@ -166,6 +187,17 @@ let decorate ?actor ?on_comment_reference db =
       let fields = if not decorated then fields else
         let nodes = if resolved = None then [M.Markup_text "Embedded node unavailable"] else markup body in
         ("markup", M.to_yojson nodes) :: List.remove_assoc "markup" fields in
+      let has_recycled_summary = function
+        | Some (`List summaries) -> List.exists (function
+            | `Assoc fields -> (match List.assoc_opt "uuid" fields with
+              | Some (`String uuid) -> recycled uuid | _ -> false)
+            | _ -> false) summaries
+        | _ -> false in
+      let fields =
+        if embedded || has_recycled_summary (List.assoc_opt "references" fields)
+          || has_recycled_summary (List.assoc_opt "tags" fields) then
+          List.map (function "markup", nodes -> "markup", unlink_recycled nodes | field -> field) fields
+        else fields in
       let fields = match resolved with
         | Some (source, path) when in_embed || embedded ->
           (match read_block source with

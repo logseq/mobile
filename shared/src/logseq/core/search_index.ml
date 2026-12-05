@@ -25,6 +25,7 @@ type indexed_search_hit =
   ; is_page : bool
   ; page : Cache_model.entity_summary option
   ; breadcrumbs : Cache_model.entity_summary list
+  ; tags : Cache_model.entity_summary list
   }
 
 (* Count UTF-8 code points for search thresholds and editor matching. *)
@@ -465,30 +466,23 @@ let row_of_eid db eid =
   | Some uuid ->
     (match Graph.entity_title (fun value -> Ok value) db eid with
      | Some title ->
-       let hidden = private_search_node db eid || Graph.page_is_hidden db eid in
+       let is_page = Option.is_some (Graph.string_value (Graph.value db eid "block/name")) in
+       let page_eid = if is_page then None else
+         Datascript_value.optional_ref_eid db "block/page" (Graph.value db eid "block/page") in
+       let hidden = private_search_node db eid || Graph.page_is_hidden db eid
+         || Option.exists (Graph.page_is_hidden db) page_eid in
        if String.trim title <> "" && (not hidden) && utf8_length title <= 10000
        then
-         let is_page =
-           Option.is_some
-             (Graph.string_value (Graph.value db eid "block/name"))
-         in
-         let page_uuid =
-           if is_page then uuid
-           else
-             match
-               Datascript_value.optional_ref_eid db "block/page"
-                 (Graph.value db eid "block/page")
-             with
-             | Some page_eid ->
-               (match
-                  Graph.uuid_value (Graph.value db page_eid "block/uuid")
-                with
-                | Some page_uuid -> page_uuid
-                | None -> uuid)
-             | None -> uuid
-         in
+         let page_uuid = Option.value ~default:uuid (Option.bind page_eid (Graph.uuid_for_eid db)) in
          let title =
            Ref_text.to_text title_for_uuid title_for_uuid title
+         in
+         let title =
+           if not is_page then title
+           else
+             let parents = Graph.namespace_breadcrumbs (fun value -> Ok value) db eid in
+             String.concat "/" (List.map (fun (page : Cache_model.entity_summary) ->
+               page.title) parents @ [title])
          in
          let title =
            match Graph.int_value (Graph.value db eid "block/journal-day") with
@@ -525,6 +519,37 @@ let collect_uuid_changes ?(skip_unchanged = false) before after uuids =
       Seq.fold_left (fun uuids (datom : Ds.datom) ->
         match Graph.uuid_for_eid after datom.e with Some uuid -> uuid :: uuids | None -> uuids)
         uuids (Ds.Db.datoms after Ds.Aevt ~a:"block/journal-day" ()) in
+  let page_location db uuid =
+    Option.bind (Ds.entid db "block/uuid" (Ds.Uuid uuid)) (fun eid ->
+      Option.map (fun _ ->
+        (eid, Graph.value db eid "block/title", Graph.ref_eids db eid "block/parent",
+         Graph.page_is_hidden db eid))
+        (Graph.value db eid "block/name")) in
+  let add_children db ~include_blocks uuid_list eid =
+    let visited = Hashtbl.create 8 in
+    let rec walk uuids eid =
+      if Hashtbl.mem visited eid then uuids else (
+        Hashtbl.add visited eid ();
+        let children = if not include_blocks then Graph.namespace_children db eid else
+          let incoming attr = Datascript_value.datoms_by_ref db Ds.Aevt attr eid
+            |> Seq.map (fun (datom : Ds.datom) -> datom.e) in
+          if Graph.value db eid "block/name" = None then incoming "block/parent"
+          else Seq.append (incoming "block/parent") (incoming "block/page") in
+        Seq.fold_left (fun uuids child ->
+          if Hashtbl.mem visited child then uuids else
+            match Graph.uuid_for_eid db child with
+            | Some uuid -> walk (uuid :: uuids) child
+            | None -> walk uuids child) uuids children) in
+    walk uuid_list eid in
+  let uuids = List.fold_left (fun affected uuid ->
+    match page_location before uuid, page_location after uuid with
+    | old, current when old <> current ->
+      let visible = Option.exists (fun (_, _, _, hidden) -> not hidden) in
+      let include_blocks = visible old <> visible current in
+      let add db affected = function
+        | Some (eid, _, _, _) -> add_children db ~include_blocks affected eid | None -> affected in
+      add after (add before affected old) current
+    | _ -> affected) uuids uuids in
   let seen = Hashtbl.create 32 in
   let affected =
     List.concat_map
@@ -593,6 +618,32 @@ let refresh index db =
 let query_rows index sql binds =
   try search_query index.path sql binds with Failure _ -> []
 
+let namespace_query_parts query =
+  if not (String.contains query '/')
+     || String.starts_with ~prefix:"../" query || String.starts_with ~prefix:"./" query
+     || String_kit.includes ~sub:"://" query || Dev_query.Date_time_util.valid_journal_title query
+  then None
+  else
+    let parts = List.rev_map String.trim (String.split_on_char '/' query) in
+    if List.mem "" parts then None else Some parts
+
+let title_matches_namespace parts title =
+  let titles = List.rev (String.split_on_char '/' title) in
+  let rec matches parts titles = match parts, titles with
+    | [], _ -> true
+    | part :: parts, title :: titles ->
+      String_kit.includes ~sub:part title && matches parts titles
+    | _ -> false in
+  matches parts titles
+
+let literal_match term =
+  if utf8_length term < 3 then
+    let escaped = List.fold_left (fun value symbol ->
+      String_kit.replace value ~match_:symbol ~replacement:("\\" ^ symbol))
+      term ["\\"; "%"; "_"] in
+    "title LIKE ? ESCAPE '\\'", "%" ^ escaped ^ "%"
+  else "title MATCH ?", fts_phrase_input term
+
 let full_text_rows ?(prioritize_pages = false) ?exclude_uuid ~offset ~limit index query =
   let query = String.trim query in
   let query = if String.starts_with ~prefix:"#" query && not (String.exists whitespace_char query)
@@ -601,28 +652,40 @@ let full_text_rows ?(prioritize_pages = false) ?exclude_uuid ~offset ~limit inde
     (* Trigram MATCH cannot find one or two characters. Search the same indexed
        content literally, keeping the result window bounded before hydration. *)
     let predicate, input =
-      if utf8_length query < 3 then
-        let escaped = List.fold_left (fun value symbol ->
-          String_kit.replace value ~match_:symbol ~replacement:("\\" ^ symbol))
-          query ["\\"; "%"; "_"] in
-        "title LIKE ? ESCAPE '\\'", "%" ^ escaped ^ "%"
+      if utf8_length query < 3 then literal_match query
       else "title MATCH ?", get_match_input query in
-    let predicate, search_binds = match exclude_uuid with
-      | Some uuid -> predicate ^ " AND id <> ?", [Sqlite3.Data.TEXT input; Sqlite3.Data.TEXT uuid]
-      | None -> predicate, [Sqlite3.Data.TEXT input] in
     let order, rank_binds =
       if prioritize_pages then
         (* Rank page titles before LIMIT/OFFSET. Preserve the existing FTS
            order within each group so later pages continue where earlier ones ended. *)
         " ORDER BY CASE WHEN id <> page THEN 3 \
-         WHEN title = ? COLLATE NOCASE THEN 0 \
-         WHEN instr(lower(title), lower(?)) = 1 THEN 1 ELSE 2 END, rowid",
-        [Sqlite3.Data.TEXT query; Sqlite3.Data.TEXT query]
+         WHEN title = ? COLLATE NOCASE OR substr(title, -length(?) - 1) = '/' || ? COLLATE NOCASE THEN 0 \
+         WHEN instr(lower(title), lower(?)) = 1 OR instr(lower(title), '/' || lower(?)) > 0 THEN 1 \
+         ELSE 2 END, rowid",
+        List.init 5 (fun _ -> Sqlite3.Data.TEXT query)
       else "", [] in
     try Sql.with_search_db index.path (fun connection ->
+      let rows = "SELECT rowid, id, page, title FROM blocks_fts WHERE " in
+      let from, search_binds = match namespace_query_parts query with
+        | None -> "(" ^ rows ^ predicate ^ ")", [Sqlite3.Data.TEXT input]
+        | Some parts ->
+          let parts = List.map Dev_query.Unicode.lowercase parts in
+          let anchor = List.fold_left (fun longest part ->
+            if utf8_length part > utf8_length longest then part else longest) "" parts in
+          let candidate, term = literal_match anchor in
+          Sqlite3.create_fun1 connection "matches_namespace" (function
+            | Sqlite3.Data.TEXT title when title_matches_namespace parts (Dev_query.Unicode.lowercase title) ->
+              Sqlite3.Data.INT 1L
+            | _ -> Sqlite3.Data.INT 0L);
+          "(" ^ rows ^ predicate ^ " AND id <> page UNION ALL "
+          ^ rows ^ candidate ^ " AND id = page AND matches_namespace(title))",
+          [Sqlite3.Data.TEXT input; Sqlite3.Data.TEXT term] in
+      let filter, filter_binds = match exclude_uuid with
+        | Some uuid -> " WHERE id <> ?", [Sqlite3.Data.TEXT uuid]
+        | None -> "", [] in
       Sql.query connection
-        ("SELECT id, page, title FROM blocks_fts WHERE " ^ predicate ^ order ^ " LIMIT ? OFFSET ?")
-        (search_binds @ rank_binds @ [Sqlite3.Data.INT (Int64.of_int limit);
+        ("SELECT id, page, title FROM " ^ from ^ filter ^ order ^ " LIMIT ? OFFSET ?")
+        (search_binds @ filter_binds @ rank_binds @ [Sqlite3.Data.INT (Int64.of_int limit);
          Sqlite3.Data.INT (Int64.of_int (max 0 offset))])
         (fun row ->
           let uuid = Sqlite3.column_text row 0 and page_uuid = Sqlite3.column_text row 1 in
@@ -636,6 +699,7 @@ let hydrate_hits db results =
   let plain uuid = Ok uuid in
   List.map
     (fun (result : search_result) ->
+      let target = entity_eid result.uuid in
       let page =
         if result.is_page then None
         else
@@ -643,23 +707,25 @@ let hydrate_hits db results =
           | Some eid -> Graph.page_summary plain db eid
           | None -> None
       in
-      let breadcrumbs =
-        if result.is_page then []
-        else
-          match entity_eid result.uuid with
-          | Some eid -> Graph.breadcrumbs plain db eid
-          | None -> []
+      let breadcrumbs = match target with
+        | Some eid when result.is_page -> Graph.namespace_breadcrumbs plain db eid
+        | Some eid -> Graph.breadcrumbs plain db eid
+        | None -> []
       in
+      let tags = match target with
+        | Some eid when result.is_page -> Graph.search_page_tags plain db eid
+        | _ -> [] in
       {
         uuid = result.uuid;
-        title = (match entity_eid result.uuid with
-          | Some eid when Option.fold ~none:false ~some:Journal.valid_day
-              (Graph.int_value (Graph.value db eid "block/journal-day")) ->
-            Option.value ~default:result.title (Graph.entity_title plain db eid)
+        title = (match target with
+          | Some eid when result.is_page ->
+            Option.fold ~none:result.title ~some:(fun (page : Cache_model.entity_summary) ->
+              page.title) (Graph.page_summary plain db eid)
           | _ -> result.title);
         is_page = result.is_page;
         page;
         breadcrumbs;
+        tags;
       })
     results
 
@@ -673,7 +739,9 @@ let search_hits limit index db query =
       if Graph.page_is_hidden db datom.e then None else
       Option.bind (Graph.page_summary (fun value -> Ok value) db datom.e) (fun page ->
         if String_kit.includes ~sub:query (Dev_query.Unicode.lowercase page.title) then
-          Some {uuid = page.uuid; title = page.title; is_page = true; page = None; breadcrumbs = []}
+          Some {uuid = page.uuid; title = page.title; is_page = true; page = None;
+            breadcrumbs = Graph.namespace_breadcrumbs (fun value -> Ok value) db datom.e;
+            tags = Graph.search_page_tags (fun value -> Ok value) db datom.e}
         else None))
     |> Seq.take limit |> List.of_seq
   else hydrate_hits db (search limit index query)

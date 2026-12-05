@@ -335,7 +335,171 @@ let shortcut_text_preserves_readable_tags_and_page_references () = R.with_runtim
     (Graph_read.unique_named_uuid false (Graph_runtime.db runtime) "Code literal") None;
   sync_all runtime conn)
 
+let namespace_deletion_preserves_children_and_unlinks_deleted_leaves () =
+  R.with_runtime (fun session runtime conn ->
+    let lookup name = Graph_read.unique_named_uuid false (Graph_runtime.db runtime) name in
+    let leaf = "80000000-0000-4000-8000-000000000066" in
+    let notes = "80000000-0000-4000-8000-000000000067" in
+    let capture uuid title = succeed (send session ~uuid ~body:title (tags [] [])) in
+    let value = Editor_command_test.value runtime in
+    capture captured "[[Parent Page/Child Page]]";
+    let parent = Option.get (lookup "Parent Page") in
+    let child = Option.get (lookup "Parent Page/Child Page") in
+    sync_all runtime conn;
+    let before = Graph_runtime.db runtime in
+    check_eq (Graph_runtime.delete_page runtime parent "delete-parent" 1792719000000)
+      (Error "This page has child pages. Move or delete them first.");
+    check ~msg:"the refusal never stages a graph mutation" (Graph_runtime.db runtime == before);
+    check_eq (Graph_runtime.pending_operations runtime) [];
+    check ~msg:"the child can still be opened"
+      (Option.is_some (Graph_runtime.node_destination runtime child));
+    capture notes "[[Parent Page]] [[Parent Page/Another Child Page]]";
+    check_eq (lookup "Parent Page") (Some parent);
+    check ~msg:"another child can be created after the rejected deletion"
+      (Option.is_some (lookup "Parent Page/Another Child Page"));
+    capture leaf ("[[Parent Page/Child Page]] and [alias]([[" ^ child ^ "]])");
+    check_ok (Graph_runtime.delete_page runtime child "delete-leaf" 1792719000000);
+    check_eq (value captured "block/title") (Some (Datascript.String "Parent Page/Child Page"));
+    check_eq (value leaf "block/title") (Some (Datascript.String "Parent Page/Child Page and alias"));
+    check_eq (Graph_runtime.node_destination runtime child) None;
+    sync_all runtime conn;
+    check_eq (value captured "block/title") (Some (Datascript.String "Parent Page/Child Page"));
+    capture "80000000-0000-4000-8000-000000000068" "[[Parent Page/Child Page]]";
+    check ~msg:"an explicitly recreated leaf resolves independently of its Recycle entry"
+      (Option.exists ((<>) child) (lookup "Parent Page/Child Page"));
+    sync_all runtime conn)
+
+let recycled_names_do_not_interfere_with_live_namespaces () = R.with_runtime (fun session runtime conn ->
+  let module D = Datascript in
+  let old_parent = "80000000-0000-4000-8000-000000000072" in
+  let old_child = "80000000-0000-4000-8000-000000000073" in
+  let fixture = Graph_runtime.db runtime in
+  let parent, child = fixture.D.max_eid + 1, fixture.D.max_eid + 2 in
+  let add eid attr value = D.Add (D.Entity_id eid, attr, value) in
+  ignore (D.transact_conn conn [
+    add parent "block/uuid" (D.Uuid old_parent);
+    add parent "block/title" (D.String "Parent Page");
+    add parent "block/name" (D.String "parent page");
+    add parent "block/parent" (D.Ref (Option.get (Graph_read.recycle_page_eid fixture)));
+    add parent "logseq.property/deleted-at" (D.Int64 1792719000000L);
+    add child "block/uuid" (D.Uuid old_child);
+    add child "block/title" (D.String "Old Child Page");
+    add child "block/name" (D.String "old child page");
+    add child "block/parent" (D.Ref parent);
+  ]);
+  Graph_runtime.rebase runtime 43 [] [old_parent; old_child];
+  let capture uuid title = succeed (send session ~uuid ~body:title (tags [] [])) in
+  let lookup name = Graph_read.unique_named_uuid false (Graph_runtime.db runtime) name in
+  capture captured ("Legacy [[" ^ old_parent ^ "]] [[" ^ old_child ^ "]]");
+  let db = Graph_runtime.db runtime in
+  let eid = Option.get (D.entid db "block/uuid" (D.Uuid captured)) in
+  let block = Option.get (Graph_read.block (fun text -> Ok text) db eid) in
+  let markup = items "markup" (Node_presentation.decorate db captured (Rpc.block_json block)) in
+  check ~msg:"existing links to recycled nodes retain their labels as text"
+    (List.for_all (fun node -> member "type" node = `String "text") markup);
+  capture "80000000-0000-4000-8000-000000000074" "[[Parent Page]]";
+  let parent = Option.get (lookup "Parent Page") in
+  check (parent <> old_parent);
+  capture "80000000-0000-4000-8000-000000000075" "[[Parent Page]] [[Parent Page/Another Child Page]]";
+  check_eq ~msg:"a recycled name cannot make a live parent ambiguous" (lookup "Parent Page") (Some parent);
+  check ~msg:"new children can be added beneath the live parent"
+    (Option.is_some (lookup "Parent Page/Another Child Page"));
+  sync_all runtime conn)
+
+let desktop_namespace_roots_are_reused () = R.with_runtime (fun session runtime conn ->
+  let module D = Datascript in
+  let uuid = "80000000-0000-4000-8000-000000000076" in
+  let db = Graph_runtime.db runtime in
+  let library = D.Db.datoms db D.Avet ~a:"block/name" ~v:(D.String "library") ()
+    |> Seq.uncons |> Option.get |> fst in
+  let eid = D.Entity_id (db.D.max_eid + 1) in
+  ignore (D.transact_conn conn [
+    D.Add (eid, "block/uuid", D.Uuid uuid);
+    D.Add (eid, "block/name", D.String "desktop parent");
+    D.Add (eid, "block/title", D.String "Desktop Parent");
+    D.Add (eid, "block/parent", D.Ref library.D.e);
+    D.Add (eid, "block/tags", D.Ref_to (D.Ident "logseq.class/Page"));
+  ]);
+  Graph_runtime.rebase runtime 43 [] [uuid];
+  let capture id = send session ~uuid:id ~body:"[[Desktop Parent/Child Page]]" (tags [] []) in
+  succeed (capture captured);
+  let read () =
+    let db = Graph_runtime.db runtime in
+    let child = Option.get (Graph_read.unique_named_uuid false db "Desktop Parent/Child Page") in
+    let child_eid = Option.get (D.entid db "block/uuid" (D.Uuid child)) in
+    let parent = Option.bind (Graph_read.namespace_parent db child_eid) (Graph_read.uuid_for_eid db) in
+    check_eq parent (Some uuid);
+    check_eq (Graph_read.unique_named_uuid false db "Desktop Parent") (Some uuid);
+    child in
+  let child = read () in
+  succeed (capture "80000000-0000-4000-8000-000000000077");
+  check_eq (read ()) child;
+  sync_all runtime conn;
+  check_eq (read ()) child)
+
+let append_to_capture session suffix =
+  succeed (Rpc_test.dispatch_json session "openNode" (J.to_string (`Assoc ["uuid", `String captured])));
+  let opened = Editor_command_test.event session "tapBlock" ["uuid", `String captured] in
+  let route = items "nodeRoutes" opened |> List.rev |> List.hd in
+  let title = text (member "title" (member "editing" (member "outlinerState" route))) ^ suffix in
+  ignore (Editor_command_test.type_at session title (Outliner_state.utf16_length title));
+  Editor_command_test.save session
+
+let with_title_normalization f = R.with_runtime (fun session runtime conn ->
+  let session = Rpc_session.create_session { (Rpc_session.host session) with
+    graph_normalize_titles = Some (Graph_runtime.normalize_titles runtime) } in
+  ignore (Rpc_test.configure_plain_session session);
+  Q.open_results session;
+  f session runtime conn)
+
+let editing_a_note_preserves_its_hidden_page_link () = with_title_normalization (fun session runtime conn ->
+  let module D = Datascript in
+  let lookup name = Graph_read.unique_named_uuid false (Graph_runtime.db runtime) name in
+  succeed (send session ~body:"See [[Project Notes]]" (tags [] []));
+  let hidden = Option.get (lookup "Project Notes") in
+  sync_all runtime conn;
+  let visible = "80000000-0000-4000-8000-000000000082" in
+  let id = D.Entity_id ((Graph_runtime.db runtime).D.max_eid + 1) in
+  ignore (D.transact_conn conn [
+    D.Add (D.Lookup_ref ("block/uuid", D.Uuid hidden), "logseq.property/hide?", D.Bool true);
+    D.Add (id, "block/uuid", D.Uuid visible);
+    D.Add (id, "block/name", D.String "project notes");
+    D.Add (id, "block/title", D.String "Project Notes");
+  ]);
+  Graph_runtime.rebase runtime ((Graph_runtime.state runtime).server_t + 1) [] [hidden; visible];
+  check_eq ~msg:"fresh lookups prefer the visible homonym" (lookup "Project Notes") (Some visible);
+  append_to_capture session " after approval";
+  sync_all runtime conn;
+  check_eq ~msg:"editing an existing link preserves its hidden live target"
+    (Editor_command_test.value runtime captured "block/title")
+    (Some (D.String ("See [[" ^ hidden ^ "]] after approval"))))
+
+let editing_a_note_does_not_recreate_its_deleted_tag () = with_title_normalization (fun session runtime conn ->
+  let module D = Datascript in
+  let lookup name = Graph_read.unique_named_uuid true (Graph_runtime.db runtime) name in
+  succeed (send session ~body:"Draft #[[Weekly Review]]" (tags [] []));
+  let tag = Option.get (lookup "Weekly Review") in
+  sync_all runtime conn;
+  check_eq (tag_titles runtime captured) ["Weekly Review"];
+  check_ok (Graph_runtime.delete_page runtime tag "delete-weekly-review" 1792719000000);
+  check_eq (Editor_command_test.value runtime captured "block/title") (Some (D.String "Draft \\#Weekly Review"));
+  append_to_capture session " finished";
+  sync_all runtime conn;
+  let db = Graph_runtime.db runtime in
+  let eid = Option.get (D.entid db "block/uuid" (D.Uuid captured)) in
+  let block = Option.get (Graph_read.block (fun text -> Ok text) db eid) in
+  check_eq (Markup.parse block.references block.tags block.title |> Markup.plain_text) "Draft #Weekly Review finished";
+  check_eq (tag_titles runtime captured) [];
+  check_eq (lookup "Weekly") None;
+  check_eq (lookup "Weekly Review") None)
+
 let cases = [
+  case "unrelated edits preserve existing links to hidden live pages" editing_a_note_preserves_its_hidden_page_link;
+  case "editing a note keeps a deleted inline tag as literal text" editing_a_note_does_not_recreate_its_deleted_tag;
+  case "creating children reuses desktop namespace roots under Library" desktop_namespace_roots_are_reused;
+  case "recycled names do not interfere with live namespaces" recycled_names_do_not_interfere_with_live_namespaces;
+  case "namespace deletion protects children and unlinks deleted leaves"
+    namespace_deletion_preserves_children_and_unlinks_deleted_leaves;
   case "shortcut text renders tags and creates reusable page references" shortcut_text_preserves_readable_tags_and_page_references;
   case "new page and tag properties survive confirmed sync" new_property_definitions_roundtrip_through_sync;
   case "adjacent wiki reference tags apply to the referenced page" adjacent_reference_tags_target_the_page;

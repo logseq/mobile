@@ -544,6 +544,59 @@ let recorded_deletions_replay_after_remote_progress () =
       check_eq (Ds.entid (Runtime.db current) "block/uuid" (Ds.Uuid uuid)) None;
       check_eq (title (Ds.conn_db conn) uuid) "Remote update")
 
+let page_delete_rebases_reference_rewrites_onto_remote_notes () =
+  with_store (fun path ->
+    let page = "00000000-0000-4000-8000-000000000021" in
+    let edited = "00000000-0000-4000-8000-000000000022" in
+    let unlinked = "00000000-0000-4000-8000-000000000023" in
+    let link = "[[" ^ page ^ "]]" in
+    let db = Ds.db_with [
+      add 20 "block/uuid" (Ds.Uuid "00000000-0000-4000-8000-000000000020");
+      add 20 "block/name" (Ds.String "recycle");
+      add 20 "block/title" (Ds.String "Recycle");
+      add 21 "block/uuid" (Ds.Uuid page);
+      add 21 "block/name" (Ds.String "project");
+      add 21 "block/title" (Ds.String "Project");
+      add 22 "block/uuid" (Ds.Uuid edited);
+      add 22 "block/title" (Ds.String ("See " ^ link));
+      add 22 "block/refs" (Ds.Ref 21);
+      add 23 "block/uuid" (Ds.Uuid unlinked);
+      add 23 "block/title" (Ds.String ("Read " ^ link));
+      add 23 "block/refs" (Ds.Ref 21);
+    ] (base_db "Old") in
+    let conn = Ds.conn_from_db db in
+    let runtime = Runtime.create path 42 conn Runtime.default_options in
+    check_ok (Runtime.delete_page runtime page "delete-project" 1792719000000);
+    check_eq (title (Runtime.db runtime) edited) "See Project";
+    ignore (Ds.transact_conn conn [
+      add 22 "block/title" (Ds.String ("See " ^ link ^ " after approval"));
+      add 23 "block/title" (Ds.String "Read the next draft");
+      Ds.Retract (Ds.Entity_id 23, "block/refs", Some (Ds.Ref 21));
+    ]);
+    Runtime.rebase runtime 43 [] [edited; unlinked];
+    let check_notes db =
+      check_eq (title db edited) "See Project after approval";
+      check_eq (title db unlinked) "Read the next draft";
+      check_eq (Graph_read.ref_eids db 22 "block/refs") [];
+      check (Graph_read.recycled db 21) in
+    check_notes (Runtime.db runtime);
+    let reopened = Runtime.create path 43 conn Runtime.default_options in
+    check_notes (Runtime.db reopened);
+    let pending = List.hd (Runtime.pending_operations reopened) in
+    check_eq pending.base_t 43;
+    let action, tx = match Runtime.prepare_sync reopened pending with
+      | Ok payload -> payload | Error message -> fail message in
+    check_eq action "delete-page";
+    let journal = match Journal_sync.decode (Json.to_string (`Assoc [
+      "type", `String "tx/batch/ok"; "t-before", `Int 43; "t", `Int 44;
+      "txs", `List [`Assoc ["t", `Int 44; "tx-id", `String pending.operation_id; "tx", `String tx]]])) with
+      | Ok journal -> journal | Error message -> fail message in
+    let applied = match Journal_sync.apply (fun text -> Ok text) conn 43 journal with
+      | Ok applied -> applied | Error message -> fail message in
+    check_notes (Ds.conn_db conn);
+    Runtime.rebase reopened 44 applied.operation_ids applied.changed_uuids;
+    check_eq (Runtime.pending_operations reopened) [])
+
 let confirmation_uses_journal_identity_and_keeps_server_corrections () =
   List.iter (fun remote ->
       with_runtime (fun path conn current ->
@@ -2009,6 +2062,8 @@ let cases =
       cursor_advance_rebases_offline_edits_and_their_structural_dependencies;
     case "recorded deletions replay after remote progress"
       recorded_deletions_replay_after_remote_progress;
+    case "page deletion preserves remote referrer edits on replay and upload"
+      page_delete_rebases_reference_rewrites_onto_remote_notes;
     case "journal identity confirms server corrections"
       confirmation_uses_journal_identity_and_keeps_server_corrections;
     case "rebase replays valid applied operations and persists invalid conflicts"

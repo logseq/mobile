@@ -8497,7 +8497,7 @@ let search_query_publishes_a_core_effect_and_rejects_stale_results () =
   let hit =
     {
       Model.hit_uuid = "page-a";
-      hit_title = "Project Alpha"; hit_journal_day = None;
+      hit_title = "Project Alpha"; hit_journal_day = None; hit_tags = [];
       breadcrumb = "";
       breadcrumbs = [];
       is_page = true;
@@ -8562,7 +8562,7 @@ let native_search_accepts_nonempty_unicode_queries () =
   ) [ios_backend; kotlin_backend]
 
 let shortening_search_clears_results_and_queued_requests () =
-  let hit = {Model.hit_uuid = "found"; hit_title = "Found"; hit_journal_day = None;
+  let hit = {Model.hit_uuid = "found"; hit_title = "Found"; hit_journal_day = None; hit_tags = [];
     breadcrumb = ""; breadcrumbs = []; is_page = false} in
   let queried = Model.update (Model.initial ()) (Model.ChangeSearchQuery "中文页") in
   let loaded = Model.update queried (Model.ApplySearchResults ("中文页", [hit])) in
@@ -8596,7 +8596,7 @@ let search_results_render_as_keyed_native_rows () =
   let hit =
     {
       Model.hit_uuid = "block-a";
-      hit_title = "Project note"; hit_journal_day = None;
+      hit_title = "Project note"; hit_journal_day = None; hit_tags = [];
       breadcrumb = "Journal › Parent";
       breadcrumbs = [];
       is_page = false;
@@ -8649,7 +8649,7 @@ let search_renders_main_empty_states_and_result_sections () =
   let page =
     {
       Model.hit_uuid = "page-a";
-      hit_title = "Project"; hit_journal_day = None;
+      hit_title = "Project"; hit_journal_day = None; hit_tags = [];
       breadcrumb = "";
       breadcrumbs = [];
       is_page = true;
@@ -8658,7 +8658,7 @@ let search_renders_main_empty_states_and_result_sections () =
   let block =
     {
       Model.hit_uuid = "block-a";
-      hit_title = "Project note"; hit_journal_day = None;
+      hit_title = "Project note"; hit_journal_day = None; hit_tags = [];
       breadcrumb = "Journal";
       breadcrumbs = [];
       is_page = false;
@@ -8766,7 +8766,7 @@ let search_uses_a_regular_list_and_paginates_on_scroll () =
     send application Model.OpenSearch;
     send application (Model.ChangeSearchQuery "needle");
     let hit i = { Model.hit_uuid = Printf.sprintf "hit-%03d" i;
-      hit_title = "Needle"; hit_journal_day = None; breadcrumb = ""; breadcrumbs = []; is_page = false } in
+      hit_title = "Needle"; hit_journal_day = None; hit_tags = []; breadcrumb = ""; breadcrumbs = []; is_page = false } in
     send application (Model.ApplySearchResults ("needle", List.init 500 hit));
     flush application;
     let renderer = Lui_app.runtime application in
@@ -8833,7 +8833,7 @@ let search_navigation_preserves_the_result_list () =
   send application Model.OpenSearch;
   send application (Model.ChangeSearchQuery "needle");
   let hit i = { Model.hit_uuid = Printf.sprintf "hit-%03d" i;
-    hit_title = "Needle"; hit_journal_day = None; breadcrumb = "Journal"; breadcrumbs = []; is_page = false } in
+    hit_title = "Needle"; hit_journal_day = None; hit_tags = []; breadcrumb = "Journal"; breadcrumbs = []; is_page = false } in
   send application (Model.ApplySearchResults ("needle", List.init 500 hit));
   flush application;
   let renderer = Lui_app.runtime application in
@@ -8872,7 +8872,7 @@ let search_navigation_preserves_the_result_list () =
     (find "screen.search.results" <> list_id)
 
 let duplicate_search_query_events_preserve_completed_results () =
-  let hit = { Model.hit_uuid = "found"; hit_title = "Found"; hit_journal_day = None;
+  let hit = { Model.hit_uuid = "found"; hit_title = "Found"; hit_journal_day = None; hit_tags = [];
     breadcrumb = ""; breadcrumbs = []; is_page = false } in
   let queried = Model.update (Model.initial ()) (Model.ChangeSearchQuery "needle") in
   let loaded = Model.update queried (Model.ApplySearchResults ("needle", [hit])) in
@@ -9567,7 +9567,7 @@ let search_only_patches_preserve_the_open_outline () =
   let current = { (Model.initial ()) with Model.selected_graph_id = Some "graph";
     search_query = "latest"; search_loading = true;
     outliner_rows = [outline_row "kept" "Keep this block"] } in
-  let hit = { Model.hit_uuid = "result"; hit_title = "Result"; hit_journal_day = None; breadcrumb = ""; breadcrumbs = []; is_page = true } in
+  let hit = { Model.hit_uuid = "result"; hit_title = "Result"; hit_journal_day = None; hit_tags = []; breadcrumb = ""; breadcrumbs = []; is_page = true } in
   let projection = { (empty_core_projection ()) with Model.is_search_patch = true;
     selected_graph_id = Some "graph"; projection_search_query = "latest"; search_results = [hit] } in
   let updated = Model.update current (Model.ApplyCoreSnapshot projection) in
@@ -9840,15 +9840,23 @@ let active_page_actions_use_typed_core_and_platform_effects () =
     ];
   check_eq ~msg:"page deletion requires explicit confirmation"
     requested.pending_node_deletion (Some (Model.PageToDelete page));
-  check_eq ~msg:"confirmed deletion recycles the page and leaves its selected route"
+  check_eq ~msg:"confirmation stages deletion while keeping the current page visible"
     deleted.pending_effects
     [
       Model.SetPageFavoriteEffect (1, "page-a", true);
       Model.PresentPageShareEffect
         (2, "Project\n- Photo.jpg", [ "Assets/Photo.jpg" ]);
       Model.DeletePageEffect (3, "page-a");
-      Model.ClearSelectedPageEffect 4;
-    ]
+    ];
+  let deleting = Model.update deleted (Model.DequeueEffect 3) in
+  let warning = "This page has child pages. Move or delete them first." in
+  let failed = Model.update deleting (Model.ResolveEffect (3, false, warning)) in
+  check_eq ~msg:"the page remains selected when deletion fails" failed.selected_page (Some page);
+  check_eq failed.pending_node_deletion (Some (Model.PageDeletionWarning warning));
+  check_eq failed.pending_effects (List.filter (fun pending -> Model.effect_id pending <> 3) deleted.pending_effects);
+  let completed = Model.update deleting (Model.ResolveEffect (3, true, "")) in
+  check ~msg:"successful deletion leaves the selected page"
+    (List.mem (Model.ClearSelectedPageEffect 4) completed.pending_effects)
 
 let page_delete_dialog_exposes_stable_material_actions () =
   let application = App.create (kotlin_backend ()) in

@@ -3013,6 +3013,7 @@ let rec dispatch session action payload =
       (fun () ->
         if (state session).config <> None then
           restore_semantic_queue session;
+        refresh_retained_search session;
         snapshot_visible session)
   | "unlockGraph" ->
     (match (s.config, h.Types.unlock_graph, payload) with

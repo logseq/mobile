@@ -17,6 +17,7 @@ type indexed_search_hit =
   ; is_page : bool
   ; page : Cache_model.entity_summary option
   ; breadcrumbs : Cache_model.entity_summary list
+  ; tags : Cache_model.entity_summary list
   }
 
 val search_open : string -> unit

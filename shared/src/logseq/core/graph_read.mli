@@ -39,6 +39,11 @@ val visible_tag_summaries :
   Datascript.db ->
   int ->
   Cache_model.entity_summary list
+val search_page_tags :
+  (string -> (string, string) result) ->
+  Datascript.db ->
+  int ->
+  Cache_model.entity_summary list
 val breadcrumbs :
   (string -> (string, string) result) ->
   Datascript.db ->
@@ -56,11 +61,18 @@ val block :
   int ->
   Cache_model.block option
 val page_is_hidden : Datascript.db -> int -> bool
+val namespace_children : Datascript.db -> int -> int Seq.t
+val namespace_parent : Datascript.db -> int -> int option
 val page_summary :
   (string -> (string, string) result) ->
   Datascript.db ->
   int ->
   Cache_model.entity_summary option
+val namespace_breadcrumbs :
+  (string -> (string, string) result) ->
+  Datascript.db ->
+  int ->
+  Cache_model.entity_summary list
 val favorite_page_eid : Datascript.db -> int option
 val recycle_page_eid : Datascript.db -> int option
 val last_order : Datascript.db -> string -> int -> string option
