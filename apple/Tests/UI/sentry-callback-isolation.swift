@@ -23,6 +23,26 @@ internal import _SentryPrivate
                 print("PASS: crash handler enabled in \(expectedEnvironment)")
                 fflush(stdout)
                 LogseqCrashReporting.presentation(.core, kind: .createGraph, screen: .page, editorActive: true)
+                let start = ContinuousClock.now
+                for _ in 0..<30 {
+                    var empty = LogseqCrashReporting.RuntimeDrain(start: start)
+                    empty.finish(at: start)
+                }
+                var withWork = LogseqCrashReporting.RuntimeDrain(start: start)
+                withWork.recordWork()
+                withWork.recordWork()
+                withWork.finish(at: start)
+                var slow = LogseqCrashReporting.RuntimeDrain(start: start)
+                slow.finish(at: start.advanced(by: .milliseconds(100)))
+                SentrySDK.configureScope { scope in
+                    let breadcrumbs = scope.serialize()["breadcrumbs"] as? [[String: Any]] ?? []
+                    precondition(breadcrumbs.contains { $0["category"] as? String == "ui.state" })
+                    let drains = breadcrumbs.compactMap {
+                        ($0["data"] as? [String: String])?["state"]
+                    }.filter { $0 == "drain_begin" || $0 == "drain_end" }
+                    precondition(drains == ["drain_begin", "drain_end", "drain_begin", "drain_end"])
+                }
+                print("PASS: fast empty drains preserve UI breadcrumbs; work and slow drains retain both markers")
                 for _ in 0..<30 {
                     LogseqCrashReporting.runtime(.drainBegin)
                     LogseqCrashReporting.runtime(.drainEnd)

@@ -156,8 +156,8 @@ let search_result_list model_source send : t =
          | _ -> ())
        [search_result_entries model_source send])
 
-let search_screen model_source send : t =
-  column ~grow:1.0 ~accessibility_identifier:"screen.search"
+let search_screen ?cross model_source send : t =
+  column ~grow:1.0 ?cross ~accessibility_identifier:"screen.search"
     [
       if_
         ~test:(Signal.map View_base.search_empty_state_present_
@@ -1028,8 +1028,8 @@ let native_search_view ?base (_context : Lui_ui.ui_context) model_source send :
              ~test:
                (Signal.map View_base.kotlin_search_root_visible_
                   shell_model)
-             (column ~grow:1.0 ~background:"background"
-                [ search_screen shell_model send ]);
+             (column ~grow:1.0 ~cross:`stretch ~background:"background"
+                [ search_screen ~cross:`stretch shell_model send ]);
            native_node_stack context model_source
              ~source:(Signal.map View_base.search_node_routes shell_model) send;
          ])
@@ -1325,10 +1325,10 @@ let application_main_content (context : Lui_ui.ui_context) model_source
           (View_graphs.graph_password_sheet context shell_model send);
         if_
           ~test:(Signal.map View_base.node_deletion_pending_ shell_model)
-          (View_settings.page_delete_dialog shell_model context send);
+          (View_settings.page_delete_dialog shell_model send);
         if_
           ~test:(Signal.map View_base.sign_out_pending_ shell_model)
-          (View_settings.sign_out_dialog shell_model context send);
+          (View_settings.sign_out_dialog shell_model send);
         if_
           ~test:(Signal.map View_base.model_sync_details_open_
                    shell_model)
@@ -1370,10 +1370,10 @@ let application_main_content (context : Lui_ui.ui_context) model_source
           (View_graphs.graph_password_sheet context model_source send);
         if_
           ~test:(Signal.map View_base.node_deletion_pending_ model_source)
-          (View_settings.page_delete_dialog model_source context send);
+          (View_settings.page_delete_dialog model_source send);
         if_
           ~test:(Signal.map View_base.sign_out_pending_ model_source)
-          (View_settings.sign_out_dialog model_source context send);
+          (View_settings.sign_out_dialog model_source send);
         if_
           ~test:(Signal.map View_base.model_sync_details_open_
                    model_source)

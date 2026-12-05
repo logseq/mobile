@@ -464,9 +464,9 @@ public final class LGRuntime {
     }
 
     private func drainEffects() async {
-        #if os(iOS)
-        LogseqCrashReporting.runtime(.drainBegin)
-        defer { LogseqCrashReporting.runtime(.drainEnd) }
+        #if os(iOS) && LOGSEQ_ENABLE_SENTRY
+        var drain = LogseqCrashReporting.RuntimeDrain()
+        defer { drain.finish() }
         #endif
         defer { isDrainingEffects = false }
         let epoch = patchApplyEpoch
@@ -489,6 +489,9 @@ public final class LGRuntime {
                 return
             }
 
+            #if os(iOS) && LOGSEQ_ENABLE_SENTRY
+            drain.recordWork()
+            #endif
             let effect: LGEffect
             do {
                 let data = Data(encoded.utf8)

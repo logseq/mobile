@@ -139,6 +139,8 @@ type host_options =
   ; load_graph_catalog : (unit -> string option) option
   ; load_collapsed_nodes : (string -> string list) option
   ; save_collapsed_nodes : (string -> string list -> unit) option
+  ; load_recent_pages : (string -> string list) option
+  ; save_recent_pages : (string -> string list -> unit) option
   ; save_graph_catalog : (string -> unit) option
   }
 
@@ -180,6 +182,8 @@ type session =
   { host : host_options
   ; state : session_state ref
   ; collapsed_nodes : (string, Outliner_state.Sset.t) Hashtbl.t
+  ; recent_page_visits : (string, string list) Hashtbl.t
+  ; recent_pages_cache : (Graph_read.sidebar_pages * string list * Graph_read.sidebar_pages) option ref
   ; reference_cache : (string, Cache_model.block list) Hashtbl.t
   ; reference_collapsed : (string option * string, bool) Hashtbl.t
   ; result_view_cache : Result_view.cache

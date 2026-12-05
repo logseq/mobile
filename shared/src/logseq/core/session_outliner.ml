@@ -4,15 +4,83 @@ module Model = Cache_model
 module Ops = Pending_ops
 module Outliner = Outliner_state
 
+let recent_graph_id (session : Types.session) =
+  let state = Types.state session in
+  match state.active_graph_id, state.config with
+  | Some _ as graph_id, _ -> graph_id
+  | None, Some config when config.Api.graph_id <> "" -> Some config.graph_id
+  | None, _ -> None
+
+let recent_page_visits (session : Types.session) graph_id =
+  match Hashtbl.find_opt session.recent_page_visits graph_id with
+  | Some visits -> visits
+  | None ->
+    let visits = match session.host.load_recent_pages with
+      | Some load -> List.take Graph_read.recent_page_limit (load graph_id)
+      | None -> [] in
+    Hashtbl.replace session.recent_page_visits graph_id visits;
+    visits
+
+let page_member pages uuid =
+  List.exists (fun (page : Model.entity_summary) -> page.uuid = uuid) pages
+
+let merge_recent_pages (session : Types.session) (sidebar : Graph_read.sidebar_pages) visits resolve =
+  match !(session.recent_pages_cache) with
+  | Some (base, cached_visits, result) when base == sidebar && cached_visits == visits -> result
+  | _ ->
+    let seen = Hashtbl.create Graph_read.recent_page_limit in
+    let newly_seen (page : Model.entity_summary) =
+      if Hashtbl.mem seen page.uuid then false
+      else (Hashtbl.add seen page.uuid (); true) in
+    let opened = List.filter_map (fun uuid -> match resolve uuid with
+      | Some ((page : Model.entity_summary), false) when
+          not (page_member sidebar.favorites page.uuid) && newly_seen page -> Some page
+      | _ -> None) visits in
+    let recent_pages = List.take Graph_read.recent_page_limit
+      (opened @ List.filter newly_seen sidebar.recent_pages) in
+    let result = { sidebar with recent_pages } in
+    session.recent_pages_cache := Some (sidebar, visits, result);
+    result
+
+let load_sidebar_pages (session : Types.session) =
+  Option.map (fun sidebar ->
+    match recent_graph_id session, session.host.graph_node_destination with
+    | Some graph_id, Some resolve ->
+      (match recent_page_visits session graph_id with
+       | [] -> sidebar
+       | visits -> merge_recent_pages session sidebar visits resolve)
+    | _ -> sidebar)
+    (Option.bind session.host.graph_sidebar_pages (fun load -> load ()))
+
 let sidebar_pages (session : Types.session) =
   (* While deferred, snapshots ship an empty sidebar so the scan stays
      off the launch path; the "loadSidebar" dispatch disarms this. *)
   if (Types.state session).sidebar_deferred then Types.empty_sidebar
-  else
-    match (Types.host session).graph_sidebar_pages with
-    | Some load ->
-      (match load () with Some sidebar -> sidebar | None -> Types.empty_sidebar)
-    | None -> Types.empty_sidebar
+  else Option.value (load_sidebar_pages session) ~default:Types.empty_sidebar
+
+let record_page_visit ?sidebar (session : Types.session) uuid =
+  Option.iter (fun graph_id ->
+    let previous = recent_page_visits session graph_id in
+    if not (List.mem uuid previous) then begin
+      let pages = match sidebar with Some pages -> pages | None -> sidebar_pages session in
+      let is_favorite =
+        if Option.is_none sidebar && (Types.state session).sidebar_deferred then
+          match Option.bind session.host.graph_db (fun load -> load ()) with
+          | Some db -> Graph_read.page_is_favorite db
+          | None ->
+            let loaded = Option.bind session.host.graph_sidebar_pages (fun load -> load ()) in
+            fun uuid -> Option.exists (fun (pages : Graph_read.sidebar_pages) -> page_member pages.favorites uuid) loaded
+        else page_member pages.favorites in
+      if not (page_member pages.recent_pages uuid || is_favorite uuid) then begin
+        let visits = List.take Graph_read.recent_page_limit (uuid :: List.filter (fun page -> not (is_favorite page)) previous) in
+        Hashtbl.replace session.recent_page_visits graph_id visits;
+        Option.iter (fun save ->
+          try save graph_id visits with
+          | Failure message | Sqlite3.Error message -> Types.debug ("Could not save recent pages: " ^ message))
+          session.host.save_recent_pages
+      end
+    end)
+    (recent_graph_id session)
 
 let summary_candidate (page : Model.entity_summary) =
   { Outliner.label = page.title; value = page.uuid }

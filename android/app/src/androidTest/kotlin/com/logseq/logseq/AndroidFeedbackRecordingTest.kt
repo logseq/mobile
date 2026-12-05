@@ -110,6 +110,12 @@ class AndroidFeedbackRecordingTest(private val scenario: String) {
     private fun pause() {
         drain(); captureFrame()
     }
+    private fun waitForSearchResult(uuid: String) {
+        ui.waitUntil(10_000) {
+            drain()
+            ui.onAllNodesWithTag("search.result.$uuid").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
     private fun pauseWithoutDrain() = captureFrame()
     private fun captureFrame() {
         ui.waitForIdle(); Thread.sleep(1800)
@@ -129,7 +135,7 @@ class AndroidFeedbackRecordingTest(private val scenario: String) {
         ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED)
             .first().window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
     }
-    private fun mount(page: Int, dark: Boolean = false) {
+    private fun mount(page: Int, dark: Boolean = false, darkTheme: String? = null) {
         val directory = File(context.cacheDir, "feedback-recording").apply { deleteRecursively(); mkdirs() }
         graph = File(directory, "graphs/feedback").apply { mkdirs() }
         if (scenario == "notifications") notificationFixture = recentNotifications(directory)
@@ -159,8 +165,8 @@ class AndroidFeedbackRecordingTest(private val scenario: String) {
         apply(opened); apply(selected)
         host("local-graph-ids", """["feedback"]""")
         host("graph-loading", "false")
-        if (dark) host("settings", """{"appearance":"dark","language":"system","systemLanguage":"en-US","spellCheck":true,"autoCorrection":true,"sidebarTabs":[],"baseURL":"http://127.0.0.1:1","version":"QA","revision":"feedback"}""")
-        ui.setContent { MaterialExpressiveTheme(colorScheme = if (dark) LogseqTheme.darkScheme else LogseqTheme.lightScheme, typography = LogseqTheme.typography) {
+        if (dark) host("settings", """{"appearance":"dark","darkTheme":"${darkTheme ?: "black"}","language":"system","systemLanguage":"en-US","spellCheck":true,"autoCorrection":true,"sidebarTabs":[],"baseURL":"http://127.0.0.1:1","version":"QA","revision":"feedback"}""")
+        ui.setContent { MaterialExpressiveTheme(colorScheme = LogseqTheme.colorScheme(dark, darkTheme ?: "solarized"), typography = LogseqTheme.typography) {
             CompositionLocalProvider(dev.lui.LocalLuiThemeDark provides dark,
                 LocalContentColor provides androidx.compose.material3.MaterialTheme.colorScheme.onBackground,
                 dev.lui.LocalLuiSemanticColors provides LogseqTheme.semanticColors(androidx.compose.material3.MaterialTheme.colorScheme)) {
@@ -195,20 +201,21 @@ class AndroidFeedbackRecordingTest(private val scenario: String) {
         }
         return inbox
     }
-    private fun mountProjection(projection: JSONObject) {
+    private fun mountProjection(projection: JSONObject, authenticationCode: Int = 3) {
         lateinit var native: LogseqNativeBridge
         val backend = LuiBackend(onEvent = { dispatchFixtureEvent(it, native) },
             extensions = logseqExtensionRegistry { it }, icons = logseqIconResolver)
         filter = LuiPatchFilter(backend)
         native = LogseqNativeBridge(onPatch = { if (it.isNotEmpty()) filter.applyJson(it) })
         bridge = native
-        val root = native.initialize(authenticationCode = 3)
+        val root = native.initialize(authenticationCode = authenticationCode)
         val result = JSONObject().put("graphName", "Recording graph")
             .put("selectedGraphId", "recording").put("isGraphUnlocked", true)
             .put("syncConnected", false).put("selectedPage", JSONObject.NULL)
             .put("nodeRoutes", JSONArray()).put("outlinerRows", JSONArray())
         projection.keys().forEach { result.put(it, projection.get(it)) }
-        filter.applyJson(native.applySnapshot(JSONObject().put("ok", true).put("result", result).toString()))
+        native.applySnapshot(JSONObject().put("ok", true).put("result", result).toString())
+            .takeIf { it.isNotEmpty() }?.let(filter::applyJson)
         ui.setContent { MaterialExpressiveTheme(colorScheme = LogseqTheme.lightScheme, typography = LogseqTheme.typography) {
             Box(Modifier.fillMaxSize().background(androidx.compose.material3.MaterialTheme.colorScheme.background)
                 .logseqContentHostInsets()) { backend.Content(root) }
@@ -231,6 +238,93 @@ class AndroidFeedbackRecordingTest(private val scenario: String) {
     }
     private fun recordCase() {
         when (scenario) {
+            "login-progress" -> {
+                mountProjection(JSONObject().put("selectedGraphId", JSONObject.NULL), authenticationCode = 1)
+                ui.onNodeWithTag("button.sign-in").performClick()
+                ui.onNodeWithTag("field.auth.email").performTextInput("tester@example.com")
+                ui.onNodeWithTag("field.auth.password").performTextInput("fixture-password")
+                instrumentation.runOnMainSync {
+                    val activity = ActivityLifecycleMonitorRegistry.getInstance().getActivitiesInStage(Stage.RESUMED).first()
+                    androidx.core.view.WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                        .hide(androidx.core.view.WindowInsetsCompat.Type.ime())
+                }
+                ui.onNodeWithTag("button.auth.submit").performClick()
+                pauseWithoutDrain()
+                ui.onNodeWithTag("auth.loading", useUnmergedTree = true).assertIsDisplayed()
+                if (verify) ui.onNodeWithTag("sign-in.loading", useUnmergedTree = true).assertDoesNotExist()
+            }
+            "search-empty-alignment" -> {
+                mount(1, dark = true)
+                ui.onNodeWithTag("button.search").performClick()
+                pause()
+                val screen = ui.onNodeWithTag("native-search-presentation", useUnmergedTree = true)
+                    .getUnclippedBoundsInRoot()
+                val icon = ui.onNodeWithTag("search.empty.icon", useUnmergedTree = true)
+                    .assertIsDisplayed().getUnclippedBoundsInRoot()
+                if (verify) assertEquals("Center the empty state across the search viewport",
+                    (screen.left + screen.right).value / 2, (icon.left + icon.right).value / 2, 1f)
+            }
+            "confirmation-spacing" -> {
+                mount(1, dark = true)
+                fun checkDialog(title: String, dialogTag: String, actionTag: String) {
+                    pause()
+                    ui.onNodeWithText(title).assertIsDisplayed()
+                    val dialog = ui.onNodeWithTag(dialogTag, useUnmergedTree = true)
+                        .assertIsDisplayed().getUnclippedBoundsInRoot()
+                    val action = ui.onNodeWithTag(actionTag, useUnmergedTree = true)
+                        .assertIsDisplayed().getUnclippedBoundsInRoot()
+                    if (verify) assertTrue("Use standard alert padding below the buttons",
+                        dialog.bottom - action.bottom <= 32.dp)
+                }
+                ui.onNodeWithTag("button.overflow-menu").performClick()
+                ui.onNodeWithTag("button.page.delete").performClick()
+                checkDialog("Delete page?", "dialog.page-delete", "button.page-delete.confirm")
+                ui.onNodeWithTag("button.page-delete.cancel").performClick()
+                ui.onNodeWithTag("button.outliner.zoom.${uuid(11)}.Journal content").performClick()
+                pause()
+                ui.onNodeWithTag("button.overflow-menu").performClick()
+                ui.onNodeWithTag("button.block.delete").performClick()
+                checkDialog("Delete block?", "dialog.page-delete", "button.page-delete.confirm")
+                ui.onNodeWithTag("button.page-delete.cancel").performClick()
+                ui.onNodeWithTag("button.navigation.back").performClick()
+                drain()
+                ui.onNodeWithTag("button.sidebar").performClick()
+                ui.onNodeWithTag("button.sidebar.settings").performClick()
+                ui.onNodeWithTag("button.sign-out").performScrollTo().performClick()
+                checkDialog("Sign out?", "dialog.sign-out", "button.sign-out.confirm")
+                ui.onNodeWithTag("button.sign-out.cancel").performClick()
+            }
+            "recent-navigation" -> {
+                mount(1, dark = true)
+                val sidebar = request("loadSidebar")
+                val before = JSONObject(sidebar).getJSONObject("result").getJSONArray("recentPages")
+                apply(sidebar)
+                ui.onNodeWithTag("button.search").performClick()
+                ui.onNodeWithTag("field.search").performTextInput("Formula")
+                val hits = JSONObject(request("searchNodes", "Formula")).getJSONObject("result").getJSONArray("searchResults")
+                val page = (0 until hits.length()).map(hits::getJSONObject).single { it.getBoolean("isPage") }
+                val target = page.getString("uuid")
+                waitForSearchResult(target)
+                pause()
+                ui.onNodeWithTag("search.result.$target").performClick()
+                pause()
+                ui.onNodeWithTag("button.search.close").performClick()
+                ui.onNodeWithTag("button.sidebar").performClick()
+                pause()
+                if (verify) {
+                    val result = JSONObject(request("loadSidebar")).getJSONObject("result")
+                    assertTrue((0 until before.length()).any { before.getJSONObject(it).getString("uuid") == target })
+                    assertEquals(before.toString(), result.getJSONArray("recentPages").toString())
+                    ui.onNodeWithTag("link.sidebar.page.$target").assertIsDisplayed()
+                }
+            }
+            "liquid-chrome" -> {
+                mount(1, dark = true, darkTheme = "black")
+                ui.onNodeWithTag("button.search").assertIsDisplayed()
+                ui.onNodeWithTag("button.overflow-menu").assertIsDisplayed()
+                ui.onNodeWithTag("tab.bottom.tasks").performClick()
+                pause()
+            }
             "slash-template" -> {
                 mount(1)
                 ignoreAdjustResize()
