@@ -98,6 +98,37 @@ let upgrades_rebuild_indexes_that_omitted_public_builtin_tags () =
       [title; "#" ^ String.lowercase_ascii title]) tags;
     check_eq ~msg:"index upgrades do not mutate the graph" (R.pending_operations upgraded) [];
     check ~msg:"a completed upgrade is reused on the next launch" (R.state (reopen ())).search_index_is_fresh)
+
+let upgrading_legacy_page_rows_indexes_parent_titles () =
+  let db = D.db_with [
+    G.add 20 "block/uuid" (D.Uuid "parent");
+    G.add 20 "block/name" (D.String "parent page");
+    G.add 20 "block/title" (D.String "Parent Page");
+    G.add 21 "block/uuid" (D.Uuid "child");
+    G.add 21 "block/name" (D.String "child page");
+    G.add 21 "block/title" (D.String "Child Page");
+    G.add 21 "block/parent" (D.Ref 20);
+  ] (G.base_db "Old") in
+  G.with_search_runtime ~indexed:false db (fun path _ original ->
+    let stored = D.store ~storage:(Graph_store.storage original.path) db in
+    let legacy_version = Graph_sqlite.with_app_db original.path (fun connection ->
+      let roots = Graph_sqlite.query connection
+        "SELECT addr, content, addresses FROM kvs WHERE addr IN (0, 1) ORDER BY addr" []
+        (fun row -> Sqlite3.column_int row 0, Sqlite3.column_text row 1, Sqlite3.column row 2) in
+      Digest.to_hex (Digest.string (Marshal.to_string ("search-index-v3", roots, []) []))) in
+    S.search_upsert path ["parent", "Parent Page", "parent"; "child", "Child Page", "child"];
+    Graph_sqlite.set_search_version path (Some legacy_version);
+    let options = {R.default_options with search_index_path = Some path} in
+    let runtime = R.create original.path 42 (D.conn_from_db stored) options in
+    check (R.search_index_pending runtime);
+    check_eq (R.search_page runtime ~offset:0 ~limit:20 "Parent Child") ([], false);
+    finish runtime;
+    let hits, more = R.search_page runtime ~offset:0 ~limit:20 "Parent Child" in
+    check_eq (List.map (fun (hit : S.indexed_search_hit) -> hit.uuid) hits, more) (["child"], false);
+    check_eq (R.pending_operations runtime) [];
+    check ~msg:"the rebuilt namespace index survives reopening"
+      (R.state (R.create original.path 42 (Result.get_ok (Graph_store.restore_conn original.path)) options)).search_index_is_fresh)
+
 let imported_graphs_have_scoped_maintenance () =
   Mobile_session_test.with_favorite_graphs (fun host call fields cache download ->
     ignore (call "bootstrapGraph" (fields "graph-a"));
@@ -197,5 +228,6 @@ let cases = [
   case "bounded indexing yields to editing and preserves concurrent changes" bounded_steps_allow_edits_and_cleanup;
   case "partial indexing resumes safely after restart" partial_rebuilds_resume_after_restart;
   case "index upgrades restore public built-in tags without graph edits" upgrades_rebuild_indexes_that_omitted_public_builtin_tags;
+  case "index upgrades add existing namespace paths without graph edits" upgrading_legacy_page_rows_indexes_parent_titles;
   case "imported graphs build automatically through scoped maintenance" imported_graphs_have_scoped_maintenance;
 ]

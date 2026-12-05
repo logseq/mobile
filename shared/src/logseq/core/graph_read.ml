@@ -194,17 +194,20 @@ let tag_is_visible_in_node db eid =
   && value db eid "logseq.property.class/hide-from-node"
      <> Some (Ds.Bool true)
 
-let visible_tag_summaries decrypt_title db eid =
+let tag_summaries decrypt_title db eid visible =
   List.of_seq (Ds.Db.datoms db Ds.Eavt ~e:eid ~a:"block/tags" ())
   |> List.filter_map (fun (datom : Ds.datom) ->
     match Ds_value.ref_eid db "block/tags" datom.v with
     | Some tag_eid ->
       if
-        tag_is_visible_in_node db tag_eid
+        visible tag_eid
         && entity_is_instance_of db tag_eid "logseq.class/Tag"
       then entity_summary decrypt_title db tag_eid
       else None
     | None -> None)
+
+let visible_tag_summaries decrypt_title db eid =
+  tag_summaries decrypt_title db eid (tag_is_visible_in_node db)
 
 let rec breadcrumbs_loop decrypt_title db seen eid ancestors =
   if List.mem eid seen then ancestors
@@ -402,9 +405,21 @@ let page_is_hidden db eid =
   in
   loop [] eid
 
+let namespace_children db eid =
+  Ds_value.datoms_by_ref db Ds.Aevt "block/parent" eid
+  |> Seq.filter_map (fun (datom : Ds.datom) ->
+    match string_value (value db datom.e "block/name") with
+    | Some _ when value db datom.e "logseq.property/deleted-at" = None -> Some datom.e
+    | _ -> None)
+
 let library_entity db eid =
   value db eid "logseq.property/built-in?" = Some (Ds.Bool true)
   && string_value (value db eid "block/title") = Some "Library"
+
+let namespace_parent db eid =
+  match ref_eids db eid "block/parent" with
+  | [parent] when not (library_entity db parent) -> Some parent
+  | _ -> None
 
 let page_summary decrypt_title db eid =
   let uuid = uuid_for_eid db eid in
@@ -424,6 +439,17 @@ let page_summary decrypt_title db eid =
     then Some { Model.uuid; title = display_title decrypt_title db title }
     else None
   | _ -> None
+
+let namespace_breadcrumbs decrypt_title db eid =
+  let rec loop seen eid ancestors =
+    match namespace_parent db eid with
+    | Some parent when not (List.mem parent seen) && value db parent "block/name" <> None ->
+      (match page_summary decrypt_title db parent with
+       | Some page -> loop (parent :: seen) parent (page :: ancestors)
+       | None -> ancestors)
+    | _ -> ancestors
+  in
+  loop [eid] eid []
 
 let favorite_page_eid db =
   match
@@ -672,6 +698,14 @@ let tag_available_for_completion db eid =
          ])
   | _ -> true
 
+let search_page_tags decrypt_title db eid =
+  if entity_is_instance_of db eid "logseq.class/Tag" then []
+  else
+    tag_summaries decrypt_title db eid (fun tag ->
+      tag_available_for_completion db tag
+      && value db tag "logseq.property.class/hide-from-node" <> Some (Ds.Bool true)
+      && not (page_is_hidden db tag))
+
 let tag_last_used db eid =
   List.fold_left
     (fun latest (datom : Ds.datom) -> max latest datom.tx)
@@ -711,26 +745,35 @@ let node_is_property db uuid =
 
 let unique_named_uuid require_tag db name =
   let key = String.lowercase_ascii (S.trim name) in
+  let index = if Ds.Schema.schema_attr_is_avet_accessible db.Ds.schema "block/name"
+    then Ds.Avet else Ds.Aevt in
+  let named name = Ds.Db.datoms db index ~a:"block/name" ~v:(Ds.String name) () in
   if key = "" then None
   else if not require_tag && String.contains key '/' then (
     let rec resolve parent = function
       | [] -> Option.bind parent (uuid_for_eid db)
-      | name :: rest ->
-        let matches = Ds.Db.datoms db Ds.Avet ~a:"block/name" ~v:(Ds.String name) ()
+      | part :: rest ->
+        let name = S.trim part in
+        let matches = named name
           |> Seq.filter (fun (d : Ds.datom) -> not (page_is_hidden db d.e)
-            && ref_eids db d.e "block/parent" = Option.to_list parent)
+            && namespace_parent db d.e = parent)
           |> List.of_seq in
         match matches with [d] -> resolve (Some d.Ds.e) rest | _ -> None in
     resolve None (String.split_on_char '/' key))
   else (
     let matches =
-      List.of_seq (Ds.Db.datoms db Ds.Aevt ~a:"block/name" ~v:(Ds.String key) ())
+      List.of_seq (named key)
       |> List.map (fun (datom : Ds.datom) -> datom.e)
       |> List.filter (fun eid ->
-        (not require_tag)
-        || (entity_is_instance_of db eid "logseq.class/Tag"
-            && tag_available_for_completion db eid))
+        not (page_is_hidden db eid)
+        && (not require_tag || (entity_is_instance_of db eid "logseq.class/Tag"
+             && tag_available_for_completion db eid)))
     in
+    (* Prefer an unqualified page when a namespace also has this leaf name. *)
+    let matches = if require_tag then matches else
+      match List.filter (fun eid -> namespace_parent db eid = None) matches with
+      | [] -> matches
+      | roots -> roots in
     match matches with
     | [ eid ] -> uuid_for_eid db eid
     | _ -> None)
@@ -757,13 +800,17 @@ let normalize_title_text create_tag db uuid title =
       , entity_summaries (fun value -> Ok value) db eid "block/tags" )
     | None -> ([], [])
   in
+  let visible = function
+    | Some uuid as found when Option.exists (fun eid -> not (page_is_hidden db eid))
+        (Ds.entid db "block/uuid" (Ds.Uuid uuid)) -> found
+    | _ -> None in
   Ref_text.to_ids
     (fun name ->
-      match known_title (refs @ tags) name with
+      match visible (known_title (refs @ tags) name) with
       | Some uuid -> Some uuid
       | None -> unique_named_uuid false db name)
     (fun name ->
-      match known_title tags name with
+      match visible (known_title tags name) with
       | Some uuid -> Some uuid
       | None ->
         (match unique_named_uuid true db name with

@@ -34,7 +34,10 @@ type sidebar_page =
   ; page_journal_day : int option
   }
 
-type node_deletion = PageToDelete of sidebar_page | BlockToDelete of sidebar_page
+type node_deletion =
+  | PageToDelete of sidebar_page
+  | BlockToDelete of sidebar_page
+  | PageDeletionWarning of string
 
 type tasks_tab = TasksToday | TasksUpcoming | TasksAll
 type push_preferences = { enabled : bool; comments : bool; reactions : bool }
@@ -144,6 +147,7 @@ type search_hit =
   ; hit_journal_day : int option
   ; breadcrumb : string
   ; breadcrumbs : sidebar_page list
+  ; hit_tags : sidebar_page list
   ; is_page : bool
   }
 

@@ -77,6 +77,7 @@ let search_hit input =
       { Model.hit_uuid; hit_title; hit_journal_day = int_member "journalDay" fields;
         breadcrumb = breadcrumb fields;
         breadcrumbs;
+        hit_tags = List.filter_map sidebar_page (list_member "tags" fields);
         is_page = bool_member "isPage" fields }
   | _ -> None
 
