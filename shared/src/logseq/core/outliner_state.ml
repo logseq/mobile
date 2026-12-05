@@ -1207,15 +1207,18 @@ let split_or_outdent (context : outliner_context) (state : outliner_state)
   let ordered = numbered context editing.uuid in
   let parent_numbered = Option.fold ~none:false ~some:(numbered context)
     (Option.bind (find_block context editing.uuid) (fun block -> block.Model.parent_id)) in
-  if ordered && String_kit.is_blank editing.title && not parent_numbered then
+  let clear_marker () =
     step {state with editing = Some editing; autocomplete = None}
-      (commit_effect ~trim:true context (Some editing) @ [Set_numbered (editing.uuid, false)])
+      (commit_effect ~trim:true context (Some editing) @ [Set_numbered (editing.uuid, false)]) in
+  if ordered && String_kit.is_blank editing.title && not (parent_numbered && final_nested_empty) then
+    clear_marker ()
   else if final_nested_empty then
     match outdent context (Sset.singleton editing.uuid) with
     | Some moves ->
       step
         { state with editing = Some editing; autocomplete = None }
         (commit_effect context (Some editing) @ [ Reparent_blocks moves ])
+    | None when ordered -> clear_marker ()
     | None -> split_editing context state editing
   else split_editing context state editing
 

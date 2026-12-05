@@ -274,7 +274,8 @@ let insert db ~now ~fresh_uuid content nodes =
   let inserted = List.rev !operations in
   let projected = match Pending_projection.compile db (O.Atomic inserted) with
     | Ok tx -> D.db_with tx db | Error message -> invalid_arg message in
-  let structural = ["db/id"; "db/ident"; "block/uuid"; "block/title"; "block/page"; "block/parent"; "block/order"; "block/level"; "block/name"] in
+  let structural = ["db/id"; "db/ident"; "block/uuid"; "block/title"; "block/page"; "block/parent"; "block/order"; "block/level"; "block/name";
+    "block/created-at"; "block/updated-at"] in
   let set_list_type = Pending_projection.list_type_writer projected ~now ~fresh_uuid in
   List.iter (fun node ->
     let uuid = Hashtbl.find mapping node.uuid in

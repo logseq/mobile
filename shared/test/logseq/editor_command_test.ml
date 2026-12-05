@@ -1003,6 +1003,39 @@ let numbered_list_shortcut_and_live_renumbering () = R.with_runtime (fun session
   check_ok (Graph_runtime.prepare_sync runtime (List.hd (Graph_runtime.pending_operations runtime)));
   check_eq (marker runtime suffix) (Some (4, "4.")))
 
+let numbered_split_normalizes_new_hashtags () =
+  R.with_runtime ~normalize_titles:true (fun session runtime _ ->
+    ignore (event session "tapBlock" ["uuid", `String Q.alpha]);
+    ignore (event session "startNumberedList" ["uuid", `String Q.alpha;
+      "title", `String "1. First"; "caretUTF16Offset", `Int 8]);
+    let response = event session "returnPressed" ["uuid", `String Q.alpha;
+      "title", `String "First #[[Numbered topic]]"; "caretUTF16Offset", `Int 6] in
+    let next = text (member "uuid" (draft response)) in
+    let db = Graph_runtime.db runtime in
+    let eid = Option.get (Ds.entid db "block/uuid" (Ds.Uuid next)) in
+    check_eq ~msg:"the numbered split creates and attaches the tag on the new block"
+      (Graph_read.ref_eids db eid "block/tags"
+       |> List.filter_map (fun tag -> Graph_read.string_value (Graph_read.value db tag "block/title")))
+      ["Numbered topic"])
+
+let empty_numbered_child_with_a_following_sibling_exits_in_place () =
+  R.with_runtime (fun session runtime _ ->
+    let tap uuid = ignore (event session "tapBlock" ["uuid", `String uuid]) in
+    let press uuid title = event session "returnPressed" ["uuid", `String uuid;
+      "title", `String title; "caretUTF16Offset", `Int (Outliner_state.utf16_length title)] in
+    let editing result = text (member "uuid" (draft result)) in
+    tap Q.alpha;
+    let child = editing (press Q.alpha "1. Parent") in
+    ignore (event session "toolbar" ["action", `String "indent"]);
+    let following = editing (press child "Child") in
+    tap child;
+    let result = press child "" in
+    check_eq (editing result) child;
+    check_eq (value runtime child Graph_read.list_type_attr) None;
+    let db = Graph_runtime.db runtime in
+    let eid = Option.get (Ds.entid db "block/uuid" (Ds.Uuid following)) in
+    check_eq (Graph_read.numbered_list_markers db eid) (Some (1, "a.")))
+
 let copied_urls_include_the_graph_identity () = R.with_runtime (fun session _ _ ->
   ignore (event session "longPressBlock" ["uuid", `String Q.alpha]);
   let response = event session "toolbar" ["action", `String "copyURL"] in
@@ -2021,6 +2054,8 @@ let splitting_query_result_focuses_new_outline_row () =
       check_eq (App.model app).outliner_edit_scope None))) [App_test.ios_backend; App_test.kotlin_backend]
 
 let cases = [
+  case "numbered splits normalize and attach new hashtags" numbered_split_normalizes_new_hashtags;
+  case "Return on an empty numbered child with a following sibling clears its marker" empty_numbered_child_with_a_following_sibling_exits_in_place;
   case "numbered list shortcut renumbers live patches and survives replay" numbered_list_shortcut_and_live_renumbering;
   case "task date sheet rejects invalid text" task_date_sheet_rejects_invalid_text;
   case "agenda date save releases the hidden editor" agenda_date_save_releases_hidden_editor;
