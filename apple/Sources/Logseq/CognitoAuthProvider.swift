@@ -23,15 +23,57 @@ enum CognitoAuthProviderError: Error, LocalizedError {
 }
 
 struct CognitoTokenStore: Sendable {
+    // Keychain calls perform synchronous IPC. Serialize the complete storage operations off the main thread.
+    private static let keychainQueue = DispatchQueue(label: "com.logseq.cognito.keychain", qos: .userInitiated)
     private let service: String
+    private let updateItem: @Sendable (CFDictionary, CFDictionary) -> OSStatus
 
-    init(service: String = "com.logseq.logseq.cognito.tokens") {
+    init(
+        service: String = "com.logseq.logseq.cognito.tokens",
+        updateItem: @escaping @Sendable (CFDictionary, CFDictionary) -> OSStatus = { SecItemUpdate($0, $1) }
+    ) {
         self.service = service
+        self.updateItem = updateItem
     }
 
     private let account = "current-session"
 
-    func load() throws -> CognitoStoredTokens? {
+    func load() async throws -> CognitoStoredTokens? {
+        try await withKeychain { try read() }
+    }
+
+    func save(_ tokens: CognitoStoredTokens) async throws {
+        try await withKeychain { try write(tokens) }
+    }
+
+    // Refresh suspends for a network request. Only change the session it started with.
+    func replace(_ expected: CognitoStoredTokens, with tokens: CognitoStoredTokens?) async throws -> CognitoStoredTokens? {
+        try await withKeychain {
+            let current = try read()
+            guard current == expected else { return current }
+            if let tokens { try write(tokens) }
+            else { try delete() }
+            return tokens
+        }
+    }
+
+    func remove() async throws -> CognitoStoredTokens? {
+        try await withKeychain {
+            let tokens = try read()
+            try delete()
+            return tokens
+        }
+    }
+
+    private func withKeychain<Value: Sendable>(_ action: @escaping @Sendable () throws -> Value) async throws -> Value {
+        try await withCheckedThrowingContinuation { continuation in
+            Self.keychainQueue.async {
+                continuation.resume(with: Result(catching: action))
+            }
+        }
+    }
+
+    private func read() throws -> CognitoStoredTokens? {
         var query = baseQuery
         query[kSecReturnData] = true
         query[kSecMatchLimit] = kSecMatchLimitOne
@@ -44,10 +86,10 @@ struct CognitoTokenStore: Sendable {
         return try JSONDecoder().decode(CognitoStoredTokens.self, from: data)
     }
 
-    func save(_ tokens: CognitoStoredTokens) throws {
+    private func write(_ tokens: CognitoStoredTokens) throws {
         let data = try JSONEncoder().encode(tokens)
         var query = baseQuery
-        let status = SecItemUpdate(
+        let status = updateItem(
             query as CFDictionary,
             [kSecValueData: data] as CFDictionary
         )
@@ -63,7 +105,7 @@ struct CognitoTokenStore: Sendable {
         }
     }
 
-    func clear() throws {
+    private func delete() throws {
         let status = SecItemDelete(baseQuery as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw CognitoAuthProviderError.secureStorage(status)
@@ -98,26 +140,25 @@ struct CognitoTokenStore: Sendable {
     func apiToken() async throws -> String? { try await sessionTokens()?.idToken }
 
     private func sessionTokens(refresh: Bool = false, needsAccess: Bool = false) async throws -> CognitoStoredTokens? {
-        guard let tokens = try tokenStore.load() else { return nil }
-        guard !tokens.refreshToken.isEmpty else { try tokenStore.clear(); return nil }
+        guard let tokens = try await tokenStore.load() else { return nil }
+        guard !tokens.refreshToken.isEmpty else { return try await tokenStore.replace(tokens, with: nil) }
         guard refresh || tokens.requiresRefresh(at: Date()) || (needsAccess && tokens.accessToken == nil) else { return tokens }
         do {
             let response = try await post("GetTokensFromRefreshToken", ["RefreshToken": tokens.refreshToken])
             try checkServiceError(response)
             let refreshed = try storedTokens(response, previousRefreshToken: tokens.refreshToken)
-            try tokenStore.save(refreshed)
-            return refreshed
+            return try await tokenStore.replace(tokens, with: refreshed)
         } catch CognitoAuthProviderError.service(let code)
             where code == "NotAuthorizedException" || code == "RefreshTokenReuseException" {
-            try tokenStore.clear()
-            return nil
+            return try await tokenStore.replace(tokens, with: nil)
         }
     }
 
     func readProfile() async throws -> LogseqAccountProfile {
         do { return try await fetchProfile() }
         catch {
-            guard !Task.isCancelled, let token = try? tokenStore.load()?.idToken,
+            guard !Task.isCancelled else { throw error }
+            guard let token = try? await tokenStore.load()?.idToken, !Task.isCancelled,
                   let payload = token.split(separator: ".").dropFirst().first else { throw error }
             let encoded = payload.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
             let padded = encoded + String(repeating: "=", count: (4 - encoded.count % 4) % 4)
@@ -188,7 +229,7 @@ struct CognitoTokenStore: Sendable {
                 throw CognitoAuthProviderError.invalidResponse
             }
             let tokens = try storedTokens(response, previousRefreshToken: nil)
-            try tokenStore.save(tokens)
+            try await tokenStore.save(tokens)
             return "{\"signedIn\":true}"
         }
         // Never forward raw service messages or tokens into the UI model/logs.
@@ -199,8 +240,7 @@ struct CognitoTokenStore: Sendable {
     }
 
     func signOut() async throws {
-        let refreshToken = try tokenStore.load()?.refreshToken
-        try tokenStore.clear()
+        let refreshToken = try await tokenStore.remove()?.refreshToken
         guard let refreshToken, !refreshToken.isEmpty else { return }
         _ = try? await post("RevokeToken", ["Token": refreshToken])
     }

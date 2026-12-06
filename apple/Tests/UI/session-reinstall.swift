@@ -11,14 +11,14 @@ import Security
         print("SESSION_REINSTALL_PHASE=\(phase)")
         let store = CognitoTokenStore(service: "com.logseq.test.session-reinstall")
         if phase == 0 {
-            try? store.clear()
+            _ = try? await store.remove()
             do {
-                try store.save(CognitoStoredTokens(idToken: "legacy-fixture", refreshToken: "fixture-refresh", expiresAt: .distantFuture))
+                try await store.save(CognitoStoredTokens(idToken: "legacy-fixture", refreshToken: "fixture-refresh", expiresAt: .distantFuture))
                 print("KEYCHAIN_LEGACY_WRITE=succeeded")
             } catch { print("KEYCHAIN_LEGACY_WRITE=\(error)") }
         } else if phase == 1 {
-            print("KEYCHAIN_LEGACY_VISIBLE=\((try? store.load()) != nil)")
-            try store.save(CognitoStoredTokens(idToken: "reinstall-fixture", refreshToken: "fixture-refresh", expiresAt: .distantFuture))
+            print("KEYCHAIN_LEGACY_VISIBLE=\((try? await store.load()) != nil)")
+            try await store.save(CognitoStoredTokens(idToken: "reinstall-fixture", refreshToken: "fixture-refresh", expiresAt: .distantFuture))
         } else if phase == 2 {
             let provider = CognitoAuthProvider(region: "test", userPoolId: "test", appClientId: "test",
                 tokenStore: store)
@@ -28,9 +28,9 @@ import Security
                 throw Failure.sessionWasLost
             }
             print("KEYCHAIN_STABLE_REINSTALL=signedIn")
-            try store.clear()
+            _ = try await store.remove()
         } else {
-            try? store.clear()
+            _ = try? await store.remove()
             return
         }
     }
