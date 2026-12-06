@@ -1,6 +1,6 @@
 import Foundation
 
-struct CognitoStoredTokens: Codable, Sendable {
+struct CognitoStoredTokens: Codable, Equatable, Sendable {
     let idToken: String?
     var accessToken: String? = nil
     let refreshToken: String
