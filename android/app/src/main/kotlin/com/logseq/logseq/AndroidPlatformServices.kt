@@ -112,7 +112,7 @@ class AndroidPlatformServices(private val context: Context) {
     fun clipboardTimestamp(): Long? =
         context.getSystemService(ClipboardManager::class.java).primaryClipDescription?.timestamp
 
-    fun copyImages(paths: List<String>, replacing: Long?) {
+    fun copyImages(paths: List<String>, replacing: Long?, numbering: List<Boolean?> = emptyList()) {
         if (paths.isEmpty()) return
         val uris = paths.map { path ->
             val file = File(path)
@@ -121,8 +121,10 @@ class AndroidPlatformServices(private val context: Context) {
         }
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         if (clipboard.primaryClipDescription?.timestamp != replacing) return
-        val clip = ClipData.newUri(context.contentResolver, "Logseq", uris.first())
-        uris.drop(1).forEach { clip.addItem(context.contentResolver, ClipData.Item(it)) }
+        val description = ClipData.newUri(context.contentResolver, "Logseq", uris.first()).description
+        val items = uris.mapIndexed { index, uri -> AndroidBlockClipboard.imageItem(uri, numbering.getOrNull(index)) }
+        val clip = ClipData(description, items.first())
+        items.drop(1).forEach { clip.addItem(context.contentResolver, it) }
         clipboard.setPrimaryClip(clip)
     }
 

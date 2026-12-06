@@ -121,7 +121,7 @@ let decorate ?actor ?on_comment_reference db =
         @ (if threads = [] then [] else ["commentThreads", `List threads]) in
       Hashtbl.add discussions eid fields;
       fields in
-  let numbers = Hashtbl.create 8 in
+  let list_marker = Read.numbered_list_markers db in
   let dates = Hashtbl.create 16 in
   let task_dates uuid eid = match Hashtbl.find_opt dates uuid with
     | Some value -> value
@@ -135,25 +135,6 @@ let decorate ?actor ?on_comment_reference db =
         ["logseq.property/scheduled"; "logseq.property/deadline"] in
       let value = if properties = [] then `Null else `Assoc ["ownerUuid", `String uuid; "properties", `List properties] in
       Hashtbl.add dates uuid value; value in
-  let list_number eid =
-    let numbered eid = match Read.ref_eids db eid "logseq.property/order-list-type" with
-      | value :: _ -> Read.string_value (Read.value db value "block/title") = Some "number"
-      | _ -> Read.string_value (Read.value db eid "logseq.property/order-list-type") = Some "number" in
-    if not (numbered eid) then None else
-      match Read.ref_eids db eid "block/parent" with
-      | [] -> Some 1
-      | parent :: _ ->
-        if not (Hashtbl.mem numbers parent) then begin
-          let siblings = Datascript_value.datoms_by_ref db Ds.Aevt "block/parent" parent |> List.of_seq
-            |> List.map (fun (d : Ds.datom) -> d.e)
-            |> List.sort (fun a b -> compare (Read.string_value (Read.value db a "block/order"), a)
-                (Read.string_value (Read.value db b "block/order"), b)) in
-          let table = Hashtbl.create 16 in
-          ignore (List.fold_left (fun count eid -> if numbered eid then
-            (Hashtbl.add table eid count; count + 1) else 1) 1 siblings);
-          Hashtbl.add numbers parent table
-        end;
-        Hashtbl.find_opt (Hashtbl.find numbers parent) eid in
   let markup eid =
     let title = Option.value ~default:"" (Read.string_value (Read.value db eid "block/title")) in
     let summaries attr = Read.entity_summaries (fun x -> Ok x) db eid attr in
@@ -230,7 +211,7 @@ let decorate ?actor ?on_comment_reference db =
           | _ -> fields in
       `Assoc (("discussionKind", `String (discussion_kind db eid))
         :: ("isTask", `Bool (Read.entity_is_instance_of db eid "logseq.class/Task"))
-        :: ("isEmbed", `Bool embedded) :: ("taskDates", task_dates uuid eid) :: (match list_number eid with Some n -> ["listNumber", `Int n] | None -> [])
+        :: ("isEmbed", `Bool embedded) :: ("taskDates", task_dates uuid eid) :: (match list_marker eid with Some (n, marker) -> ["listNumber", `Int n; "listMarker", `String marker] | None -> [])
          @ discussion body @ fields)
     | _ -> encoded in
   decorate [] 128 false

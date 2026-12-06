@@ -167,6 +167,8 @@ let handle_outliner_editor_event input_event block_id_source send =
       send (Model.PasteOutlinerContent (uuid, extension_string values "value"))
     else if name = "paste" then
       send (Model.PasteOutlinerText (uuid, extension_string values "title", extension_int values "caret-utf16-offset"))
+    else if name = "start-numbered-list" then
+      send (Model.StartNumberedList (uuid, extension_string values "title", extension_int values "caret-utf16-offset"))
     else if name = "text-change" || name = "composing-text-change" then
       let title = extension_string values "title" in
       let caret = extension_int values "caret-utf16-offset" in

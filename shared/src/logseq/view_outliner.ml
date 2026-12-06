@@ -182,7 +182,15 @@ let outliner_editor_view model_source block_id_source title_source caret_source 
          "multiline", `Bool (display_type = Some "code"); "code", `Bool (display_type = Some "code");
          "language", `String (Option.fold ~none:"" ~some:code_language row);
          "emptyPairs", `List [`Assoc ["text", `String "[[]]"; "deleteOffset", `Int 1]]])
-         else Outliner_state.native_input_policy)) model_source block_id_source))));
+         else match row with
+           | Some row when row.row_list_number = None && not row.row_is_embed
+               && row.row_display_type = None
+               && not (String.starts_with ~prefix:Outliner_state.number_prefix row.row_title) ->
+             (match Yojson.Basic.from_string Outliner_state.native_input_policy with
+              | `Assoc fields -> Yojson.Basic.to_string (`Assoc
+                  (("numberPrefix", `String Outliner_state.number_prefix) :: fields))
+              | _ -> Outliner_state.native_input_policy)
+           | _ -> Outliner_state.native_input_policy)) model_source block_id_source))));
    Lui_ui.extension_property_signal context node "focus-enabled"
      (own (Signal.cutoff (=) (own (Signal.map (fun (current : Model.logseq_model) -> BoolValue
        (current.task_date_editor = None && match current.outliner_autocomplete with
@@ -425,7 +433,8 @@ let outliner_zoom_control (context : Lui_ui.ui_context) model_source
         if_ ~test:(Signal.map (fun (row : Model.outline_row) -> row.row_list_number <> None && not row.row_is_embed) row_source)
           (row ~width:24 ~height:24 ~main:`center ~cross:`center [
             text ~value:(reactive (fun (row : Model.outline_row) ->
-              Option.fold ~none:"" ~some:(fun n -> string_of_int n ^ ".") row.row_list_number) row_source)
+              Option.value ~default:(Option.fold ~none:"" ~some:(fun n -> string_of_int n ^ ".") row.row_list_number)
+                row.row_list_marker) row_source)
               ~font_size:"14" ~foreground:"muted-foreground"
               ~accessibility_identifier:("outliner.number." ^ View_base.outliner_row_uuid current_row) []]);
         if_ ~test:(Signal.map (fun icon -> icon <> "") node_icon_source)
@@ -773,6 +782,7 @@ let native_outliner_row ?payload_model_source ~allow_drag ~trailing_inset model_
       "discussionsAvailable", `Bool (current.collaboration <> `Null && metadata_member "discussionKind" row <> `String "thread");
       "isComment", `Bool (metadata_member "discussionKind" row = `String "comment");
       "listNumber", (match (if row.row_is_embed then None else row.row_list_number) with Some n -> `Int n | None -> `Null);
+      "listMarker", (match (if row.row_is_embed then None else row.row_list_marker) with Some marker -> `String marker | None -> `Null);
       "nodeIcon", (let icon = View_base.outliner_node_icon current row in
         if icon = "" then `Null else Yojson.Basic.from_string icon);
       "markup", (try Yojson.Basic.from_string row.markup_json with _ -> `List []);
@@ -966,7 +976,7 @@ let outliner_text_leading context (row : Model.outline_row) =
   let leading = if Lui_ui.host context = KotlinHost then
     26 + (if status then 31 else 0) + (if priority then 27 else 0)
   else (if status then 49 else if priority then 20 else 26) + (if priority then 25 else 0) in
-  leading + row.depth * 22
+  leading + row.depth * 22 + (if row.row_list_number <> None && not row.row_is_embed then 26 else 0)
 
 let outliner_metadata_leading context (row : Model.outline_row) =
   match row.row_status with
@@ -2006,7 +2016,7 @@ let placeholder_block context model_source (value : View_rows.placeholder) show_
       page_title_spacer (); placeholder]
 
 let journal_task_row context model_source task_source send =
-  let decode task = Option.map (fun row -> {row with Model.row_list_number = None})
+  let decode task = Option.map (fun row -> {row with Model.row_list_number = None; row_list_marker = None})
     (Response_snapshot.related_row (journal_task_field "block" task)) in
   match decode (Signal.sample task_source) with
   | None -> box []

@@ -73,7 +73,7 @@ let intents : Ops.pending_intent list =
         asset_size = 2048;
         asset_checksum = "abc123";
         image_dimensions = None;
-        transcript = None;
+        transcript = None; numbering = None;
       };
     move "block";
     Ops.Move_blocks { moves = [ move_value "first"; move_value "second" ] };

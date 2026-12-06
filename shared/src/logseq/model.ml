@@ -174,6 +174,7 @@ type outline_row =
   ; row_metadata_json : string
   ; row_task_dates_json : string
   ; row_list_number : int option
+  ; row_list_marker : string option
   ; row_display_type : string option
   ; row_is_embed : bool
   ; row_embed_source_uuid : string option
@@ -607,6 +608,7 @@ type logseq_action =
   | PasteOutlinerText of string * string * int
   | ChangeOutlinerText of string * string * int
   | ComposeOutlinerText of string * string * int
+  | StartNumberedList of string * string * int
   | ReturnOutlinerEditor of string * string * int
   | BackspaceOutlinerEditor of string * string * int
   | MoveOutlinerCaret of string * int
@@ -2708,6 +2710,14 @@ let rec update (current : logseq_model) action =
       (match input with
        | ComposeOutlinerText _ -> ComposeOutlinerTextEffect (id, uuid, title, caret)
        | _ -> ChangeOutlinerTextEffect (id, uuid, title, caret))
+  | StartNumberedList (uuid, title, caret) ->
+    let width = String.length Outliner_state.number_prefix in
+    if caret < width || not (String.starts_with ~prefix:Outliner_state.number_prefix title) then current
+    else
+      let updated = update_editing current uuid (String.sub title width (String.length title - width)) (caret - width) in
+      enqueue_effect updated (EditorOutlinerEventEffect (updated.next_effect_id,
+        Yojson.Basic.to_string (`Assoc ["type", `String "startNumberedList"; "uuid", `String uuid;
+          "title", `String title; "caretUTF16Offset", `Int caret])))
   | ReturnOutlinerEditor (uuid, title, caret) ->
     let updated = update_editing current uuid title caret in
     let id = updated.next_effect_id in

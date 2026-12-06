@@ -4503,7 +4503,7 @@ let asset_workflow_captures_view_before_caching_and_loads_stage_afterward () =
                   asset_size = 12;
                   asset_checksum = "hash";
                   image_dimensions = None;
-                  transcript = None;
+                  transcript = None; numbering = None;
                 };
           })
       (fun () ->
@@ -6282,7 +6282,7 @@ let optimistic_assets_replace_in_place_and_preserve_local_path () =
         asset_size = 12;
         asset_checksum = "hash";
         image_dimensions = None;
-        transcript = None;
+        transcript = None; numbering = None;
       }
   in
   let asset =

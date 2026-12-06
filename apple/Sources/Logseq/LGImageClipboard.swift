@@ -4,12 +4,15 @@ import ImageIO
 import UniformTypeIdentifiers
 
 enum LGImageClipboard {
+    private static let listType = "com.logseq.image-list-type"
+
     struct Image: Sendable {
         let data: Data
         let title: String
+        let numbered: Bool?
     }
 
-    @MainActor static func write(_ urls: [URL], replacing changeCount: Int) async throws {
+    @MainActor static func write(_ urls: [URL], replacing changeCount: Int, numbering: [Bool?] = []) async throws {
         guard !urls.isEmpty else { return }
         let items = try await Task.detached(priority: .userInitiated) {
             try urls.map { url in
@@ -26,7 +29,13 @@ enum LGImageClipboard {
         try Task.checkCancellation()
         let pasteboard = UIPasteboard.general
         if pasteboard.changeCount == changeCount {
-            pasteboard.items = items
+            pasteboard.items = items.enumerated().map { index, item in
+                var representations = item
+                if index < numbering.count, let numbered = numbering[index] {
+                    representations[listType] = Data([numbered ? 1 : 0])
+                }
+                return representations
+            }
         }
     }
 
@@ -34,6 +43,7 @@ enum LGImageClipboard {
         // Each item may expose several encodings of the same photo. Preserve
         // item order, choosing one original representation per image.
         UIPasteboard.general.items.compactMap { item in
+            let numbered = (item[listType] as? Data)?.first.map { $0 == 1 }
             let preferred = [UTType.png.identifier, UTType.jpeg.identifier]
             let types = preferred + item.keys.filter { !preferred.contains($0) }.sorted()
             for type in types where UTType(type)?.conforms(to: .image) == true {
@@ -41,11 +51,12 @@ enum LGImageClipboard {
                       let source = CGImageSourceCreateWithData(data as CFData, nil),
                       CGImageSourceGetCount(source) > 0 else { continue }
                 let actualType = CGImageSourceGetType(source).flatMap { UTType($0 as String) }
-                return Image(data: data, title: "Pasted image." + (actualType?.preferredFilenameExtension ?? "png"))
+                return Image(data: data, title: "Pasted image." + (actualType?.preferredFilenameExtension ?? "png"),
+                             numbered: numbered)
             }
             if let image = item.values.compactMap({ $0 as? UIImage }).first,
                let data = image.pngData() {
-                return Image(data: data, title: "Pasted image.png")
+                return Image(data: data, title: "Pasted image.png", numbered: numbered)
             }
             return nil
         }
@@ -64,15 +75,17 @@ enum LGImageClipboard {
         }
     }
 
-    static func content(_ assets: [LGStagedAssetPayload], blockID: String, before: String, selection: NSRange) throws -> String {
+    static func content(_ assets: [LGStagedAssetPayload], numbering: [Bool?], blockID: String, before: String,
+                        selection: NSRange) throws -> String {
         struct Content: Encodable {
             let assets: [LGStagedAssetPayload]
+            let numbering: [Bool?]
             let targetBlockId: String
             let beforeTitle: String
             let selectionStart: Int
             let selectionLength: Int
         }
-        return String(decoding: try JSONEncoder().encode(Content(assets: assets, targetBlockId: blockID, beforeTitle: before,
+        return String(decoding: try JSONEncoder().encode(Content(assets: assets, numbering: numbering, targetBlockId: blockID, beforeTitle: before,
             selectionStart: selection.location, selectionLength: selection.length)), as: UTF8.self)
     }
 }

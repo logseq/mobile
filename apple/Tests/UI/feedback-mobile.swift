@@ -100,7 +100,7 @@ import LogseqModel
         let selected: Int
         switch scenario {
         case "code-language", "special-block", "android-controls": selected = 2
-        case "attachment-refresh", "image-parent", "image-retry": selected = 3
+        case "attachment-refresh", "image-parent", "image-retry", "numbered-lists": selected = 3
         case "youtube": selected = 4
         case "math": selected = 5
         case "comments", "reactions", "notifications": selected = 7
@@ -217,6 +217,65 @@ import LogseqModel
                 try press("search.result." + Self.uuid(12)); await pause()
                 try extensionEvent("outliner-block-row", "edit", ["uuid":.string(Self.uuid(12))]); await pause()
                 observations["editor-toolbar"] = find("toolbar.outliner.editor") != nil
+            case "numbered-lists":
+                try extensionEvent("outliner-block-row", "edit", ["uuid": .string(Self.uuid(13))])
+                await pause()
+                func focusedEditor(in view: UIView) -> UITextView? {
+                    if let editor = view as? UITextView, editor.isFirstResponder { return editor }
+                    return view.subviews.lazy.compactMap { focusedEditor(in: $0) }.first
+                }
+                func editor() throws -> UITextView {
+                    let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+                        .flatMap(\.windows)
+                    guard let view = windows.lazy.compactMap({ focusedEditor(in: $0) }).first else {
+                        throw NSError(domain: "NumberedLists", code: 1,
+                                      userInfo: [NSLocalizedDescriptionKey: "The native editor lost focus"])
+                    }
+                    return view
+                }
+                func type(_ value: String, into view: UITextView) {
+                    if view.delegate?.textView?(view, shouldChangeTextIn: view.selectedRange, replacementText: value) != false {
+                        view.insertText(value)
+                    }
+                }
+                let source = try editor()
+                type("Release checklist", into: source)
+                type("\n", into: source)
+                // Send the prefix and content before the next editor can mount.
+                for key in ["1", ".", " ", "Draft release notes"] { type(key, into: source) }
+                await pause()
+                let first = try editor()
+                observations["buffered-prefix-keeps-content"] = first.text == "Draft release notes"
+                type("\n", into: first)
+                type("Publish the build", into: first)
+                await pause()
+                let second = try editor()
+                observations["return-keeps-typing-and-focus"] = second.text == "Publish the build"
+                try press("button.outliner.editor.hideKeyboard")
+                await pause()
+                func markers() -> [String: String] {
+                    var result: [String: String] = [:]
+                    for id in backend.rootIDs.flatMap(descendants) {
+                        guard let row = backend.extensionModel(id: id), row.identifier == "outliner-block-row",
+                              case let .string(payload) = row.property("payload"),
+                              let fields = try? JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any],
+                              let title = fields["title"] as? String, let marker = fields["listMarker"] as? String else { continue }
+                        result[title] = marker
+                    }
+                    return result
+                }
+                func visibleMarker(_ view: UIView, text: String) -> Bool {
+                    if let button = view as? UIButton, !button.isHidden, button.accessibilityValue == text { return true }
+                    return view.subviews.contains { visibleMarker($0, text: text) }
+                }
+                let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+                observations["visible-numbering"] = ["1.", "2."].allSatisfy { marker in
+                    windows.contains { visibleMarker($0, text: marker) }
+                }
+                let reselected = Self.call("selectPage", Self.uuid(3))
+                try runtime.applyCoreResponse(reselected)
+                await pause()
+                observations["persisted-numbering"] = markers() == ["Draft release notes": "1.", "Publish the build": "2."]
             case "navigation":
                 try runtime.applyHostUpdate(kind: "open-node", payload: "\"" + Self.uuid(1) + "\""); await pause()
                 try extensionEvent("outliner-block-row", "open-node", ["uuid":.string(Self.uuid(6))]); await pause()

@@ -22,7 +22,7 @@ let outliner_structure_source payload =
     let fields = fields_of entries in
     (match List.assoc_opt "type" fields with
      | Some (`String kind)
-       when kind = "returnPressed" || kind = "backspacePressed" ->
+       when kind = "returnPressed" || kind = "backspacePressed" || kind = "startNumberedList" ->
        (match List.assoc_opt "uuid" fields with
         | Some (`String uuid) -> Some uuid
         | _ -> None)
@@ -209,6 +209,10 @@ let decode_outliner_event fields =
     let blocks_edn = match List.assoc_opt "blocksEDN" fields with Some (`String value) -> value | _ -> "" in
     Ok (Outliner.Paste_content {Block_clipboard.target_uuid; before_title;
       selection_start; selection_length; plain_text; blocks_edn})
+  | "startNumberedList" ->
+    let* title = required_string fields "title" in
+    let* caret = event_int fields "caretUTF16Offset" in
+    Ok (Outliner.Start_numbered_list {Outliner.title; caret})
   | "textChanged" ->
     let* title = required_string fields "title" in
     let* caret = event_int fields "caretUTF16Offset" in

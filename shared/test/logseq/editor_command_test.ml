@@ -937,6 +937,105 @@ let numbered_lists_toggle_without_changing_source_text () = R.with_runtime (fun 
     check_eq ~msg:(label ^ " toggles off") (value runtime uuid "logseq.property/order-list-type") None)
     ["Number list", Q.alpha; "Number children", child])
 
+let numbered_list_shortcut_and_live_renumbering () = R.with_runtime (fun session runtime conn ->
+  let editing response = text (member "uuid" (draft response)) in
+  let find uuid response = List.find_opt (fun block -> member "uuid" block = `String uuid) (items "blocks" response) in
+  let assert_marker response uuid expected =
+    check_eq ~msg:("marker for " ^ uuid) (Option.map (member "listMarker") (find uuid response)) (Some expected) in
+  let press uuid title caret = event session "returnPressed" ["uuid", `String uuid;
+    "title", `String title; "caretUTF16Offset", `Int caret] in
+  let tap uuid = ignore (event session "tapBlock" ["uuid", `String uuid]) in
+  tap Q.alpha;
+  let first = event session "startNumberedList" ["uuid", `String Q.alpha;
+    "title", `String "1. First"; "caretUTF16Offset", `Int 8] in
+  check_eq (member "title" (draft first)) (`String "First");
+  check_eq (member "caretUTF16Offset" (draft first)) (`Int 5);
+  assert_marker first Q.alpha (`String "1.");
+  let second = press Q.alpha "First" 5 in
+  let second_id = editing second in
+  assert_marker second second_id (`String "2.");
+  let third = press second_id "Second" 6 in
+  let third_id = editing third in
+  assert_marker third third_id (`String "3.");
+
+  let bullet = press third_id "" 0 in
+  check_eq ~msg:"Return on an empty top-level item exits the list in place" (editing bullet) third_id;
+  assert_marker bullet third_id `Null;
+
+  tap Q.alpha;
+  let before = press Q.alpha "First" 0 in
+  let inserted = editing before in
+  assert_marker before inserted (`String "1.");
+  assert_marker before Q.alpha (`String "2.");
+  assert_marker before second_id (`String "3.");
+  let backspace = event session "backspacePressed" ["uuid", `String inserted;
+    "selectionLength", `Int 0; "title", `String ""] in
+  assert_marker backspace inserted `Null;
+  assert_marker backspace Q.alpha (`String "1.");
+  assert_marker backspace second_id (`String "2.");
+
+  tap second_id;
+  let indent = event session "toolbar" ["action", `String "indent"] in
+  assert_marker indent second_id (`String "a.");
+  let nested = press second_id "Second" 6 in
+  let empty = editing nested in
+  assert_marker nested empty (`String "b.");
+  let outdent = press empty "" 0 in
+  check_eq ~msg:"Return on an empty nested item outdents it" (editing outdent) empty;
+  assert_marker outdent empty (`String "2.");
+
+  tap third_id;
+  let buffered = press third_id "1. Buffered🙂suffix" 13 in
+  let suffix = editing buffered in
+  check_eq ~msg:"Return can receive a buffered shortcut and split at a UTF-16 caret"
+    (member "title" (draft buffered)) (`String "suffix");
+  assert_marker buffered third_id (`String "3.");
+  assert_marker buffered suffix (`String "4.");
+  check_eq (value runtime third_id "block/title") (Some (Ds.String "Buffered🙂"));
+  let restored = Graph_runtime.create runtime.path 42 conn
+    {Graph_runtime.default_options with auto_create_today = false} in
+  let marker runtime uuid =
+    let db = Graph_runtime.db runtime in
+    Option.bind (Ds.entid db "block/uuid" (Ds.Uuid uuid)) (Graph_read.numbered_list_markers db) in
+  check_eq ~msg:"pending operation replay keeps nested and sibling numbering"
+    (List.map (marker restored) [Q.alpha; second_id; empty; third_id; suffix])
+    (List.map (marker runtime) [Q.alpha; second_id; empty; third_id; suffix]);
+  check_ok (Graph_runtime.prepare_sync runtime (List.hd (Graph_runtime.pending_operations runtime)));
+  check_eq (marker runtime suffix) (Some (4, "4.")))
+
+let numbered_split_normalizes_new_hashtags () =
+  R.with_runtime ~normalize_titles:true (fun session runtime _ ->
+    ignore (event session "tapBlock" ["uuid", `String Q.alpha]);
+    ignore (event session "startNumberedList" ["uuid", `String Q.alpha;
+      "title", `String "1. First"; "caretUTF16Offset", `Int 8]);
+    let response = event session "returnPressed" ["uuid", `String Q.alpha;
+      "title", `String "First #[[Numbered topic]]"; "caretUTF16Offset", `Int 6] in
+    let next = text (member "uuid" (draft response)) in
+    let db = Graph_runtime.db runtime in
+    let eid = Option.get (Ds.entid db "block/uuid" (Ds.Uuid next)) in
+    check_eq ~msg:"the numbered split creates and attaches the tag on the new block"
+      (Graph_read.ref_eids db eid "block/tags"
+       |> List.filter_map (fun tag -> Graph_read.string_value (Graph_read.value db tag "block/title")))
+      ["Numbered topic"])
+
+let empty_numbered_child_with_a_following_sibling_exits_in_place () =
+  R.with_runtime (fun session runtime _ ->
+    let tap uuid = ignore (event session "tapBlock" ["uuid", `String uuid]) in
+    let press uuid title = event session "returnPressed" ["uuid", `String uuid;
+      "title", `String title; "caretUTF16Offset", `Int (Outliner_state.utf16_length title)] in
+    let editing result = text (member "uuid" (draft result)) in
+    tap Q.alpha;
+    let child = editing (press Q.alpha "1. Parent") in
+    ignore (event session "toolbar" ["action", `String "indent"]);
+    let following = editing (press child "Child") in
+    tap child;
+    let result = press child "" in
+    check_eq (editing result) child;
+    check_eq (value runtime child Graph_read.list_type_attr) None;
+    let db = Graph_runtime.db runtime in
+    let eid = Option.get (Ds.entid db "block/uuid" (Ds.Uuid following)) in
+    check_eq (Graph_read.numbered_list_markers db eid) (Some (1, "a.")))
+
 let copied_urls_include_the_graph_identity () = R.with_runtime (fun session _ _ ->
   ignore (event session "longPressBlock" ["uuid", `String Q.alpha]);
   let response = event session "toolbar" ["action", `String "copyURL"] in
@@ -1955,6 +2054,9 @@ let splitting_query_result_focuses_new_outline_row () =
       check_eq (App.model app).outliner_edit_scope None))) [App_test.ios_backend; App_test.kotlin_backend]
 
 let cases = [
+  case "numbered splits normalize and attach new hashtags" numbered_split_normalizes_new_hashtags;
+  case "Return on an empty numbered child with a following sibling clears its marker" empty_numbered_child_with_a_following_sibling_exits_in_place;
+  case "numbered list shortcut renumbers live patches and survives replay" numbered_list_shortcut_and_live_renumbering;
   case "task date sheet rejects invalid text" task_date_sheet_rejects_invalid_text;
   case "agenda date save releases the hidden editor" agenda_date_save_releases_hidden_editor;
   case "saving a date preserves a visible Today task editor" today_date_save_keeps_visible_journal_task_editing;

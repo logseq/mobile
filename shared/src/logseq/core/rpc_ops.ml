@@ -40,7 +40,7 @@ let reconcile_authoritative_blocks cache blocks =
       | None -> ())
     (Model.unsynced_blocks cache)
 
-let normalize_title_intent normalize (intent : Ops.pending_intent) =
+let rec normalize_title_intent normalize (intent : Ops.pending_intent) =
   match intent with
   | Ops.Create_journal value ->
     let titles, tags = normalize value.block_uuid [value.block_title] in
@@ -57,6 +57,9 @@ let normalize_title_intent normalize (intent : Ops.pending_intent) =
        | [ title ] -> Ops.Insert_block { value with Ops.title }
        | _ -> intent)
     , tags )
+  | Ops.Atomic ((Ops.Split_block _ as split) :: formatting) ->
+    let split, tags = normalize_title_intent normalize split in
+    Ops.Atomic (split :: formatting), tags
   | Ops.Split_block value ->
     let titles, tags = normalize value.uuid [ value.before; value.after ] in
     ( (match titles with
@@ -226,7 +229,7 @@ let asset_datoms_operation ?order cursor state (block : Model.block) load_contex
                     asset_size;
                     asset_checksum;
                     image_dimensions = None;
-                    transcript = None;
+                    transcript = None; numbering = None;
                   };
             }
         | None -> Error "asset destination is not available")

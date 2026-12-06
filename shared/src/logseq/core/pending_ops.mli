@@ -77,6 +77,7 @@ type pending_asset =
   ; asset_checksum : string
   ; image_dimensions : (int * int) option
   ; transcript : pending_insert option
+  ; numbering : [ `Bullet | `Numbered of string ] option
   }
 
 val image_dimensions_of_json : Yojson.Basic.t -> (int * int) option

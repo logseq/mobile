@@ -61,3 +61,6 @@ val build :
   Datascript.db ->
   Pending_ops.pending_operation list ->
   pending_projection_snapshot
+
+val list_type_writer : Datascript.db -> now:int -> fresh_uuid:(unit -> string) ->
+  uuid:string -> string option -> Pending_ops.pending_intent list

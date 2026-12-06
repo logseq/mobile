@@ -159,6 +159,7 @@ type outline_row =
   ; row_metadata_json : string
   ; row_task_dates_json : string
   ; row_list_number : int option
+  ; row_list_marker : string option
   ; row_display_type : string option
   ; row_is_embed : bool
   ; row_embed_source_uuid : string option
@@ -592,6 +593,7 @@ type logseq_action =
   | PasteOutlinerText of string * string * int
   | ChangeOutlinerText of string * string * int
   | ComposeOutlinerText of string * string * int
+  | StartNumberedList of string * string * int
   | ReturnOutlinerEditor of string * string * int
   | BackspaceOutlinerEditor of string * string * int
   | MoveOutlinerCaret of string * int

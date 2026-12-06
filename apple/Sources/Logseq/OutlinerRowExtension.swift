@@ -81,6 +81,8 @@ struct OutlinerRowPayload: Decodable, Equatable {
     let opensAsPage: Bool
     let nodeIcon: NodeIconPayload?
     let listNumber: Int?
+    let listMarker: String?
+    var listMarkerText: String? { listMarker ?? listNumber.map { "\($0)." } }
     let journalBullet: Bool
     let syncFailed: Bool
     let priority: Status?
@@ -550,9 +552,21 @@ private struct OutlinerHostedBlockRow<Content: View>: UIViewControllerRepresenta
                         .accessibilityIdentifier("button.outliner.zoom." + row.uuid + "." + row.title)
                 } else {
                     Button { emit("open-node", uuid: row.embedSourceUuid) } label: {
-                        if let number = row.listNumber {
-                            Text("\(number).").font(.subheadline).frame(width: 24, height: 24)
-                                .accessibilityIdentifier("outliner.number." + row.uuid)
+                        if let marker = row.listMarkerText {
+                            HStack(spacing: OutlinerLayoutMetrics.listMarkerSpacing) {
+                                Group {
+                                    if let icon = row.nodeIcon { NodeIconView(icon: icon, size: 18) }
+                                    else { Color.clear }
+                                }
+                                .frame(width: OutlinerLayoutMetrics.listMarkerIconWidth, height: 24)
+                                Text(verbatim: marker)
+                                    .font(.footnote.monospacedDigit())
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.6)
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: OutlinerLayoutMetrics.listMarkerTextWidth, height: 24, alignment: .trailing)
+                                    .accessibilityIdentifier("outliner.number." + row.uuid)
+                            }
                         } else if let icon = row.nodeIcon {
                             NodeIconView(icon: icon, size: 18).frame(width: 24, height: 24)
                         } else {

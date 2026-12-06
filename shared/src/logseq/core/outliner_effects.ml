@@ -8,7 +8,7 @@ type outliner_platform_command =
   | Focus_block of string
   | Confirm_delete of string list
   | Set_clipboard_blocks of string
-  | Set_clipboard_images of string * (string * string) list
+  | Set_clipboard_images of string * (string * string * bool) list
   | Set_clipboard_text of string
   | Set_clipboard_references of string list
   | Set_clipboard_urls of string list
@@ -116,6 +116,13 @@ let command base_t now fresh_uuid context cmd =
   | State.Haptic haptic -> Ok (result [] [ Platform_haptic haptic ])
   | State.Commit_title value ->
     Ok (result [ operation base_t fresh_uuid (Ops.Save_title value) ] [])
+  | State.Set_numbered (uuid, enabled) ->
+    (match context.db with
+     | None -> Ok (result [] [])
+     | Some db ->
+       let changes = Pending_projection.list_type_writer db ~now:(now ()) ~fresh_uuid ~uuid
+         (if enabled then Some "number" else None) in
+       Ok (result (if changes = [] then [] else [operation base_t fresh_uuid (Ops.Atomic changes)]) []))
   | State.Split_at value ->
     (match find_block context value.State.split_uuid with
      | Some block ->
@@ -132,17 +139,34 @@ let command base_t now fresh_uuid context cmd =
        let* new_order = Order.between lower upper in
        let operation_id = fresh_uuid () in
        let new_uuid = fresh_uuid () in
-       let intent = match value.split_placement with
-         | State.After -> Ops.Split_block {
+       let intents = match value.split_placement with
+         | State.After -> [Ops.Split_block {
              uuid = value.split_uuid; expected_title = value.split_expected_title;
-             before = String_kit.trim value.before; after = value.after; new_uuid; new_order; created_at = now ()}
+             before = String_kit.trim value.before; after = value.after; new_uuid; new_order; created_at = now ()}]
          | State.Inside | State.Before ->
            let title, inserted = if value.split_placement = State.Before then value.after, value.before
              else value.before, value.after in
-           Ops.Atomic [Ops.Save_title {uuid = block.uuid; expected_title = value.split_expected_title; title = String_kit.trim title};
+           [Ops.Save_title {uuid = block.uuid; expected_title = value.split_expected_title; title = String_kit.trim title};
              Ops.Insert_block {uuid = new_uuid; title = inserted; page_uuid = block.page_id;
                parent_uuid; order = new_order; created_at = now ()}]
        in
+       let list_changes = match context.db with
+         | None -> []
+         | Some db ->
+           let list_type uuid =
+             Option.bind (Datascript.entid db "block/uuid" (Datascript.Uuid uuid)) (Graph_read.list_type db) in
+           let inherited =
+             if value.start_numbered then Some "number"
+             else match value.split_placement with
+               | State.Inside ->
+                 Option.bind (List.nth_opt (sorted_siblings context (Some block.uuid)) 0)
+                   (fun (child : Cache_model.block) -> list_type child.uuid)
+               | State.Before | State.After -> list_type block.uuid in
+           let writer = Pending_projection.list_type_writer db ~now:(now ()) ~fresh_uuid in
+           let set uuid = writer ~uuid (Some "number") in
+           let source_changes = if value.start_numbered then set block.uuid else [] in
+           source_changes @ (if inherited = Some "number" then set new_uuid else []) in
+       let intent = match intents @ list_changes with [only] -> only | all -> Ops.Atomic all in
        Ok
          (result
             [
@@ -339,7 +363,12 @@ let command base_t now fresh_uuid context cmd =
        if List.exists has_children uuids then
          let* payload = Block_clipboard.copy db ~graph uuids in
          Ok (result [] [Set_clipboard_blocks payload])
-       else Ok (result [] [Set_clipboard_images (graph, images)])
+       else
+         let images = List.map (fun (uuid, kind) ->
+           let numbered = Option.bind (Datascript.entid db "block/uuid" (Datascript.Uuid uuid))
+             (Graph_read.list_type db) = Some "number" in
+           (uuid, kind, numbered)) images in
+         Ok (result [] [Set_clipboard_images (graph, images)])
      | _ -> Error "Select a graph before copying images")
   | State.Paste_blocks content ->
     (match context.State.db, context.graph_id with

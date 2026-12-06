@@ -55,24 +55,34 @@ let copy db ~graph selected = protect (fun () ->
     in walk id in
   let roots = List.filter_map (fun uuid -> let id = eid db uuid in if has_selected_ancestor id then None else Some id) selected in
   let seen = Hashtbl.create 32 and reversed = ref [] and markdown = Buffer.create 256 in
-  let rec visit depth id =
+  let rec visit depth number id =
     if not (Hashtbl.mem seen id) then begin
       Hashtbl.add seen id ();
-      let values = attrs db id in
+      let list_type = G.list_type db id in
+      let values = List.remove_assoc G.list_type_attr (attrs db id) in
+      let values = match list_type with
+        | Some label -> (G.list_type_attr, D.String label) :: values
+        | None -> values in
       reversed := D.Map ((D.Keyword "db/id", D.Int64 (Int64.of_int id)) ::
         List.map (fun (attr, v) -> D.Keyword attr, v) values) :: !reversed;
       let raw_title = string (get db id "block/title") in
       let label uuid = Option.bind (D.entid db "block/uuid" (D.Uuid uuid)) (fun id ->
         match get db id "block/title" with D.String title -> Some (G.display_title (fun s -> Ok s) db title) | _ -> None) in
       let display = Ref_text.to_text label label raw_title in
+      let marker = if list_type = Some "number" then string_of_int number ^ ". " else "- " in
       let lines = String.split_on_char '\n' display in
       List.iteri (fun i line ->
         Buffer.add_string markdown (String.make depth '\t');
-        Buffer.add_string markdown (if i = 0 then "- " else "  ");
+        Buffer.add_string markdown (if i = 0 then marker else String.make (String.length marker) ' ');
         Buffer.add_string markdown line; Buffer.add_char markdown '\n') lines;
-      List.iter (visit (depth + 1)) (children db id)
-    end in
-  List.iter (visit 0) roots;
+      let children = children db id |> List.filter (fun child ->
+        match G.ref_eids db child "logseq.property/created-from-property" with
+        | property :: _ -> G.value db property "db/ident" <> Some (D.Keyword G.list_type_attr)
+        | [] -> true) in
+      ignore (List.fold_left (visit (depth + 1)) 1 children);
+      if list_type = Some "number" then number + 1 else 1
+    end else number in
+  ignore (List.fold_left (visit 0) 1 roots);
   if !reversed = [] then invalid_arg "Select blocks before copying";
   let rich = Dev_query.Edn_util.pr_str (D.Map [D.Keyword "graph", D.String graph;
     D.Keyword "op", D.Keyword "copy"; D.Keyword "blocks", D.Vector (List.rev !reversed)]) in
@@ -96,7 +106,7 @@ let decode ~graph source =
   | _ -> None
 
 let normalize_lines source = Str.global_replace (Str.regexp_string "\r\n") "\n" source
-let markdown_pattern = Str.regexp "^[ \t]*\\([-+*] +\\|#+ +\\|```\\|\\$\\$[ \t]*$\\)"
+let markdown_pattern = Str.regexp "^[ \t]*\\([-+*] +\\|[0-9]+[.)] +\\|#+ +\\|```\\|\\$\\$[ \t]*$\\)"
 let has_markdown source = List.exists (fun line -> Str.string_match markdown_pattern line 0) (String.split_on_char '\n' source)
 let add_attr attr value attrs = (attr, value) :: List.remove_assoc attr attrs
 
@@ -130,7 +140,7 @@ let parse_text ~fresh_uuid source =
     let rec count index width = if index >= String.length line then index, width else
       match line.[index] with ' ' -> count (index + 1) (width + 1) | '\t' -> count (index + 1) (width + 2) | _ -> index, width in
     count 0 0 in
-  let heading = Str.regexp "^\\([-+*] +\\|\\(#+\\) +\\)\\(.*\\)$" in
+  let heading = Str.regexp "^\\([-+*] +\\|[0-9]+[.)] +\\|\\(#+\\) +\\)\\(.*\\)$" in
   let i = ref 0 in
   while !i < Array.length lines do
     let line = lines.(!i) in
@@ -146,6 +156,8 @@ let parse_text ~fresh_uuid source =
         let body = Str.matched_group 3 (String.sub line spaces (String.length line - spaces)) in
         let size = try Some (String.length (Str.matched_group 2 (String.sub line spaces (String.length line - spaces)))) with Not_found -> None in
         let extra = Option.fold ~none:[] ~some:(fun size -> ["logseq.property/heading", D.Int64 (Int64.of_int size)]) size in
+        let extra = if line.[spaces] >= '0' && line.[spaces] <= '9' then
+            (G.list_type_attr, D.String "number") :: extra else extra in
         new_node (Option.fold ~none:level ~some:(fun size -> size - 1) size) body extra
       end else (match !current with
         | None -> new_node level trimmed []
@@ -262,11 +274,20 @@ let insert db ~now ~fresh_uuid content nodes =
   let inserted = List.rev !operations in
   let projected = match Pending_projection.compile db (O.Atomic inserted) with
     | Ok tx -> D.db_with tx db | Error message -> invalid_arg message in
-  let structural = ["db/id"; "db/ident"; "block/uuid"; "block/title"; "block/page"; "block/parent"; "block/order"; "block/level"; "block/name"] in
+  let structural = ["db/id"; "db/ident"; "block/uuid"; "block/title"; "block/page"; "block/parent"; "block/order"; "block/level"; "block/name";
+    "block/created-at"; "block/updated-at"] in
+  let set_list_type = Pending_projection.list_type_writer projected ~now ~fresh_uuid in
   List.iter (fun node ->
     let uuid = Hashtbl.find mapping node.uuid in
+    let list_value = field G.list_type_attr node in
+    let list_type = match list_value with
+      | D.String label | D.Keyword label -> Some label
+      | value -> Option.bind (lookup_uuid value) (fun uuid ->
+          Option.bind (D.entid db "block/uuid" (D.Uuid uuid))
+            (fun id -> G.string_value (G.value db id "block/title"))) in
+    List.iter stage (set_list_type ~uuid list_type);
     let changes = List.filter_map (fun (attr, v) ->
-      if List.mem attr structural || String.starts_with ~prefix:"block.temp/" attr then None
+      if attr = G.list_type_attr || List.mem attr structural || String.starts_with ~prefix:"block.temp/" attr then None
       else let expected = raw projected uuid attr and value = Some (semantic projected (remap_value mapping v)) in
         if expected = value then None else Some {O.attr; expected; value}) node.attrs in
     if changes <> [] then stage (O.Set_properties {uuid; updated_at = None; changes})) nodes;

@@ -81,7 +81,7 @@ public final class LGPlatformCommandRouter: LGPlatformCommandHandling {
                         expectedGraphId: clipboard.graphId, feedbackTitle: String(localized: "Image", bundle: .module)))
                     try Task.checkCancellation()
                 }
-                try await LGImageClipboard.write(urls, replacing: changeCount)
+                try await LGImageClipboard.write(urls, replacing: changeCount, numbering: clipboard.images.map(\.numbered))
             } catch is CancellationError {
                 return
             } catch {

@@ -494,6 +494,42 @@ class AndroidFeedbackRecordingTest(private val scenario: String) {
                     assertFalse("A local import must not request a remote download", preview.has("request"))
                 }
             }
+            "numbered-lists" -> {
+                mount(3)
+                ui.onNodeWithTag("outliner-block-content-" + uuid(13)).performClick()
+                pause()
+                fun editingId(): String = JSONObject(request("refresh")).getJSONObject("result")
+                    .getJSONObject("outlinerState").getJSONObject("editing").getString("uuid")
+                fun editor(id: String) = ui.onNodeWithTag("field.outliner.block.$id", useUnmergedTree = true)
+                val source = editor(uuid(13))
+                source.performTextInput("Release checklist")
+                ui.mainClock.autoAdvance = false
+                try {
+                    source.performKeyInput { pressKey(Key.Enter) }
+                    source.performTextInput("1. Draft release notes")
+                } finally {
+                    ui.mainClock.autoAdvance = true
+                }
+                pause()
+                val firstId = editingId()
+                val first = editor(firstId).assertIsFocused()
+                // Return commits any word the IME is still composing, including batched input.
+                first.performKeyInput { pressKey(Key.Enter) }
+                pause()
+                ui.onNodeWithTag("outliner.number.$firstId", useUnmergedTree = true).assertTextEquals("1.")
+                val secondId = editingId()
+                editor(secondId).assertIsFocused().performTextInput("Publish the build")
+                pause()
+                ui.onNodeWithTag("button.outliner.editor.hideKeyboard").performClick()
+                pause()
+                val response = request("selectPage", uuid(3))
+                apply(response)
+                pause()
+                ui.onNodeWithText("Draft release notes").assertIsDisplayed()
+                ui.onNodeWithText("Publish the build").assertIsDisplayed()
+                ui.onNodeWithTag("outliner.number.$firstId", useUnmergedTree = true).assertTextEquals("1.")
+                ui.onNodeWithTag("outliner.number.$secondId", useUnmergedTree = true).assertTextEquals("2.")
+            }
             "special-block", "android-controls" -> {
                 mount(2); ui.onNodeWithText("print(42)").performTouchInput { click() }; pause()
                 if (verify) ui.onNodeWithTag("button.outliner.placeholder." + uuid(2)).assertIsDisplayed()

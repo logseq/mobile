@@ -424,6 +424,50 @@ let property_txs db uuid attr value =
         Ds.Add (reference, attr, datascript_value value)) values
     | _, value -> [property_tx uuid attr value]
 
+let list_type_writer db ~now ~fresh_uuid =
+  let attr = Graph_read.list_type_attr in
+  let values = Hashtbl.create 2 in
+  let label_value label =
+    let property = Ds.entid db "db/ident" (Ds.Keyword attr) in
+    let existing = Option.bind property (fun property ->
+      Datascript_value.datoms_by_ref db Ds.Aevt "logseq.property/created-from-property" property
+      |> Seq.find_map (fun (d : Ds.datom) ->
+           if Graph_read.has_ref db d.e "block/parent" property
+              && Graph_read.string_value (Graph_read.value db d.e "block/title") = Some label
+           then Graph_read.uuid_for_eid db d.e else None)) in
+    match existing with
+    | Some uuid -> uuid, []
+    | None ->
+      let uuid = fresh_uuid () in
+      let owner_uuid = Option.get (Option.bind property (Graph_read.uuid_for_eid db)) in
+      uuid, [Ops.Create_property_value {uuid; owner_uuid; property_ident = attr;
+        content = Ops.String_value label; created_at = now}] in
+  fun ~uuid desired ->
+    let id = Ds.entid db "block/uuid" (Ds.Uuid uuid) in
+    if Option.bind id (Graph_read.list_type db) = desired then []
+    else
+      let expected = Option.bind id (fun id ->
+        Option.map (fun raw ->
+          match Datascript_value.ref_eid db attr raw with
+          | Some value ->
+            (match Graph_read.uuid_for_eid db value, Graph_read.value db value "db/ident" with
+             | Some value_uuid, _ -> Ops.Ref_uuid value_uuid
+             | None, Some (Ds.Keyword ident) -> Ops.Ref_ident ident
+             | _ -> invalid_arg "Missing list type reference")
+          | None -> Result.get_ok (Ops.semantic_value_from_datascript raw))
+          (Graph_read.value db id attr)) in
+      let write value = Ops.Set_property {uuid; attr; expected; value} in
+      match desired with
+      | None -> [write None]
+      | Some label ->
+        let value_uuid, create = match Hashtbl.find_opt values label with
+          | Some value_uuid -> value_uuid, []
+          | None ->
+            let value_uuid, create = label_value label in
+            Hashtbl.add values label value_uuid;
+            value_uuid, create in
+        create @ [write (Some (Ops.Ref_uuid value_uuid))]
+
 let property_value_attrs db (value : Ops.pending_property_value) =
   let owner = lookup value.owner_uuid in
   let page = Option.value ~default:(Ds.Ref_to owner) (one_value db owner "block/page") in
@@ -767,8 +811,7 @@ let rec compile_with_literals literal_blocks updated_at db (intent : Ops.pending
         || Ds.entid db "block/uuid" (Ds.Uuid child.uuid) <> None)
     then Error "asset transcript identity or location is invalid"
     else
-      Ok
-        ([
+      let tx = [
           entity_tx
             (match existing with Some _ -> lookup value.uuid | None -> Ds.Temp_id ("pending/" ^ value.uuid))
             ([ ("block/uuid", Ds.One_value (Ds.Uuid value.uuid))
@@ -809,7 +852,18 @@ let rec compile_with_literals literal_blocks updated_at db (intent : Ops.pending
           | None -> []
           | Some child -> insert_tx db
               { Outliner.uuid = child.uuid; title = child.title; page_uuid = child.page_uuid;
-                parent_uuid = child.parent_uuid; order = child.order } child.created_at))
+                parent_uuid = child.parent_uuid; order = child.order } child.created_at) in
+      (match value.numbering with
+       | None -> Ok tx
+       | Some style ->
+         let desired, fresh_uuid = match style with
+           | `Bullet -> None, (fun () -> assert false)
+           | `Numbered uuid -> Some "number", (fun () -> uuid) in
+         let projected = Ds.db_with tx db in
+         let changes = list_type_writer projected ~now:value.created_at ~fresh_uuid ~uuid:value.uuid desired in
+         if changes = [] then Ok tx
+         else Result.map (fun styling -> tx @ styling)
+           (compile_with_literals literal_blocks updated_at projected (Ops.Atomic changes)))
   | Ops.Move_block value ->
     (match
        ( Ds.entid db "block/uuid" (Ds.Uuid value.uuid)
@@ -1235,6 +1289,11 @@ let rec satisfied db (intent : Ops.pending_intent) =
                  ("checksum", Ops.String_value value.asset_checksum)
                ; ("type", Ops.String_value value.asset_type)
                ]))
+    && (match value.numbering with
+        | None -> true
+        | Some style ->
+          let actual = Option.bind (Ds.entid db "block/uuid" (Ds.Uuid value.uuid)) (Graph_read.list_type db) in
+          actual = (match style with `Bullet -> None | `Numbered _ -> Some "number"))
     && (match value.transcript with None -> true | Some child -> satisfied db (Ops.Insert_block child))
   | Ops.Move_block value ->
     block_location_matches db value.uuid value.page_uuid

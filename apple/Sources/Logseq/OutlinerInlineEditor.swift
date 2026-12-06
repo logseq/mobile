@@ -18,6 +18,8 @@ struct OutlinerInlineEditor: View {
     var selectionRevision: Int = 0
     var focusEnabled: Bool = true
     let onTextChange: (String, Int) -> Void
+    var numberPrefix: String? = nil
+    var onNumberedList: ((String, Int) -> Void)? = nil
     var onPaste: ((String, Int) -> Void)? = nil
     var onPasteContent: ((String) -> Void)? = nil
     let onReturn: (String, Int) -> Void
@@ -52,6 +54,8 @@ struct OutlinerInlineEditor: View {
             selectionRevision: selectionRevision,
             focusEnabled: focusEnabled,
             onTextChange: onTextChange,
+            numberPrefix: numberPrefix,
+            onNumberedList: onNumberedList,
             onPaste: onPaste,
             onPasteContent: onPasteContent,
             onReturn: onReturn,
@@ -166,6 +170,8 @@ private struct NativeOutlinerTextView: UIViewRepresentable {
     var selectionRevision: Int = 0
     var focusEnabled: Bool = true
     let onTextChange: (String, Int) -> Void
+    var numberPrefix: String? = nil
+    var onNumberedList: ((String, Int) -> Void)? = nil
     var onPaste: ((String, Int) -> Void)? = nil
     var onPasteContent: ((String) -> Void)? = nil
     let onReturn: (String, Int) -> Void
@@ -210,7 +216,7 @@ private struct NativeOutlinerTextView: UIViewRepresentable {
                         for asset in assets { try? FileManager.default.removeItem(atPath: asset.localPath) }
                         return
                     }
-                    let payload = try LGImageClipboard.content(assets, blockID: blockID,
+                    let payload = try LGImageClipboard.content(assets, numbering: images.map(\.numbered), blockID: blockID,
                         before: textView.text ?? "", selection: textView.selectedRange)
                     _ = textView.onPasteContent?(payload)
                 } catch {
@@ -259,6 +265,7 @@ private struct NativeOutlinerTextView: UIViewRepresentable {
         applyTextLayout(to: textView)
         applyWritingAssistance(to: textView)
         context.coordinator.parent = self
+        if numberPrefix == nil { context.coordinator.numberedShortcutBlockID = nil }
         let isSameBlock = context.coordinator.activeBlockID == blockID
         // Boundary no-ops acknowledge the request without changing block identity.
         let handoffAcknowledged = context.coordinator.handoffSelectionRevision.map { $0 != selectionRevision } ?? false
@@ -397,6 +404,7 @@ private struct NativeOutlinerTextView: UIViewRepresentable {
         var localText: String?
         var isAwaitingBlockHandoff = false
         var handoffSelectionRevision: Int?
+        var numberedShortcutBlockID: String?
         var pendingHandoffTyping = ""
         enum HandoffKey: Equatable { case returnKey, shiftReturn, backspace }
         var pendingHandoffKeys: ArraySlice<(typing: String, key: HandoffKey)> = []
@@ -474,7 +482,11 @@ private struct NativeOutlinerTextView: UIViewRepresentable {
                 localText = edit.text
                 let onTextChange = parent.onTextChange
                 let (title, caret) = edit
-                DispatchQueue.main.async { onTextChange(title, caret) }
+                if let shortcut = consumeNumberPrefix(from: textView) {
+                    DispatchQueue.main.async { shortcut() }
+                } else {
+                    DispatchQueue.main.async { onTextChange(title, caret) }
+                }
             }
         }
 
@@ -553,7 +565,25 @@ private struct NativeOutlinerTextView: UIViewRepresentable {
             textView.selectedRange = NSRange(location: min(max(0, caret), textView.text.utf16.count), length: 0)
         }
 
+        private func consumeNumberPrefix(from textView: UITextView) -> (() -> Void)? {
+            let title = textView.text ?? ""
+            let caret = textView.selectedRange.location
+            guard let prefix = parent.numberPrefix, let onNumberedList = parent.onNumberedList,
+                  numberedShortcutBlockID != parent.blockID,
+                  caret >= prefix.utf16.count, title.hasPrefix(prefix) else { return nil }
+            numberedShortcutBlockID = parent.blockID
+            let normalized = String(title.dropFirst(prefix.count))
+            localText = normalized
+            let wasApplyingModel = isApplyingModel
+            isApplyingModel = true
+            textView.text = normalized
+            textView.selectedRange = NSRange(location: caret - prefix.utf16.count, length: 0)
+            isApplyingModel = wasApplyingModel
+            return { onNumberedList(title, caret) }
+        }
+
         func textViewDidChange(_ textView: UITextView) {
+            guard !isApplyingModel else { return }
             (textView as? FocusRetainingTextView)?.revealCaretAfterLayout()
             LGInteractionDiagnostics.editor(textView, blockID: activeBlockID, event: "editor.input")
             localText = textView.text
@@ -561,6 +591,8 @@ private struct NativeOutlinerTextView: UIViewRepresentable {
             highlight(textView)
             if (textView as? FocusRetainingTextView)?.isPasting == true, let onPaste = parent.onPaste {
                 onPaste(textView.text, textView.selectedRange.location)
+            } else if let shortcut = consumeNumberPrefix(from: textView) {
+                shortcut()
             } else {
                 parent.onTextChange(textView.text, textView.selectedRange.location)
             }

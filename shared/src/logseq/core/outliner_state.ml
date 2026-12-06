@@ -100,6 +100,7 @@ type outliner_message =
   | Text_pasted of outliner_text
   | Text_composing of outliner_text
   | Text_changed of outliner_text
+  | Start_numbered_list of outliner_text
   | Caret_moved of int
   | Return_pressed
   | Return_pressed_with_text of outliner_text
@@ -128,6 +129,7 @@ type outliner_split =
   { split_uuid : string
   ; split_placement : outliner_placement
   ; split_expected_title : string
+  ; start_numbered : bool
   ; before : string
   ; after : string
   }
@@ -155,6 +157,7 @@ type outliner_command =
   | Editor_error of string
   | Commit_title of Ops.pending_title
   | Split_at of outliner_split
+  | Set_numbered of string * bool
   | Merge_into_previous of outliner_merge
   | Reparent_blocks of Ops.pending_move list
   | Request_delete_confirmation of string list
@@ -1130,7 +1133,29 @@ let is_zoom_root (state : outliner_state) uuid =
   | root :: _ -> root = uuid
   | [] -> false
 
-let split_editing context (state : outliner_state) (editing : editor_draft) =
+let list_type context uuid =
+  Option.bind context.db (fun db ->
+    Option.bind (Datascript.entid db "block/uuid" (Datascript.Uuid uuid)) (Graph_read.list_type db))
+
+let numbered context uuid = list_type context uuid = Some "number"
+
+let number_prefix = "1. "
+
+let numbered_shortcut context (editing : editor_draft) =
+  let width = String.length number_prefix in
+  if editing.caret >= width && String.starts_with ~prefix:number_prefix editing.title
+     && not (String.starts_with ~prefix:number_prefix editing.expected_title)
+     && editing.uuid = editing.content_uuid && not (numbered context editing.uuid)
+     && Option.exists (fun (block : Model.block) -> block.display_type = None)
+          (find_block context editing.uuid)
+     && Option.exists (fun db ->
+          Option.exists (Graph_read.outline_list_item db)
+            (Datascript.entid db "block/uuid" (Datascript.Uuid editing.uuid))) context.db
+  then Some {editing with title = String.sub editing.title width (String.length editing.title - width);
+    caret = editing.caret - width}
+  else None
+
+let split_editing ?(start_numbered = false) context (state : outliner_state) (editing : editor_draft) =
   let index = byte_index_of_utf16 editing.title editing.caret in
   let before = String.sub editing.title 0 index in
   let after = String.sub editing.title index (String.length editing.title - index) in
@@ -1158,6 +1183,7 @@ let split_editing context (state : outliner_state) (editing : editor_draft) =
             else if not (Sset.mem editing.uuid state.collapsed)
               && sorted_siblings context (Some editing.uuid) <> [] then Inside else After);
           split_expected_title = expected;
+          start_numbered;
           before = row_before;
           after = row_after;
         };
@@ -1178,12 +1204,21 @@ let split_or_outdent (context : outliner_context) (state : outliner_state)
        | [] -> false)
     | None -> false
   in
-  if final_nested_empty then
+  let ordered = numbered context editing.uuid in
+  let parent_numbered = Option.fold ~none:false ~some:(numbered context)
+    (Option.bind (find_block context editing.uuid) (fun block -> block.Model.parent_id)) in
+  let clear_marker () =
+    step {state with editing = Some editing; autocomplete = None}
+      (commit_effect ~trim:true context (Some editing) @ [Set_numbered (editing.uuid, false)]) in
+  if ordered && String_kit.is_blank editing.title && not (parent_numbered && final_nested_empty) then
+    clear_marker ()
+  else if final_nested_empty then
     match outdent context (Sset.singleton editing.uuid) with
     | Some moves ->
       step
         { state with editing = Some editing; autocomplete = None }
         (commit_effect context (Some editing) @ [ Reparent_blocks moves ])
+    | None when ordered -> clear_marker ()
     | None -> split_editing context state editing
   else split_editing context state editing
 
@@ -1212,8 +1247,16 @@ let start_editing context state block caret =
   | Some content -> start_editing_content context state block content caret
   | None -> state
 
+let backspace context state (editing : editor_draft) =
+  if numbered context editing.uuid then
+    Some (step {state with editing = Some editing; autocomplete = None}
+      (commit_effect context (Some editing) @ [Set_numbered (editing.uuid, false)]))
+  else None
+
 let merge_backward context (state : outliner_state) (editing : editor_draft) =
-  match find_block context editing.uuid with
+  match backspace context state editing with
+  | Some result -> result
+  | None -> match find_block context editing.uuid with
   | Some (block : Model.block) ->
     let state = { state with editing = Some editing } in
     let rows =
@@ -1534,7 +1577,12 @@ let enter context state editing =
       let index = byte_index_of_utf16 editing.title editing.caret in
       step {state with editing = Some {editing with
         title = replace_range editing.title index index "\n"; caret = editing.caret + 1}} []
-    else split_or_outdent context state editing
+    else match numbered_shortcut context editing with
+      | Some normalized when String_kit.is_blank normalized.title ->
+        step {state with editing = Some normalized; autocomplete = None}
+          (commit_effect ~trim:true context (Some normalized))
+      | Some normalized -> split_editing ~start_numbered:true context state normalized
+      | None -> split_or_outdent context state editing
 
 let rec update context (state : outliner_state) message =
   let composition_started_empty = state.composition_started_empty in
@@ -1616,6 +1664,16 @@ let rec update context (state : outliner_state) message =
     apply_editor_action context state
       {editing with title = String.sub title 1 (String.length title - 1); caret = caret - 1}
       (Editor_command.Properties ["logseq.property.node/display-type", Some (Ops.Keyword_value "quote")])
+  | Start_numbered_list value ->
+    (match state.editing with
+     | Some editing ->
+       let raw = {editing with title = value.title; caret = value.caret} in
+       (match numbered_shortcut context raw with
+        | Some editing ->
+          step {state with editing = Some editing; autocomplete = None}
+            [Set_numbered (editing.uuid, true)]
+        | None -> update context state (Text_changed value))
+     | None -> step state [])
   | Text_pasted value | Text_composing value | Text_changed value ->
     (match state.editing with
      | Some editing ->
@@ -1827,7 +1885,13 @@ let rec update context (state : outliner_state) message =
          | Ops.Set_property property -> property.uuid = block.uuid
            && property.attr = "logseq.property.node/display-type" && property.value = Some (Ops.Keyword_value "code")
          | _ -> false) rest -> staged_editing context state block.uuid block.title false
-     | Ops.Atomic [Ops.Save_title _; Ops.Insert_block block] ->
+     | Ops.Atomic (Ops.Split_block value :: _) ->
+       staged_editing context state value.new_uuid value.after true
+     | Ops.Atomic (Ops.Save_title _ :: Ops.Insert_block block :: rest)
+         when List.for_all (function
+           | Ops.Create_property_value value -> value.property_ident = Graph_read.list_type_attr
+           | Ops.Set_property value -> value.attr = Graph_read.list_type_attr
+           | _ -> false) rest ->
        staged_editing context state block.uuid block.title true
      | Ops.Split_block value ->
        staged_editing context state value.new_uuid value.after true

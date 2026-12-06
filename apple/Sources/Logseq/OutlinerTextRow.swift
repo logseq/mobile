@@ -87,6 +87,7 @@ struct OutlinerTextRow: UIViewRepresentable {
     private let guides = OutlinerIndentGuideView()
     private let title = OutlinerTitleLabel()
     private let bullet = UIButton(type: .custom)
+    private var numberLabel: UILabel?
     private let priority = UIButton(type: .custom)
     private let status = UIButton(type: .custom)
     private let disclosure = UIButton(type: .custom)
@@ -195,8 +196,30 @@ struct OutlinerTextRow: UIViewRepresentable {
         bullet.accessibilityIdentifier = "button.outliner.zoom." + row.uuid + "." + row.title
         bullet.accessibilityLabel = row.openAccessibilityLabel
         let bulletAsset = row.collapsed && row.hasChildren ? "outliner_bullet_closed" : "outliner_bullet"
-        bullet.setImage(row.nodeIcon.flatMap { NodeIconExtension.image($0, size: 18, traits: traitCollection) }
-            ?? UIImage(named: bulletAsset, in: .module, compatibleWith: nil)?.withRenderingMode(.alwaysTemplate), for: .normal)
+        let icon = row.nodeIcon.flatMap { NodeIconExtension.image($0, size: 18, traits: traitCollection) }
+        if let marker = row.listMarkerText {
+            bullet.contentHorizontalAlignment = .leading
+            bullet.setImage(icon, for: .normal)
+            if numberLabel == nil {
+                let label = UILabel()
+                label.textAlignment = .right
+                label.textColor = .secondaryLabel
+                label.adjustsFontSizeToFitWidth = true
+                label.minimumScaleFactor = 0.6
+                bullet.addSubview(label)
+                numberLabel = label
+                updateFonts()
+            }
+            numberLabel?.isHidden = false
+            numberLabel?.text = marker
+            numberLabel?.accessibilityIdentifier = "outliner.number." + row.uuid
+        } else {
+            bullet.contentHorizontalAlignment = .center
+            bullet.setImage(icon ?? UIImage(named: bulletAsset, in: .module, compatibleWith: nil)?
+                .withRenderingMode(.alwaysTemplate), for: .normal)
+            numberLabel?.isHidden = true
+        }
+        bullet.accessibilityValue = row.listMarkerText
         bullet.isUserInteractionEnabled = !row.journalBullet
         bullet.accessibilityTraits = row.journalBullet ? .image : .button
         priority.isHidden = row.priority == nil
@@ -274,6 +297,8 @@ struct OutlinerTextRow: UIViewRepresentable {
     private func updateFonts() {
         title.font = .preferredFont(forTextStyle: .body)
         failure.font = .preferredFont(forTextStyle: .caption1)
+        numberLabel?.font = .monospacedDigitSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .footnote).pointSize,
+                                                       weight: .regular)
         for tag in tags { tag.titleLabel?.font = .preferredFont(forTextStyle: .caption1) }
     }
 
@@ -298,7 +323,11 @@ struct OutlinerTextRow: UIViewRepresentable {
         let disclosureSize = OutlinerLayoutMetrics.disclosureHitSize
         let trailing = row.hasChildren ? disclosureSize + row.disclosureGutter : 0
         let priorityWidth: CGFloat = row.priority == nil ? 0 : 25
-        let iconLeading: CGFloat = row.status != nil ? OutlinerLayoutMetrics.statusLeading : (row.priority != nil ? 20 : 26)
+        let markerWidth = row.listMarkerText == nil ? OutlinerLayoutMetrics.bulletHitSize : OutlinerLayoutMetrics.listMarkerWidth
+        let markerSpacing = row.status != nil
+            ? OutlinerLayoutMetrics.statusLeading - OutlinerLayoutMetrics.bulletHitSize
+            : (row.priority != nil ? -4 : OutlinerLayoutMetrics.bulletContentSpacing)
+        let iconLeading = markerWidth + markerSpacing
         let controlsWidth = iconLeading + statusWidth + priorityWidth
         let inset = min(CGFloat(max(0, row.depth)) * 22, max(0, width - trailing - controlsWidth - 44))
         let leading = inset + controlsWidth
@@ -309,7 +338,9 @@ struct OutlinerTextRow: UIViewRepresentable {
         let padding = OutlinerLayoutMetrics.rowVerticalPadding
         var height = padding + titleHeight
         if apply {
-            bullet.frame = CGRect(x: inset, y: padding, width: 24, height: 24)
+            bullet.frame = CGRect(x: inset, y: padding, width: markerWidth, height: 24)
+            numberLabel?.frame = CGRect(x: markerWidth - OutlinerLayoutMetrics.listMarkerTextWidth, y: 0,
+                                        width: OutlinerLayoutMetrics.listMarkerTextWidth, height: 24)
             status.frame = CGRect(x: inset + iconLeading, y: padding, width: OutlinerLayoutMetrics.statusIconSize, height: 24)
             priority.frame = CGRect(x: inset + iconLeading + statusWidth, y: padding, width: 20, height: 24)
             title.frame = CGRect(x: leading, y: padding, width: bodyWidth, height: titleHeight)
