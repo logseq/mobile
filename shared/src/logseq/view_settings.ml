@@ -879,7 +879,7 @@ let settings_sheet (context : Lui_ui.ui_context) model_source send : t =
       node)
   else settings_main_sheet context model_source send
 
-let page_delete_dialog model_source send : t =
+let confirm_node_delete_dialog model_source send : t =
   let label page block = Signal.map (fun (model : Model.logseq_model) ->
     View_base.tr model (match model.pending_node_deletion with
       | Some (Model.BlockToDelete _) -> block | _ -> page)) model_source in
@@ -899,6 +899,28 @@ let page_delete_dialog model_source send : t =
         ~on_press:(press send Model.ConfirmDeleteActiveNode)
         ~text:(View_base.tr (Signal.sample model_source) "Delete") [];
     ]
+
+let page_delete_dialog model_source send : t =
+  let warning = Signal.map (fun (model : Model.logseq_model) ->
+    match model.pending_node_deletion with
+    | Some (Model.PageDeletionWarning message) -> Some (View_base.tr model message)
+    | _ -> None) model_source in
+  stack [
+    if_ ~test:(Signal.map Option.is_none warning)
+      (confirm_node_delete_dialog model_source send);
+    if_ ~test:(Signal.map Option.is_some warning)
+      (dialog ~style_class:"alert"
+         ~text:(View_base.tr (Signal.sample model_source) "Could not delete page")
+         ~accessibility_identifier:"dialog.page-delete.warning"
+         ~on_dismiss:(press send Model.CancelDeleteActiveNode)
+         [
+           text ~value:(reactive (Signal.map (Option.value ~default:"") warning)) [];
+           button ~style_class:"cancellation-action"
+             ~accessibility_identifier:"button.page-delete.warning.dismiss"
+             ~on_press:(press send Model.CancelDeleteActiveNode)
+             ~text:(View_base.tr (Signal.sample model_source) "OK") [];
+         ]);
+  ]
 
 let sync_status_sheet (context : Lui_ui.ui_context) model_source send : t =
   let sync_now ?variant () =

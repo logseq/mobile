@@ -322,14 +322,14 @@ let search_hits host =
     [
       {
         Model.hit_uuid = "page-1";
-        hit_title = "Alpha Doc"; hit_journal_day = None;
+        hit_title = "Alpha Doc"; hit_journal_day = None; hit_tags = [];
         breadcrumb = "";
         breadcrumbs = [];
         is_page = true;
       };
       {
         Model.hit_uuid = "block-1";
-        hit_title = "alpha block"; hit_journal_day = None;
+        hit_title = "alpha block"; hit_journal_day = None; hit_tags = [];
         breadcrumb = "Alpha Doc";
         breadcrumbs = [ { Model.uuid = "page-1"; title = "Alpha Doc"; page_journal_day = None} ];
         is_page = false;

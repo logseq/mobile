@@ -93,10 +93,10 @@ let hashtag_boundaries source first last =
   && (first = 0 || source.[first - 1] = '(' || whitespace_at source (previous (first - 1)))
   && after last
 
-let references title =
-  let add kind name start_pos end_pos acc =
+let parse_references ?(include_alias = false) make title =
+  let add ?alias kind name start_pos end_pos acc =
     let name = String.trim (unbracket name) in
-    if name = "" then acc else { kind; name; start_pos; end_pos } :: acc
+    if name = "" then acc else make { kind; name; start_pos; end_pos } alias :: acc
   in
   let rec inlines source offset allow_tags acc =
     match Angstrom.parse_string ~consume:Angstrom.Consume.All
@@ -123,17 +123,18 @@ let references title =
             let raw = String.sub source pos.start_pos (pos.end_pos - pos.start_pos) in
             let target = "[[" ^ name ^ "]]" in
             (* For aliases, replace the destination while preserving the label. *)
-            let target_start =
-              if String_kit.starts_with ~prefix:"[[" raw then Some 0
-              else
-                match String_kit.last_index_of ~sub:"](" raw with
-                | Some opening -> String_kit.index_of ~sub:target ~start:(opening + 2) raw
-                | None -> None
-            in
-            (match target_start with
-             | Some start -> add Page name (start_pos + start)
-                 (start_pos + start + String.length target) acc
-             | None -> acc)
+            if String_kit.starts_with ~prefix:"[[" raw then
+              add Page name start_pos (start_pos + String.length target) acc
+            else
+              (match String_kit.last_index_of ~sub:"](" raw with
+               | Some opening ->
+                 (match String_kit.index_of ~sub:target ~start:(opening + 2) raw with
+                  | Some _ when include_alias && String_kit.starts_with ~prefix:"[" raw ->
+                    add ~alias:(String.sub raw 1 (opening - 1)) Page name start_pos end_pos acc
+                  | Some start ->
+                    add Page name (start_pos + start) (start_pos + start + String.length target) acc
+                  | None -> acc)
+               | None -> acc)
           | Inline.Emphasis (style, _) ->
             (* Emphasis children have no positions. Reparse the inner source for
                page refs; mldoc treats hashtags inside emphasis as plain text. *)
@@ -160,6 +161,8 @@ let references title =
         pos.start_pos true acc)
     [] blocks
   |> List.rev
+
+let references title = parse_references (fun reference _ -> reference) title
 
 let page_names title = List.map (fun reference -> reference.name) (references title)
 
@@ -219,22 +222,29 @@ let completion_prefix title caret =
     (Mldoc.Parser.parse config title);
   if !blocked then "" else String.sub title !floor (caret - !floor)
 
-let rewrite resolve title =
+let rewrite ?(include_alias = false) resolve title =
   let result = Buffer.create (String.length title) in
   let offset = ref 0 in
-  List.iter (fun reference ->
-    match resolve reference with
+  List.iter (fun (reference, alias) ->
+    match resolve reference alias with
     | None -> ()
     | Some replacement ->
       Buffer.add_substring result title !offset (reference.start_pos - !offset);
       Buffer.add_string result replacement;
       offset := reference.end_pos)
-    (references title);
+    (parse_references ~include_alias (fun reference alias -> reference, alias) title);
   Buffer.add_substring result title !offset (String.length title - !offset);
   Buffer.contents result
 
+let unlink uuid label title =
+  rewrite ~include_alias:true (fun reference alias ->
+    if reference.name <> uuid then None
+    else match reference.kind with
+      | Page -> Some (Option.value ~default:label alias)
+      | Tag -> Some ("\\#" ^ label)) title
+
 let to_text tag_title ref_title title =
-  rewrite (fun reference ->
+  rewrite (fun reference _ ->
     match reference.kind with
     | Page -> Option.map (fun label -> "[[" ^ label ^ "]]") (ref_title reference.name)
     | Tag ->
@@ -245,14 +255,14 @@ let to_text tag_title ref_title title =
         (tag_title reference.name)) title
 
 let to_ids resolve_ref resolve_tag title =
-  rewrite (fun reference ->
+  rewrite (fun reference _ ->
     if is_uuid reference.name then None
     else match reference.kind with
     | Page -> Option.map (fun uuid -> "[[" ^ uuid ^ "]]") (resolve_ref reference.name)
     | Tag -> Option.map (fun uuid -> "#[[" ^ uuid ^ "]]") (resolve_tag reference.name)) title
 
 let remap_page_ids map title =
-  rewrite (fun reference ->
+  rewrite (fun reference _ ->
     match reference.kind with
     | Page when is_uuid reference.name ->
       Option.map (fun uuid -> "[[" ^ uuid ^ "]]") (map reference.name)

@@ -335,6 +335,7 @@ public struct LogseqSearchHit: Codable, Hashable, Identifiable, Sendable {
     public let isPage: Bool
     public let page: LogseqSidebarPage?
     public let breadcrumbs: [LogseqEntitySummary]
+    public let tags: [LogseqEntitySummary]
 
     public var id: String { uuid }
 
@@ -343,17 +344,19 @@ public struct LogseqSearchHit: Codable, Hashable, Identifiable, Sendable {
         title: String,
         isPage: Bool,
         page: LogseqSidebarPage? = nil,
-        breadcrumbs: [LogseqEntitySummary] = []
+        breadcrumbs: [LogseqEntitySummary] = [],
+        tags: [LogseqEntitySummary] = []
     ) {
         self.uuid = uuid
         self.title = title
         self.isPage = isPage
         self.page = page
         self.breadcrumbs = breadcrumbs
+        self.tags = tags
     }
 
     private enum CodingKeys: String, CodingKey {
-        case uuid, title, isPage, page, breadcrumbs
+        case uuid, title, isPage, page, breadcrumbs, tags
     }
 
     public init(from decoder: Decoder) throws {
@@ -363,6 +366,7 @@ public struct LogseqSearchHit: Codable, Hashable, Identifiable, Sendable {
         isPage = try values.decodeIfPresent(Bool.self, forKey: .isPage) ?? false
         page = try values.decodeIfPresent(LogseqSidebarPage.self, forKey: .page)
         breadcrumbs = try values.decodeIfPresent([LogseqEntitySummary].self, forKey: .breadcrumbs) ?? []
+        tags = try values.decodeIfPresent([LogseqEntitySummary].self, forKey: .tags) ?? []
     }
 }
 

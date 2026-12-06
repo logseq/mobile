@@ -52,6 +52,7 @@ let render ?(defer_values = false) db ~owner ~encode_block =
           List.filter (fun (name, _) -> not (List.mem name ["title"; "filterValues"])) fields)
       | _ -> `Null in
     Ok (`Assoc ["ownerUuid", `String owner; "canDelete", `Bool (Node_title.can_delete db id);
+      "hasChildPages", `Bool (Node_title.is_page db id && not (Seq.is_empty (G.namespace_children db id)));
       "tagPicker", tag_picker; "canAdd", `Bool (Node_title.can_edit db id); "classSchema", `Bool class_;
       "availableProperties", `List catalog; "schemaProperties", `List (List.map property schema_attrs);
       "rename", rename; "properties", `List (List.map (fun attr ->

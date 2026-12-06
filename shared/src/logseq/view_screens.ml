@@ -85,6 +85,12 @@ let search_result_row model_source hit_source send : t =
                ~style_class:"search-match line-clamp-3"
                ~accessibility_identifier:("search.result.title." ^ hit.hit_uuid)
                [];
+             if_ ~test:(Signal.map (fun (hit : Model.search_hit) -> hit.hit_tags <> []) hit_source)
+               (text ~value:(reactive (Signal.map (fun (hit : Model.search_hit) ->
+                  String.concat "  " (List.map (fun (tag : Model.sidebar_page) -> "#" ^ tag.title)
+                    hit.hit_tags)) hit_source))
+                  ~style_class:"caption single-line" ~foreground:"muted-foreground"
+                  ~accessibility_identifier:("search.result.tags." ^ hit.hit_uuid) []);
            ];
        ]
    in
@@ -838,13 +844,13 @@ let active_overflow_menu model_source send : t =
             ~on_press:(press send Model.ShareActivePage)
             []);
        keyed_dropdown_menu_item ~source:(own (Signal.map (fun model -> Option.to_list (Model.active_delete_target model)) model_source))
-         ~key:(function Model.BlockToDelete _ -> `Block | Model.PageToDelete _ -> `Page) ~cmp:compare
+         ~key:(function Model.BlockToDelete _ -> `Block | _ -> `Page) ~cmp:compare
          ~mount:(fun source -> match Signal.sample source with
          | Model.BlockToDelete _ ->
            dropdown_menu_item ~text:(View_base.tr (Signal.sample model_source) "Delete block") ~variant:`destructive
              ~accessibility_identifier:"button.block.delete" ?icon:(item_icon "toolbar-delete")
              ~on_press:(press send Model.RequestDeleteActiveNode) []
-         | Model.PageToDelete _ ->
+         | Model.PageToDelete _ | Model.PageDeletionWarning _ ->
            dropdown_menu_item ~text:(View_base.tr (Signal.sample model_source) "Delete") ~variant:`destructive
              ~accessibility_identifier:"button.page.delete" ?icon:(item_icon "toolbar-delete")
              ~on_press:(press send Model.RequestDeleteActiveNode) []);

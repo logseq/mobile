@@ -861,6 +861,7 @@ let search_projects_page_context_and_clears_blank_queries () =
       is_page = false;
       page = Some page;
       breadcrumbs = [ page ];
+      tags = [];
     }
   in
   let session =
@@ -892,7 +893,7 @@ let search_projects_page_context_and_clears_blank_queries () =
 let search_results_are_loaded_in_bounded_pages () =
   let hits = List.init 145 (fun i ->
     { Search.uuid = Printf.sprintf "hit-%03d" i; title = "Search";
-      is_page = true; page = None; breadcrumbs = [] }) in
+      is_page = true; page = None; breadcrumbs = []; tags = [] }) in
   let session = Session.create_session { Session.default_options with
     outliner_projection_limit = Some 32;
     graph_search = Some (fun _ -> hits) } in
@@ -6613,11 +6614,12 @@ let search_json_keeps_page_and_breadcrumb_order () =
       is_page = false;
       page = None;
       breadcrumbs = [];
+      tags = [];
     }
   in
   check_eq
     (Json.to_string (Rpc.search_hit_json hit))
-    "{\"uuid\":\"hit\",\"title\":\"Hit\",\"isPage\":false,\"page\":null,\"breadcrumbs\":[]}";
+    "{\"uuid\":\"hit\",\"title\":\"Hit\",\"isPage\":false,\"page\":null,\"breadcrumbs\":[],\"tags\":[]}";
   check_eq
     (Json.to_string
        (Rpc.search_hit_json
@@ -6626,8 +6628,9 @@ let search_json_keeps_page_and_breadcrumb_order () =
             is_page = true;
             page = Some page;
             breadcrumbs = [ parent; page ];
+            tags = [ { uuid = "tag"; title = "Projects" } ];
           }))
-    "{\"uuid\":\"hit\",\"title\":\"Hit\",\"isPage\":true,\"page\":{\"uuid\":\"page\",\"title\":\"Page\"},\"breadcrumbs\":[{\"uuid\":\"parent\",\"title\":\"Parent\"},{\"uuid\":\"page\",\"title\":\"Page\"}]}"
+    "{\"uuid\":\"hit\",\"title\":\"Hit\",\"isPage\":true,\"page\":{\"uuid\":\"page\",\"title\":\"Page\"},\"breadcrumbs\":[{\"uuid\":\"parent\",\"title\":\"Parent\"},{\"uuid\":\"page\",\"title\":\"Page\"}],\"tags\":[{\"uuid\":\"tag\",\"title\":\"Projects\"}]}"
 
 let flashcard_json_keeps_counters_state_and_children () =
   List.iter

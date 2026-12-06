@@ -85,6 +85,12 @@ let issue_hashes_stay_literal_even_when_matching_tags_exist () =
     summary "tag-13732" "13732)"] in
   check_eq [Markup_text source] (parse [] tags source)
 
+let escaped_hashes_display_as_literal_text () =
+  let tags = [summary "weekly-tag" "Weekly"] in
+  check_eq [Markup_text "Draft #Weekly Review"] (parse [] tags {|Draft \#Weekly Review|});
+  check_eq [Markup_emphasis ("bold", [Markup_text "#Weekly"])] (parse [] tags {|**\#Weekly**|});
+  check_eq [Markup_code {|\#Weekly|}] (parse [] tags {|`\#Weekly`|})
+
 let stable_native_json_contract () =
   check_eq
     (Yojson.Basic.from_string
@@ -236,6 +242,7 @@ let cases =
       external_links_keep_hashtags_and_references_as_label_text;
     case "issue hashes stay literal even when matching tags exist"
       issue_hashes_stay_literal_even_when_matching_tags_exist;
+    case "escaped hashes display without becoming tags" escaped_hashes_display_as_literal_text;
     case "external link protocols preserve source separators"
       external_link_protocols_preserve_source_separators;
     case "stable native json contract" stable_native_json_contract;

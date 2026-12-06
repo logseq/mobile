@@ -194,6 +194,7 @@ let search_hit_json ?(summary_json = summary_json) (hit : Search_index.indexed_s
         | Some page -> summary_json page
         | None -> `Null )
     ; ("breadcrumbs", `List (List.map summary_json hit.breadcrumbs))
+    ; ("tags", `List (List.map summary_json hit.tags))
     ]
 
 let outliner_row_json youtube_target_url serialize_block

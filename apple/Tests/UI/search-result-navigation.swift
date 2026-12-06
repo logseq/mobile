@@ -74,8 +74,14 @@ import UIKit
         var routes: [String] = []
         var query = ""
         let hits: [[String: Any]] = (0..<80).map { index in
-            ["uuid": "result-\(index)", "title": "Search result \(index)",
-             "isPage": index < 40]
+            var hit: [String: Any] = ["uuid": "result-\(index)", "title": "Search result \(index)",
+                "isPage": index < 40]
+            if index == 0 {
+                hit["title"] = "Child Page"
+                hit["breadcrumbs"] = [["uuid": "parent", "title": "Parent Page"]]
+                hit["tags"] = [["uuid": "projects", "title": "Projects"]]
+            }
+            return hit
         }
         func snapshot() -> String {
             let nodes: [[String: Any]] = routes.map { uuid in
@@ -91,6 +97,9 @@ import UIKit
                     "outlinerRows": rows,
                 ]
                 if revealsBlock { node["scrollTarget"] = uuid }
+                if uuid == "result-0" {
+                    node["nodeProperties"] = ["ownerUuid": uuid, "canDelete": true, "hasChildPages": true]
+                }
                 return node
             }
             let result: [String: Any] = [
@@ -172,6 +181,16 @@ import UIKit
         searchField.insertText("earch")
         try await wait("Search must return page and block results") {
             query == "Search" && find("search.result.result-0") != nil && find("search.result.result-40") != nil
+        }
+        func text(_ identifier: String) -> String? {
+            find(identifier).flatMap { backend.model(id: $0)?.property(.text)?.stringValue }
+        }
+        guard text("search.result.title.result-0") == "Child Page",
+              text("search.result.context.result-0") == "Parent Page",
+              text("search.result.tags.result-0") == "#Projects",
+              find("search.result.context.result-1") == nil,
+              find("search.result.tags.result-1") == nil else {
+            throw failure("Search rows must display the leaf title, parent page and tags when present")
         }
         try await Task.sleep(for: .milliseconds(200))
         let root = window.rootViewController!
@@ -255,6 +274,28 @@ import UIKit
             }
             try await Task.sleep(for: .milliseconds(500))
             try sampler.verify("reopening")
+        }
+        let reopenedField = views(window).compactMap { $0 as? UISearchTextField }.first { $0.isFirstResponder }!
+        reopenedField.insertText("Parent Child")
+        try await wait("The child result appears for a namespace query") {
+            query == "Parent Child" && find("search.result.result-0") != nil
+        }
+        try backend.performPress(node: find("search.result.result-0")!)
+        try await wait("The parent result opens with its page actions") {
+            navigation.viewControllers.count == 2 && navigation.transitionCoordinator == nil
+                && find("button.page.delete") != nil
+        }
+        try backend.performPress(node: find("button.page.delete")!)
+        try await wait("Deleting a parent presents a warning without a destructive action") {
+            find("dialog.page-delete.warning") != nil && find("button.page-delete.confirm") == nil
+                && (root.presentedViewController != nil || navigation.presentedViewController != nil)
+        }
+        try await Task.sleep(for: .milliseconds(250))
+        try screenshot("page-deletion-warning.png")
+        try backend.performPress(node: find("button.page-delete.warning.dismiss")!)
+        try await wait("Dismissing the warning leaves the parent page open") {
+            find("dialog.page-delete.warning") == nil && navigation.viewControllers.count == 2
+                && routes == ["result-0"]
         }
         guard runtime.lastError == nil else { throw failure(runtime.lastError!) }
         print("PASS: search keeps a stable topbar through opening, page/block results, Back, Cancel, core dismissal, and reopening")
