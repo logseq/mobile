@@ -127,6 +127,7 @@ struct CognitoTokenStore: Sendable {
     private let tokenStore: CognitoTokenStore
     private let urlSession: URLSession
     private let endpoint: URL
+    private var pendingRefreshes: [CognitoStoredTokens: Task<CognitoStoredTokens?, Error>] = [:]
 
     init(region: String, userPoolId: String, appClientId: String,
          tokenStore: CognitoTokenStore = CognitoTokenStore(), urlSession: URLSession = .shared,
@@ -143,6 +144,31 @@ struct CognitoTokenStore: Sendable {
         guard let tokens = try await tokenStore.load() else { return nil }
         guard !tokens.refreshToken.isEmpty else { return try await tokenStore.replace(tokens, with: nil) }
         guard refresh || tokens.requiresRefresh(at: Date()) || (needsAccess && tokens.accessToken == nil) else { return tokens }
+        return try await refreshSession(tokens)
+    }
+
+    private func refreshSession(_ tokens: CognitoStoredTokens) async throws -> CognitoStoredTokens? {
+        try Task.checkCancellation()
+        let task: Task<CognitoStoredTokens?, Error>
+        if let pending = pendingRefreshes[tokens] {
+            task = pending
+        } else {
+            task = Task {
+                defer { pendingRefreshes.removeValue(forKey: tokens) }
+                // A suspended Keychain read can deliver a snapshot after an earlier refresh has committed.
+                let current = try await tokenStore.load()
+                guard current == tokens else { return current }
+                return try await refreshTokens(tokens)
+            }
+            pendingRefreshes[tokens] = task
+        }
+
+        let result = try await task.value
+        try Task.checkCancellation()
+        return result
+    }
+
+    private func refreshTokens(_ tokens: CognitoStoredTokens) async throws -> CognitoStoredTokens? {
         do {
             let response = try await post("GetTokensFromRefreshToken", ["RefreshToken": tokens.refreshToken])
             try checkServiceError(response)
