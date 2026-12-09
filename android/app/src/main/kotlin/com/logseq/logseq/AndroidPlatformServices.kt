@@ -53,6 +53,7 @@ class AndroidPlatformServices(private val context: Context) {
                 "darkTheme" to normalizedDarkTheme(preferences.getString("logseq.darkTheme", null)),
                 "language" to preferences.getString("logseq.language", "system").orEmpty(),
                 "spellCheck" to preferences.getBoolean("logseq.editor.spellCheck", true),
+                "automaticTaskReminders" to preferences.getBoolean("logseq.automaticTaskReminders", false),
                 "autoCorrection" to preferences.getBoolean(
                     "logseq.editor.autoCorrection",
                     true,
@@ -81,6 +82,7 @@ class AndroidPlatformServices(private val context: Context) {
             )))
             .putString("logseq.language", settings.optString("language", "system"))
             .putBoolean("logseq.editor.spellCheck", settings.optBoolean("spellCheck", true))
+            .putBoolean("logseq.automaticTaskReminders", settings.optBoolean("automaticTaskReminders", false))
             .putBoolean(
                 "logseq.editor.autoCorrection",
                 settings.optBoolean("autoCorrection", true),
