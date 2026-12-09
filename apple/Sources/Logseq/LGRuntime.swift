@@ -73,6 +73,7 @@ public final class LGRuntime {
     public private(set) var lastError: String?
     public private(set) var isStarted = false
     var didSaveOutlinerEditing: (() -> Void)?
+    var didChangeTasks: (() -> Void)?
 
     @ObservationIgnored
     private let native: any LGNativeCalling
@@ -558,6 +559,10 @@ public final class LGRuntime {
             }
             if resolution.succeeded && effect.kind == "save-outliner-editing" {
                 didSaveOutlinerEditing?()
+            }
+            if resolution.succeeded, ["open-graph", "unlock-graph", "create-graph", "delete-block",
+                "delete-page", "set-outliner-task-status", "send-task", "node-property"].contains(effect.kind) {
+                didChangeTasks?()
             }
             lastError = resolution.succeeded ? nil : resolution.message
         }

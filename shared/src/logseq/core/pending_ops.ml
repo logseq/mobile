@@ -185,7 +185,7 @@ type pending_intent =
   | Atomic of pending_intent list
   | Add_comment of Collaboration.comment_write
   | Set_reaction of Collaboration.reaction_write
-  | Set_key_value of { key : string; value : semantic_value option }
+  | Set_key_value of { key : string; value : semantic_value option; expected : semantic_value option option }
   | Create_property_value of pending_property_value
   | Save_title of pending_title
   | Set_property of pending_property
@@ -633,7 +633,9 @@ let rec intent_json intent =
     | Set_reaction write -> ("set-reaction", [
         "target", `String write.target; "actor", `String write.actor; "uuid", `String write.uuid;
         "emoji", `String write.emoji; "active", `Bool write.active; "createdAt", `Int write.created_at])
-    | Set_key_value {key; value} -> ("set-key-value", ["key", `String key; "value", option_json semantic_value_json value])
+    | Set_key_value {key; value; expected} -> ("set-key-value",
+        ["key", `String key; "value", option_json semantic_value_json value]
+        @ Option.fold ~none:[] ~some:(fun value -> ["expected", option_json semantic_value_json value]) expected)
     | Create_property_value value -> ("create-property-value", [
         "uuid", `String value.uuid; "ownerUuid", `String value.owner_uuid;
         "propertyIdent", `String value.property_ident; "content", semantic_value_json value.content;
@@ -782,7 +784,8 @@ let rec intent_of_json input =
       actor = string_field fields "actor"; uuid = string_field fields "uuid";
       emoji = string_field fields "emoji"; active = bool_field fields "active";
       created_at = int_field fields "createdAt"}
-  | "set-key-value" -> Set_key_value {key = string_field fields "key"; value = semantic_field fields "value"}
+  | "set-key-value" -> Set_key_value {key = string_field fields "key"; value = semantic_field fields "value";
+      expected = Option.map (fun _ -> semantic_field fields "expected") (List.assoc_opt "expected" fields)}
   | "save-title" ->
     Save_title
       {

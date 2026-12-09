@@ -16,6 +16,9 @@ import com.logseq.logseq.AndroidAudioTranscriber
 import com.logseq.logseq.AndroidWidgetContent
 import com.logseq.logseq.AndroidPlatformServices
 import com.logseq.logseq.CognitoAuthProvider
+import com.logseq.logseq.MainActivity
+import com.logseq.logseq.R
+import com.logseq.logseq.TaskReminderAlarms
 import com.logseq.logseq.DEFAULT_DARK_THEME
 import com.logseq.logseq.isNetworkUnavailable
 import com.logseq.logseq.ui.extensions.LogseqDialogs
@@ -53,6 +56,8 @@ internal class LogseqRuntime(
     private var activityStopped = false
     private var widgetRefreshPending = false
     private var clipboardImageJob: Job? = null
+    private var taskReminderJob: Job? = null
+    private var pendingTaskReminder: Pair<String, String>? = null
 
     val platformServices = AndroidPlatformServices(activity)
     val authentication = CognitoAuthProvider(activity.applicationContext)
@@ -192,6 +197,7 @@ internal class LogseqRuntime(
     private var activeBootstrap: kotlinx.coroutines.Job? = null
     private var activeBootstrapHadSession = false
     private var appearance by mutableStateOf("system")
+    private var automaticTaskReminders = false
     private var darkTheme by mutableStateOf(DEFAULT_DARK_THEME)
 
     private val drainDispatcher = NativeCoreThread.dispatcher
@@ -246,6 +252,7 @@ internal class LogseqRuntime(
                 isRestoringInitialGraph = hasStoredSession && storage.selectedGraphId in storage.localGraphIds
                 appearance = storage.settings.appearance
                 darkTheme = storage.settings.darkTheme
+                automaticTaskReminders = storage.settings.automaticTaskReminders
                 storageBaseUrl = storage.baseUrl
 
                 val lifecycle = AndroidGraphLifecycle(
@@ -359,6 +366,7 @@ internal class LogseqRuntime(
         updateCatalogPolling("lifecycle")
         ensureGraphEventsSync()
         if (resumed && hasOpenGraph) {
+            requestTaskReminderRefresh()
             appEntries.markReady()
             deliverDiscussionPush()
             if (discussionPush.preferences.enabled) scope.launch {
@@ -493,12 +501,46 @@ internal class LogseqRuntime(
         }
         if (!response.contains("\"appliedServerT\"") && !response.contains("\"selectedGraphId\"")) return
         runCatching {
+            val oldCursor = appliedServerT
+            val oldGraph = selectedGraphId
             val result = JSONObject(response).optJSONObject("result") ?: return
             if (result.has("appliedServerT") && !result.isNull("appliedServerT")) {
                 appliedServerT = result.getLong("appliedServerT")
             }
             if (result.has("selectedGraphId") && !result.isNull("selectedGraphId")) {
                 selectedGraphId = result.getString("selectedGraphId")
+            }
+            if (appliedServerT != oldCursor || selectedGraphId != oldGraph) requestTaskReminderRefresh()
+        }
+    }
+
+    fun openTaskReminder(graph: String, task: String) {
+        pendingTaskReminder = graph to task
+        requestTaskReminderRefresh()
+    }
+
+    private fun requestTaskReminderRefresh() {
+        scope.launch(Dispatchers.Main) {
+            taskReminderJob?.cancel()
+            val graph = selectedGraphId
+            if (!hasOpenGraph || graph.isEmpty()) return@launch
+            taskReminderJob = scope.launch(Dispatchers.Main) {
+                kotlinx.coroutines.delay(250)
+                val request = JSONObject().put("apiVersion", 1).put("method", "dispatch")
+                    .put("params", JSONObject().put("action", "taskReminders")
+                        .put("payload", JSONObject().put("graphId", graph).toString()))
+                val result = JSONObject(bridge.callCore(request.toString())).optJSONObject("result") ?: return@launch
+                if (!result.optBoolean("complete") || result.optString("graphId") != graph ||
+                    graph != selectedGraphId || !hasOpenGraph) return@launch
+                val tasks = result.getJSONArray("tasks")
+                TaskReminderAlarms.reconcile(activity, graph, tasks, automaticTaskReminders)
+                val pending = pendingTaskReminder ?: return@launch
+                if (pending.first == graph) {
+                    pendingTaskReminder = null
+                    if ((0 until tasks.length()).any { tasks.getJSONObject(it).optString("uuid") == pending.second }) {
+                        hostUpdate("open-node", JSONObject.quote(pending.second))
+                    }
+                }
             }
         }
     }
@@ -727,7 +769,24 @@ internal class LogseqRuntime(
                 succeeded = false,
                 message = "The native core effect executor is unavailable",
             )
+        if (effect.kind == "node-property") {
+            val property = JSONObject(effect.text)
+            if (property.optString("action") == "setTaskReminder" && !property.isNull("timestampMs")) {
+                val allowed = withContext(Dispatchers.Main) {
+                    if (TaskReminderAlarms.notificationsAllowed(activity)) true
+                    else if (android.os.Build.VERSION.SDK_INT >= 33 &&
+                        activity.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+                        android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        (activity as? MainActivity)?.requestNotificationPermission() == true &&
+                            TaskReminderAlarms.notificationsAllowed(activity)
+                    } else false
+                }
+                if (!allowed) return NativeEffectResolution.Failure(activity.getString(R.string.task_reminder_permission_blocked))
+            }
+        }
         val resolution = executor.execute(effect)
+        if (resolution.succeeded && effect.kind in setOf("node-property", "delete-block", "delete-page",
+                "set-outliner-task-status", "save-outliner-editing")) requestTaskReminderRefresh()
         if (effect.kind == "save-outliner-editing" && resolution.succeeded) {
             mainHandler.post { scheduleStoppedWidgetRefresh() }
         }
@@ -788,6 +847,7 @@ internal class LogseqRuntime(
         if (effect.kind == "save-outliner-editing" && resolution.succeeded) scheduleStoppedWidgetRefresh()
         if (deletingOpenGraph) {
             if (resolution.succeeded) {
+                TaskReminderAlarms.clear(activity, effect.text)
                 platformEffects.persistSelectedGraphId("")
                 selectedGraphId = ""
             } else {
@@ -799,7 +859,17 @@ internal class LogseqRuntime(
             val storage = platformEffects.loadStorageState()
             appearance = storage.settings.appearance
             darkTheme = storage.settings.darkTheme
+            if (automaticTaskReminders != storage.settings.automaticTaskReminders) {
+                automaticTaskReminders = storage.settings.automaticTaskReminders
+                if (automaticTaskReminders) {
+                    (activity as? MainActivity)?.requestNotificationPermission()
+                } else {
+                    TaskReminderAlarms.disableAutomatic(activity)
+                }
+                requestTaskReminderRefresh()
+            }
             if (storage.baseUrl != storageBaseUrl) {
+                TaskReminderAlarms.clear(activity)
                 graphCatalogAutoRefresh?.stopPeriodic()
                 hasOpenGraph = false
                 graphEventsSession.cancel()
@@ -821,6 +891,8 @@ internal class LogseqRuntime(
         }
         if (effect.kind == "sign-out" && resolution.succeeded) {
             hasAuthenticatedSession = false
+            hasOpenGraph = false
+            TaskReminderAlarms.clear(activity)
             graphCatalogAutoRefresh?.stopPeriodic()
             graphEventsSession.cancel()
             pendingSyncJob?.cancel()
@@ -844,6 +916,7 @@ internal class LogseqRuntime(
             effect.kind in setOf("open-graph", "unlock-graph", "create-graph")
         ) {
             hasOpenGraph = true
+            requestTaskReminderRefresh()
             resumeAudioRecording()
             appEntries.markReady()
             graphCatalogAutoRefresh?.stopPeriodic()
@@ -927,6 +1000,7 @@ internal class LogseqRuntime(
             )
             hasOpenGraph = restored.graphResponse != null
             restored.graphResponse?.let { applyCoreResponse(it) }
+            requestTaskReminderRefresh()
             uiSession.getString("session", null)?.let { session ->
                 hostUpdate("restore-ui-session", session)
             }

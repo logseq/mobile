@@ -75,6 +75,7 @@ let host_options ?journal_tasks ?show_journal_tasks (database : Database.mobile_
     graph_blocks = Some (fun () -> Graph.blocks graph);
     empty_journals = Some (fun () -> Graph.empty_journals graph);
     graph_db = Some (fun () -> Graph.projected_db graph);
+    authoritative_graph_db = Some (fun () -> Graph.authoritative_db graph);
     authoritative_graph_blocks =
       Some (Graph.authoritative_blocks graph);
     graph_sidebar_pages = Some (fun () -> Graph.sidebar_pages graph);

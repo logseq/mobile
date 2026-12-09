@@ -13,7 +13,9 @@ let task_effect_active key (current : Model.logseq_model) =
 
 let task_date_sheet ?repeat (context : Lui_ui.ui_context) parent ~model_source ~name
     ~saved_dates ~ready ~waiting ~feedback ~close ~submit =
-  let _, field_label, _ = List.find (fun (field, _, _) -> field = name) task_date_fields in
+  let is_reminder = name = "reminder" in
+  let _, field_label, _ = if is_reminder then "reminder", "Remind me", "bell"
+    else List.find (fun (field, _, _) -> field = name) task_date_fields in
   let own signal = Signal.own_signal context.Lui_ui.ui_scope signal in
   let state initial = Signal.state context.ui_scheduler initial in
   let current = Signal.sample model_source in
@@ -39,7 +41,10 @@ let task_date_sheet ?repeat (context : Lui_ui.ui_context) parent ~model_source ~
       "ready", `Bool ready; "waiting", `Bool waiting;
       "canClear", `Bool (List.exists (fun value -> value <> `Null) saved);
       "mixed", `Bool (List.length saved > 1);
-      "error", error; "repeatOptions", repeat
+      "error", error; "repeatOptions", repeat;
+      "reminderPresets", (if not is_reminder then `Null else
+        `List (List.map (fun key -> `String (tr key))
+          ["In 20 minutes"; "In 1 hour"; "In 3 hours"; "Tomorrow"; "Next week"; "Custom…"]))
     ]))) dates status) in
   Lui_ui.extension_property_signal context node "payload" payload;
   let apply value =
@@ -57,6 +62,7 @@ let task_date_sheet ?repeat (context : Lui_ui.ui_context) parent ~model_source ~
           | Some (_, submit) when String.starts_with ~prefix:"repeat:" value
               && Signal.sample ready && not (Signal.sample waiting) ->
             submit (String.sub value 7 (String.length value - 7))
+          | _ when is_reminder -> Option.iter (fun time -> apply (`Int time)) (int_of_string_opt value)
           | _ -> Option.iter (fun day -> apply (`Assoc ["day", `Int day])) (int_of_string_opt value))
        | _ -> ())
     | ExtensionEvent (_, _, "submit", fields) ->
@@ -107,12 +113,16 @@ let task_dates_dialog model_source send : t =
                 "groupByPage", `Bool options.group_by_page;
                 "showCompleted", `Bool options.show_completed; "showPast", `Bool options.show_past]
             | _ -> `Null in
-          let payload = Yojson.Basic.to_string (`Assoc [
+          let payload = Yojson.Basic.to_string (`Assoc (if name = "reminder" then [
+            "action", `String "setTaskReminder"; "graphId", `String graph;
+            "uuid", `String (List.hd editor.task_date_targets);
+            "timestampMs", List.assoc "reminder" changes;
+          ] else [
             "action", `String "saveTaskDates"; "graphId", `String graph;
             "editingUuid", Option.fold ~none:`Null ~some:(fun uuid -> `String uuid) editing;
             "agendaDisclosedGroups", collapsed;
             "tasksView", task_view;
-            "targets", `List targets; "changes", `Assoc changes; "repeat", repeat]) in
+            "targets", `List targets; "changes", `Assoc changes; "repeat", repeat])) in
           ignore (send (Model.SubmitNodeProperty (key, payload)))
         | _ -> () in
       let ready = own (Signal.map Option.is_some loaded) in
@@ -230,7 +240,8 @@ let block_menu_reactions current row =
 
 let block_menu_labels current =
   `Assoc (List.map (fun label -> label, `String (View_base.tr current label))
-    ["Open block"; "More actions"; "Add comment"; "Add reaction"; "Edit"; "Back"; "Task"; "Scheduled"; "Deadline"; "Status"; "Copy"; "Cut"; "Copy reference"; "Copy URL";
+    ["Open block"; "More actions"; "Add comment"; "Add reaction"; "Edit"; "Back"; "Task"; "Scheduled"; "Deadline"; "Remind me";
+     "Apple Reminders"; "Reminded by Apple"; "Apple reminder removed"; "Status"; "Copy"; "Cut"; "Copy reference"; "Copy URL";
      "Move"; "Move up"; "Move down"; "Outdent"; "Indent"; "Delete"; "Select"; "Unselect"])
 
 let open_annotation reference send =
@@ -262,9 +273,11 @@ let handle_block_menu_event model_source row_source send = function
        let uuid = Option.value ~default:row.row_uuid row.row_embed_source_uuid in
        let emoji = String.sub action 9 (String.length action - 9) in
        ignore (send (Model.ChooseDiscussionReaction (uuid, emoji)))
-     | Some (StringValue ("scheduled" | "deadline" as field)) ->
+     | Some (StringValue ("scheduled" | "deadline" | "reminder" as field)) ->
        if metadata_member "isTask" row = `Bool true then
          ignore (send (Model.OpenBlockTaskDate (row.row_uuid, field)))
+     | Some (StringValue "apple-reminders") ->
+       ignore (send (Model.OpenAppleReminders (Some row.row_uuid)))
      | Some (StringValue action) -> ignore (send (Model.PerformOutlinerBlockAction (row.row_uuid, action)))
      | _ -> ())
   | ExtensionEvent (_, _, "set-status", values) ->
@@ -797,6 +810,8 @@ let native_outliner_row ?payload_model_source ~allow_drag ~trailing_inset model_
       "selectionMode", `Bool (View_base.outliner_selection_active_ current);
       "selectionMember", `Bool (View_base.row_selected_ current row);
       "isTask", metadata_member "isTask" row;
+      "showsReminderAction", `Bool (current.destination = Model.TasksDestination);
+      "appleReminder", metadata_member "appleReminder" row;
       "menuLabels", block_menu_labels current;
       "reactionChoices", block_menu_reactions current row;
       "editing", `Bool (View_rows.retained_row_editing_ retained);

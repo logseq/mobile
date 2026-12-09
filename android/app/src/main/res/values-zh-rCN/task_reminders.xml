@@ -1,0 +1,9 @@
+<resources>
+    <string name="task_reminder_title">任务提醒</string>
+    <string name="task_reminder_body">有一项任务到期了。</string>
+    <string name="task_reminder_permission_blocked">请在系统设置中允许 Logseq 通知，再设置提醒。</string>
+    <string name="task_reminder_inexact">未允许精确闹钟时，提醒可能延迟。</string>
+    <string name="task_reminder_exact_settings">允许精确闹钟</string>
+    <string name="task_reminder_date">日期</string>
+    <string name="task_reminder_time">时间</string>
+</resources>

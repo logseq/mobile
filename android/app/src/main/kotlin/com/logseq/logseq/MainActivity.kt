@@ -28,20 +28,20 @@ class MainActivity : ComponentActivity() {
     private lateinit var runtime: LogseqRuntime
     private var entryToken = java.util.UUID.randomUUID().toString()
     private var entryHandled = false
-    private var discussionPermission: kotlinx.coroutines.CancellableContinuation<Boolean>? = null
-    private val requestDiscussionPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+    private var notificationPermission: kotlinx.coroutines.CancellableContinuation<Boolean>? = null
+    private val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         result ->
-        discussionPermission?.let { continuation ->
-            discussionPermission = null
+        notificationPermission?.let { continuation ->
+            notificationPermission = null
             continuation.resumeWith(Result.success(result))
         }
     }
 
-    internal suspend fun requestDiscussionNotificationPermission(): Boolean =
+    internal suspend fun requestNotificationPermission(): Boolean =
         kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
-            check(discussionPermission == null)
-            discussionPermission = continuation
-            requestDiscussionPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            check(notificationPermission == null)
+            notificationPermission = continuation
+            requestNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -140,6 +140,13 @@ class MainActivity : ComponentActivity() {
 
     private suspend fun handleAppIntent(intent: Intent?, token: String) {
         if (intent == null) return
+        if (intent.action == TaskReminderAlarms.OPEN) {
+            val path = intent.data?.pathSegments
+            if (path?.size == 2) runtime.openTaskReminder(path[0], path[1])
+            intent.action = Intent.ACTION_MAIN
+            intent.data = null
+            return
+        }
         val notificationGraph = intent.getStringExtra("graphId")
         val notificationEvent = intent.getStringExtra("eventId")
         if (notificationGraph != null && notificationEvent != null) {

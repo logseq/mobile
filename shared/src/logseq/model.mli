@@ -101,6 +101,7 @@ type settings_projection =
   ; system_language : string option
   ; spell_check : bool
   ; auto_correction : bool
+  ; automatic_task_reminders : bool
   ; sidebar_tabs : string list
   ; base_url : string
   ; version : string
@@ -329,6 +330,7 @@ type composer_submission =
 
 type logseq_effect =
   | PresentAccountProfileEffect of int
+  | PresentAppleRemindersEffect of int * string option
   | PushPreferenceEffect of int * push_preferences
   | CollaborationEffect of int * string
   | PdfAnnotationEffect of int * string
@@ -483,6 +485,7 @@ type logseq_model =
   ; community_links : settings_community_link list
   ; spell_check : bool
   ; auto_correction : bool
+  ; automatic_task_reminders : bool
   ; base_url : string
   ; base_url_draft : string
   ; version : string
@@ -736,6 +739,7 @@ type logseq_action =
   | ChooseJournalTitleFormat of string
   | ToggleSpellCheck of bool
   | ToggleAutoCorrection of bool
+  | ToggleAutomaticTaskReminders of bool
   | ChangeBaseURL of string
   | ApplySettings
   | ExportGraphDatabase
@@ -749,6 +753,7 @@ type logseq_action =
   | RefreshRuntimeLog
   | CopyRuntimeLog
   | OpenAccountProfile
+  | OpenAppleReminders of string option
   | RequestSignOut
   | CancelSignOut
   | SignOut

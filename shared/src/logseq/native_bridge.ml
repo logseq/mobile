@@ -176,6 +176,7 @@ let host_action (update : Host_update.host_update) =
         system_language = settings.system_language;
         spell_check = settings.spell_check;
         auto_correction = settings.auto_correction;
+        automatic_task_reminders = settings.automatic_task_reminders;
         sidebar_tabs = settings.sidebar_tabs;
         base_url = settings.base_url;
         version = settings.version;
@@ -325,6 +326,7 @@ let encode_settings (settings : Model.settings_projection) =
   ^ ",\"language\":" ^ Lui_wire.quoted settings.language
   ^ ",\"spellCheck\":" ^ string_of_bool settings.spell_check
   ^ ",\"autoCorrection\":" ^ string_of_bool settings.auto_correction
+  ^ ",\"automaticTaskReminders\":" ^ string_of_bool settings.automatic_task_reminders
   ^ ",\"sidebarTabs\":" ^ encode_string_vector settings.sidebar_tabs
   ^ ",\"baseURL\":" ^ Lui_wire.quoted settings.base_url ^ "}"
 
@@ -376,6 +378,9 @@ let encode_effect ?(model : Model.logseq_model option) (eff : Model.logseq_effec
     "{\"id\":" ^ string_of_int id ^ ",\"kind\":\"present-account-profile\",\"text\":\"\"}"
   | PresentJournalCalendarEffect id ->
     "{\"id\":" ^ string_of_int id ^ ",\"kind\":\"present-journal-calendar\",\"text\":\"\"}"
+  | PresentAppleRemindersEffect (id, task) ->
+    "{\"id\":" ^ string_of_int id ^ ",\"kind\":\"present-apple-reminders\",\"text\":"
+    ^ Lui_wire.quoted (Option.value ~default:"" task) ^ "}"
   | PresentAttachmentEffect (id, kind) ->
     "{\"id\":" ^ string_of_int id
     ^ ",\"kind\":\"present-attachment\",\"text\":" ^ Lui_wire.quoted kind

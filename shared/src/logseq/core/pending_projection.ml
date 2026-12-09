@@ -697,7 +697,10 @@ let rec compile_with_literals literal_blocks updated_at db (intent : Ops.pending
       @ (match existing, Ds.entid db "db/ident" (Ds.Keyword "logseq.class/Page") with
         | Some _, Some page -> [Ds.Retract (reference, "block/tags", Some (Ds.Ref page))]
         | _ -> []))
-  | Ops.Set_key_value {key; value} ->
+  | Ops.Set_key_value {key; value; expected} ->
+    if not (Option.fold ~none:true ~some:(semantic_value_equal db (property_value db (Ds.Ident key) "kv/value")) expected)
+    then Error "key value changed on the server"
+    else
     let existing = Ds.entid db "db/ident" (Ds.Keyword key) in
     (match value with
      | None -> Ok (match existing with Some id -> [Ds.RetractAttr (Ds.Entity_id id, "kv/value")] | None -> [])
@@ -1236,7 +1239,7 @@ let rec satisfied db (intent : Ops.pending_intent) =
   | Ops.Atomic intents -> intents <> [] && List.for_all (satisfied db) intents
   | Ops.Add_comment write -> Collaboration.entity db write.uuid <> None
   | Ops.Set_reaction write -> reaction_satisfied db write
-  | Ops.Set_key_value {key; value} ->
+  | Ops.Set_key_value {key; value; _} ->
     semantic_value_equal db (property_value db (Ds.Ident key) "kv/value") value
   | Ops.Create_property_value value ->
     let content_attr = match value.content with Ops.String_value _ -> "block/title" | _ -> "logseq.property/value" in

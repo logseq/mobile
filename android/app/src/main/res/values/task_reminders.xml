@@ -1,0 +1,9 @@
+<resources>
+    <string name="task_reminder_title">Task reminder</string>
+    <string name="task_reminder_body">A task is due.</string>
+    <string name="task_reminder_permission_blocked">Enable Logseq notifications in Settings to set reminders.</string>
+    <string name="task_reminder_inexact">Reminders may be delayed without exact alarm access.</string>
+    <string name="task_reminder_exact_settings">Allow exact alarms</string>
+    <string name="task_reminder_date">Date</string>
+    <string name="task_reminder_time">Time</string>
+</resources>

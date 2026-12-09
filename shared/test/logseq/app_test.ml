@@ -491,6 +491,7 @@ let settings tabs =
     system_language = None;
     spell_check = true;
     auto_correction = true;
+    automatic_task_reminders = false;
     sidebar_tabs = tabs;
     base_url = "https://api.logseq.com";
     version = "1.0";

@@ -65,6 +65,7 @@ public struct LGSettingsPayload: Decodable, Equatable, Sendable {
     public let language: String
     public let spellCheck: Bool
     public let autoCorrection: Bool
+    public let automaticTaskReminders: Bool?
     public let sidebarTabs: [String]
     public let baseURL: String
 }
@@ -118,6 +119,7 @@ public final class LGPlatformEffectHandler: LGEffectExecuting {
     private let exportGraphDatabase: (@MainActor () async -> Bool)?
     private let graphEffect: (@MainActor (LGEffect) async -> LGEffectResolution)?
     private let presentJournalCalendar: (@MainActor () -> Bool)?
+    private let presentAppleReminders: (@MainActor (String?) -> Bool)?
     private let presentAttachment: (@MainActor (String) async -> Bool)?
     private let presentAsset: (@MainActor (LGAssetPresentationPayload) async -> URL?)?
     private let presentPageShare: (@MainActor (LGPageSharePayload) async -> Bool)?
@@ -136,6 +138,7 @@ public final class LGPlatformEffectHandler: LGEffectExecuting {
         exportGraphDatabase: (@MainActor () async -> Bool)? = nil,
         graphEffect: (@MainActor (LGEffect) async -> LGEffectResolution)? = nil,
         presentJournalCalendar: (@MainActor () -> Bool)? = nil,
+        presentAppleReminders: (@MainActor (String?) -> Bool)? = nil,
         presentAttachment: (@MainActor (String) async -> Bool)? = nil,
         presentAsset: (@MainActor (LGAssetPresentationPayload) async -> URL?)? = nil,
         presentPageShare: (@MainActor (LGPageSharePayload) async -> Bool)? = nil,
@@ -153,6 +156,7 @@ public final class LGPlatformEffectHandler: LGEffectExecuting {
         self.exportGraphDatabase = exportGraphDatabase
         self.graphEffect = graphEffect
         self.presentJournalCalendar = presentJournalCalendar
+        self.presentAppleReminders = presentAppleReminders
         self.presentAttachment = presentAttachment
         self.presentAsset = presentAsset
         self.presentPageShare = presentPageShare
@@ -293,6 +297,9 @@ public final class LGPlatformEffectHandler: LGEffectExecuting {
             case "present-journal-calendar":
                 return LGEffectResolution(succeeded: presentJournalCalendar?() ?? false,
                     message: "", output: .discard)
+            case "present-apple-reminders":
+                return LGEffectResolution(succeeded: presentAppleReminders?(effect.text.isEmpty ? nil : effect.text) ?? false,
+                    message: "", output: .discard)
             case "present-attachment":
                 guard let presentAttachment else {
                     return LGEffectResolution(
@@ -416,20 +423,28 @@ private struct LGCoreEffectResponse: Decodable {
 }
 
 public final class LGCoreEffectExecutor: LGEffectExecuting {
+    private struct ReminderChange: Decodable {
+        let action: String
+        let timestampMs: Int?
+    }
+
     private let callCore: @MainActor (LogseqRPCRequest) async -> String
     private let deleteLocalGraph: (@MainActor (String) async -> String)?
     private let platformEffect: (@MainActor (LGEffect) async -> LGEffectResolution)?
+    private let authorizeReminder: (@MainActor () async throws -> Void)?
 
     public init(
         callCore: @escaping @MainActor (LogseqRPCRequest) async -> String = { request in
             await LogseqCore.callAsync(request)
         },
         deleteLocalGraph: (@MainActor (String) async -> String)? = nil,
-        platformEffect: (@MainActor (LGEffect) async -> LGEffectResolution)? = nil
+        platformEffect: (@MainActor (LGEffect) async -> LGEffectResolution)? = nil,
+        authorizeReminder: (@MainActor () async throws -> Void)? = nil
     ) {
         self.deleteLocalGraph = deleteLocalGraph
         self.platformEffect = platformEffect
         self.callCore = callCore
+        self.authorizeReminder = authorizeReminder
     }
 
     public func execute(_ effect: LGEffect) async -> LGEffectResolution {
@@ -453,6 +468,11 @@ public final class LGCoreEffectExecutor: LGEffectExecuting {
             break
         }
         do {
+            if effect.kind == "node-property", let authorizeReminder,
+               let reminder = try? JSONDecoder().decode(ReminderChange.self, from: Data(effect.text.utf8)),
+               reminder.action == "setTaskReminder", reminder.timestampMs != nil {
+                try await authorizeReminder()
+            }
             if effect.kind == "refresh-graphs" {
                 return await Self.resolution(from: try await refreshGraphCatalog())
             }
@@ -466,7 +486,7 @@ public final class LGCoreEffectExecutor: LGEffectExecuting {
             }
             return resolution
         } catch {
-            return LGEffectResolution(succeeded: false, message: String(describing: error))
+            return LGEffectResolution(succeeded: false, message: error.localizedDescription)
         }
     }
 

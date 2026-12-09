@@ -211,6 +211,8 @@ let decorate ?actor ?on_comment_reference db =
           | _ -> fields in
       `Assoc (("discussionKind", `String (discussion_kind db eid))
         :: ("isTask", `Bool (Read.entity_is_instance_of db eid "logseq.class/Task"))
+        :: ("appleReminder", (match Task_reminders.apple_state db uuid with
+          | `Linked _ -> `String "linked" | `Removed -> `String "removed" | `Unlinked -> `Null))
         :: ("isEmbed", `Bool embedded) :: ("taskDates", task_dates uuid eid) :: (match list_marker eid with Some (n, marker) -> ["listNumber", `Int n; "listMarker", `String marker] | None -> [])
          @ discussion body @ fields)
     | _ -> encoded in

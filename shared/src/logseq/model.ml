@@ -116,6 +116,7 @@ type settings_projection =
   ; system_language : string option
   ; spell_check : bool
   ; auto_correction : bool
+  ; automatic_task_reminders : bool
   ; sidebar_tabs : string list
   ; base_url : string
   ; version : string
@@ -344,6 +345,7 @@ type composer_submission =
 
 type logseq_effect =
   | PresentAccountProfileEffect of int
+  | PresentAppleRemindersEffect of int * string option
   | PushPreferenceEffect of int * push_preferences
   | CollaborationEffect of int * string
   | PdfAnnotationEffect of int * string
@@ -498,6 +500,7 @@ type logseq_model =
   ; community_links : settings_community_link list
   ; spell_check : bool
   ; auto_correction : bool
+  ; automatic_task_reminders : bool
   ; base_url : string
   ; base_url_draft : string
   ; version : string
@@ -751,6 +754,7 @@ type logseq_action =
   | ChooseJournalTitleFormat of string
   | ToggleSpellCheck of bool
   | ToggleAutoCorrection of bool
+  | ToggleAutomaticTaskReminders of bool
   | ChangeBaseURL of string
   | ApplySettings
   | ExportGraphDatabase
@@ -764,6 +768,7 @@ type logseq_action =
   | RefreshRuntimeLog
   | CopyRuntimeLog
   | OpenAccountProfile
+  | OpenAppleReminders of string option
   | RequestSignOut
   | CancelSignOut
   | SignOut
@@ -932,6 +937,7 @@ let initial () =
     community_links = settings_community_links ();
     spell_check = true;
     auto_correction = true;
+    automatic_task_reminders = false;
     base_url = "https://api.logseq.io";
     base_url_draft = "https://api.logseq.io";
     version = "Development";
@@ -1055,7 +1061,8 @@ let effect_id eff =
   | PersistComposerDraftEffect (id, _) -> id
   | PersistUISessionEffect (id, _) -> id
   | PresentJournalCalendarEffect id -> id
-  | PresentAttachmentEffect (id, _) -> id
+  | PresentAttachmentEffect (id, _)
+  | PresentAppleRemindersEffect (id, _) -> id
   | PresentAssetEffect (id, _, _, _) -> id
   | PresentPageShareEffect (id, _, _) -> id
   | SetPageFavoriteEffect (id, _, _) -> id
@@ -1640,6 +1647,7 @@ let current_settings (current : logseq_model) =
     system_language = Some current.system_language;
     spell_check = current.spell_check;
     auto_correction = current.auto_correction;
+    automatic_task_reminders = current.automatic_task_reminders;
     (* Preserve the legacy preference field for native settings round trips. *)
     sidebar_tabs = [ "journals"; "graphs"; "flashcards" ];
     base_url = String.trim current.base_url;
@@ -1753,7 +1761,8 @@ let open_task_date_editor current targets editing field =
   match current.selected_graph_id, targets with
   | Some graph, owner :: _ ->
     let key = "task-dates." ^ string_of_int current.next_effect_id in
-    let payload = Yojson.Basic.to_string (`Assoc ["key", `String key; "mode", `String "taskDates";
+    let mode = if field = "reminder" then "taskReminder" else "taskDates" in
+    let payload = Yojson.Basic.to_string (`Assoc ["key", `String key; "mode", `String mode;
       "graphId", `String graph; "ownerUuid", `String owner; "attr", `String "logseq.property/scheduled";
       "targets", `List (List.map (fun uuid -> `String uuid) targets)]) in
     let editor = {task_date_key = key; task_date_graph = graph; task_date_targets = targets;
@@ -2465,7 +2474,8 @@ let rec update (current : logseq_model) action =
     let editing = match current.outliner_editing with
       | Some editing when editing.editing_uuid = uuid -> Some uuid
       | _ -> None in
-    if field = "scheduled" || field = "deadline" then open_task_date_editor current [uuid] editing field
+    if field = "scheduled" || field = "deadline" || (field = "reminder" && current.destination = TasksDestination)
+    then open_task_date_editor current [uuid] editing field
     else current
   | ToggleJournalTaskSection group when not (task_group_toggle_allowed current group) -> current
   | ToggleJournalTaskSection section ->
@@ -3646,6 +3656,7 @@ let rec update (current : logseq_model) action =
       system_language = Option.value ~default:current.system_language settings.system_language;
       spell_check = settings.spell_check;
       auto_correction = settings.auto_correction;
+      automatic_task_reminders = settings.automatic_task_reminders;
       base_url = settings.base_url;
       base_url_draft = settings.base_url;
       version = settings.version;
@@ -3789,6 +3800,8 @@ let rec update (current : logseq_model) action =
      | _ -> current)
   | ToggleSpellCheck enabled ->
     persist_settings_change current { current with spell_check = enabled }
+  | ToggleAutomaticTaskReminders enabled ->
+    persist_settings_change current { current with automatic_task_reminders = enabled }
   | ToggleAutoCorrection enabled ->
     persist_settings_change current
       { current with auto_correction = enabled }
@@ -3893,6 +3906,8 @@ let rec update (current : logseq_model) action =
         | _ -> current.runtime_log_records))
   | OpenAccountProfile ->
     enqueue_effect {current with settings_open = false} (PresentAccountProfileEffect current.next_effect_id)
+  | OpenAppleReminders task ->
+    enqueue_effect {current with settings_open = false} (PresentAppleRemindersEffect (current.next_effect_id, task))
   | RequestSignOut ->
     { current with pending_sign_out = true; settings_open = false }
   | CancelSignOut ->

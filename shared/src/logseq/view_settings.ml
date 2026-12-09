@@ -348,6 +348,17 @@ let settings_toggle_spell_check send enabled =
 let settings_toggle_auto_correction send enabled =
   ignore (send (Model.ToggleAutoCorrection enabled))
 
+let settings_task_reminders_control context model_source send =
+  let checked_signal = Signal.map (fun (current : Model.logseq_model) ->
+    current.automatic_task_reminders) model_source in
+  let accessibility_identifier = "switch.settings.automatic-task-reminders" in
+  let on_toggle enabled = ignore (send (Model.ToggleAutomaticTaskReminders enabled)) in
+  let text = View_base.tr (Signal.sample model_source) "Automatic task reminders" in
+  if Lui_ui.host context = KotlinHost then
+    switch_ ~min_height:56 ~checked_signal ~accessibility_identifier ~on_toggle ~text []
+  else
+    with_native_control_tint "switch" (toggle ~checked_signal ~accessibility_identifier ~on_toggle ~text [])
+
 let android_settings_group ?gap ?padding ?padding_horizontal ?style_class ?accessibility_identifier children =
   column ?gap ?padding ?padding_horizontal ?style_class ?accessibility_identifier
     ~cross:`stretch ~background:"settings-group" ~corner_radius:24 children
@@ -552,7 +563,8 @@ let settings_kotlin_screen (context : Lui_ui.ui_context) model_source
             ~accessibility_identifier:"label.settings.push"
             ~value:(View_base.tr (Signal.sample model_source) "System notifications") [];
           android_settings_group ~padding_horizontal:16
-            (settings_push_controls context model_source send);
+            (settings_task_reminders_control context model_source send ::
+             settings_push_controls context model_source send);
         ];
       column ~gap:8 ~cross:`stretch
         [
@@ -690,6 +702,11 @@ let settings_form_screen (context : Lui_ui.ui_context) model_source send
         ~text:(View_base.tr (Signal.sample model_source) "Auto-correction") []);
       heading ~value:(View_base.tr (Signal.sample model_source) "System notifications") ~foreground:"muted-foreground"
         ~accessibility_identifier:"label.settings.push" [];
+      settings_task_reminders_control context model_source send;
+      if_ ~test:(Signal.map (fun (current : Model.logseq_model) -> current.selected_graph_id <> None) model_source)
+        (list_item ~accessibility_identifier:"button.settings.apple-reminders"
+          ~on_press:(press send (Model.OpenAppleReminders None))
+          ~text:(View_base.tr (Signal.sample model_source) "Apple Reminders") []);
     ] @ settings_push_controls context model_source send @ [
       heading ~value:(View_base.tr (Signal.sample model_source) "Sync server") ~foreground:"muted-foreground"
         ~accessibility_identifier:"label.settings.sync-server" [];

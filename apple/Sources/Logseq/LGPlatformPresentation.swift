@@ -95,6 +95,7 @@ public final class LGPlatformPresentationCoordinator {
     #if os(iOS)
     private static var videoFailureObservationKey: UInt8 = 0
     private(set) var taskDateSheet: LGTaskDateSheetRequest?
+    var appleRemindersRequest: AppleRemindersRequest?
     var shortcutCameraGraph: LogseqJournalShortcutCapture.Graph?
 
     func presentTaskDateSheet(_ request: LGTaskDateSheetRequest) {

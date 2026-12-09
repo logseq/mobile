@@ -51,6 +51,9 @@ let sync_cursor (host : mobile_graph) =
 let projected_db (host : mobile_graph) =
   Option.map (fun opened -> Runtime.db opened.read_runtime) !(host.current)
 
+let authoritative_db (host : mobile_graph) =
+  Option.map (fun opened -> Ds.conn_db opened.conn) !(host.current)
+
 let blocks (host : mobile_graph) =
   match !(host.current) with
   | Some opened -> Some (Runtime.blocks opened.read_runtime)
