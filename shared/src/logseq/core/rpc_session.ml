@@ -2986,7 +2986,7 @@ let rec dispatch session action payload =
            match editing_cursor session with
            | Error (code, message) -> Rpc.failure code message
            | Ok cursor ->
-             let intent = Journal_task_dates.mutation db input in
+             let intent = Journal_task_dates.mutation db ~now:(now_ms ()) input in
              let flush = match Json.Util.member "editingUuid" input, (state session).outliner_state.editing with
                | `Null, _ -> Ok ()
                | `String uuid, Some editing when editing.uuid = uuid ->

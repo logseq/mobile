@@ -503,7 +503,7 @@ let reschedule_on_day day current =
     if valid_date stamp then Some stamp else invalid_arg "Choose a valid date and time"
   end
 
-let mutation db input =
+let mutation db ~now input =
   let expected = Json.Util.to_list (member "targets" input) in
   let targets = targets db (List.map (member "uuid") expected) in
   if targets = [] then invalid_arg "Select a block";
@@ -526,7 +526,7 @@ let mutation db input =
         let value = Option.map (fun value -> Pending_ops.Int_value value) in
         Some {Pending_ops.attr; expected = value current; value = value next}) edits
       @ Task_recurrence.repeat_changes db eid expected input in
-    if changes = [] then None else Some (Pending_ops.Set_properties {uuid; updated_at = None; changes})) targets expected
+    if changes = [] then None else Some (Pending_ops.Set_properties {uuid; updated_at = Some now; changes})) targets expected
     |> List.filter_map Fun.id in
   match writes with
   | [] -> None
