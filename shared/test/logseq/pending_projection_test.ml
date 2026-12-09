@@ -1288,6 +1288,31 @@ let apple_reminder_edits_sync_schedule_deadline_and_priority () =
   check_eq (Json.Util.member "priority" cleared) `Null;
   check_eq (Json.Util.member "deadline" cleared) (`Int due)
 
+let canceled_tasks_stop_local_reminders_without_becoming_done () =
+  let time = 1_797_000_060_000 in
+  let build db status = with_tx db [add 10 Task_recurrence.status_attr (Ds.Ref status)] in
+  let db = with_tx (built_in_tag_db ())
+    [add 110 "db/ident" (Ds.Keyword Task_recurrence.canceled_ident)] in
+  let active = build db 104 in
+  let active = match Task_reminders.set_manual active ~uuid:"block" ~now:100 (Some time) with
+    | Ok write -> apply_intent active write
+    | Error message -> fail message in
+  check_eq (List.length (Task_reminders.reminders active)) 1;
+  let canceled = build active 110 in
+  let current = Apple_reminders.snapshot_task canceled "block" in
+  check_eq (Json.Util.member "canceled" current) (`Bool true);
+  check_eq (Json.Util.member "completed" current) (`Bool false);
+  check_eq (Task_reminders.reminders canceled) [];
+  let apple_completion_rejected = try
+    ignore (Apple_reminders.task_edits canceled ~uuid:"block" ~now:100 ~new_uuid:(fun () -> "unused")
+      ~current ["completed", `Bool true]);
+    false
+  with Invalid_argument _ -> true in
+  check apple_completion_rejected;
+  let reopened = build canceled 104 in
+  check_eq (List.length (Task_reminders.reminders reopened)) 1;
+  check_eq (Json.Util.member "canceled" (Apple_reminders.snapshot_task reopened "block")) (`Bool false)
+
 let task_properties_follow_master_tag_and_clear_semantics () =
   let status = "logseq.property/status" in
   let db = with_tx (built_in_tag_db ())
@@ -1564,6 +1589,7 @@ let cases =
       task_properties_follow_master_tag_and_clear_semantics;
     case "manual reminders use the scheduled date" manual_reminders_use_scheduled;
     case "Apple reminder edits sync schedule, deadline, and priority" apple_reminder_edits_sync_schedule_deadline_and_priority;
+    case "canceled tasks stop local reminders without becoming Done" canceled_tasks_stop_local_reminders_without_becoming_done;
     case "built-in tags initialize behavior and render through cache"
       built_in_tags_initialize_behavior_and_render_through_cache;
     case "inline built-in tags initialize behavior" inline_built_in_tags_initialize_behavior;

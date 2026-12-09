@@ -60,7 +60,7 @@ let open_task db eid =
   is_task db eid && not (Read.recycled db eid)
   && Read.value db eid "logseq.property/deleted-at" = None &&
   match task_status db eid with
-  | Some ("logseq.property/status.done" | "logseq.property/status.canceled") -> false
+  | Some status when status = Task_recurrence.done_ident || status = Task_recurrence.canceled_ident -> false
   | _ -> true
 
 let page_id db eid =

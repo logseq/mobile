@@ -181,7 +181,10 @@ import OSLog
             let marker = Self.marker(graph: graph.graphID, task: entry.uuid)
             let local = link.identifier.flatMap { byID[$0] } ?? []
             let external = link.externalIdentifier.flatMap { byExternalID[$0] } ?? []
-            let marked = (byURL[marker] ?? []).filter { !$0.isCompleted || !link.appleRecurring }
+            let markerItems = byURL[marker] ?? []
+            // A repeated item can leave completed occurrences with the same marker.
+            let marked = link.appleRecurring && (link.suspendedRecurrence == nil || !local.isEmpty || !external.isEmpty)
+                ? markerItems.filter { !$0.isCompleted } : markerItems
             let matches = Dictionary(grouping: local + external + marked, by: \.calendarItemIdentifier)
                 .values.compactMap(\.first)
             for item in matches { claimed.insert(item.calendarItemIdentifier) }
@@ -191,7 +194,7 @@ import OSLog
             }
             guard link.state != .removed && link.state != .detached else { continue }
             if let item = matches.first, let task = entry.task,
-               task.recurring && item.hasRecurrenceRules {
+               !task.canceled && task.recurring && item.hasRecurrenceRules {
                 conflicts.insert(entry.uuid)
             }
             if try await update(graph, snapshot: snapshot, entry: entry, link: link, item: matches.first, list: list) {
@@ -253,6 +256,9 @@ import OSLog
         } else if let task = entry.task {
             if link.state == .deleting {
                 link.state = .linked
+            } else if let item, task.canceled || link.suspendedRecurrence != nil {
+                if link.state == .exporting { link = Self.baseline(link, task: task, item: item) }
+                try await syncCancellation(graph, snapshot: snapshot, entry: entry, link: &link, item: item, canceled: task.canceled)
             } else if let item {
                 let edits = try await merge(graph, snapshot: snapshot, entry: entry, task: task, link: &link, item: item)
                 if link != original || !edits.isEmpty {
@@ -260,6 +266,7 @@ import OSLog
                     return true
                 }
             } else if link.state == .exporting {
+                guard !task.canceled else { return false }
                 _ = try await verifiedEntry(graph, snapshot: snapshot, entry: entry)
                 let created = EKReminder(eventStore: store)
                 created.calendar = list
@@ -279,6 +286,45 @@ import OSLog
         guard link != original else { return false }
         try await graph.change(uuid, snapshot: snapshot, entry: entry, to: link)
         return true
+    }
+
+    private func syncCancellation(
+        _ graph: Graph, snapshot: Graph.Snapshot, entry: Graph.Entry,
+        link: inout Link, item: EKReminder, canceled: Bool
+    ) async throws {
+        let rules = (item.recurrenceRules ?? []).map(AppleReminderRecurrence.init)
+        if canceled, link.suspendedRecurrence == nil || (!rules.isEmpty && rules != link.suspendedRecurrence) {
+            // Persist a verified restoration of the rule before removing it from EventKit.
+            for rule in rules { _ = try rule.eventKitRule() }
+            link.suspendedRecurrence = rules
+            link.completing = false
+            return
+        }
+        let desiredRules = canceled ? [] : link.suspendedRecurrence ?? []
+        if item.isCompleted != canceled || rules != desiredRules {
+            let id = item.calendarItemIdentifier
+            let calendar = item.calendar.calendarIdentifier
+            let modified = item.lastModifiedDate
+            _ = try await verifiedEntry(graph, snapshot: snapshot, entry: entry)
+            guard let current = store.calendarItem(withIdentifier: id) as? EKReminder,
+                  current.calendar.calendarIdentifier == calendar, current.lastModifiedDate == modified,
+                  (current.recurrenceRules ?? []).map(AppleReminderRecurrence.init) == rules
+            else { throw Graph.Unavailable() }
+            if !canceled, current.isCompleted { current.isCompleted = false }
+            if rules != desiredRules {
+                current.recurrenceRules = desiredRules.isEmpty ? nil : try desiredRules.map { try $0.eventKitRule() }
+            }
+            if canceled, !current.isCompleted { current.isCompleted = true }
+            try store.save(current, commit: true)
+        }
+        link.identifier = item.calendarItemIdentifier
+        link.externalIdentifier = item.calendarItemExternalIdentifier
+        link.suspendedRecurrence = canceled ? link.suspendedRecurrence ?? [] : nil
+        link.appleRecurring = canceled ? link.suspendedRecurrence?.isEmpty == false : !desiredRules.isEmpty
+        link.completing = false
+        link.appleCompleted = canceled
+        // On reopening, the normal merge can handle a subsequent Done action.
+        link.localCompleted = false
     }
 
     private func merge(

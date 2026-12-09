@@ -63,6 +63,9 @@ user.
   Apple completion to the task's Done action and preserve Logseq's active status values during
   unrelated syncs. Preserve Apple-specific fields outside the mapping, such as notes
   and location alerts.
+- When a Logseq task is canceled, stop its linked Apple reminder and keep the Logseq status
+  Canceled. Suspend the Apple repeat rule before closing the reminder so no new occurrence is
+  created. Restore the rule when the task is reopened in Logseq.
 - Reconcile against the last synced values. Merge independent field edits. When both the Logseq
   task and its Apple reminder have changed the same bidirectional field since the last sync,
   the most recent edit wins. Exact timestamp ties favor Logseq. Compare source edit times, and leave

@@ -17,6 +17,7 @@ let date db eid attr =
   | _ -> None
 
 let done_ident = "logseq.property/status.done"
+let canceled_ident = "logseq.property/status.canceled"
 let todo_ident = "logseq.property/status.todo"
 let repeat_attr name = "logseq.property.repeat/" ^ name
 

@@ -56,6 +56,8 @@ import LogseqModel
         var appleCompleted: Bool?
         var appleRecurring = false
         var completing = false
+        // A present, empty array records a canceled reminder with no repeat rule.
+        var suspendedRecurrence: [AppleReminderRecurrence]?
     }
 
     enum Priority: String, Codable {
@@ -92,6 +94,7 @@ import LogseqModel
         let priority: Priority?
         let customPriority: Bool
         let completed: Bool
+        let canceled: Bool
         let recurring: Bool
         let editedAt: Int64?
 
@@ -122,7 +125,8 @@ import LogseqModel
                 "dateOnly": dateOnly, "scheduled": scheduled as Any? ?? NSNull(),
                 "scheduledDay": scheduledDay as Any? ?? NSNull(), "scheduledDateOnly": scheduledDateOnly,
                 "priority": priority?.rawValue as Any? ?? NSNull(), "customPriority": customPriority,
-                "completed": completed, "recurring": recurring, "editedAt": editedAt as Any? ?? NSNull(),
+                "completed": completed, "canceled": canceled, "recurring": recurring,
+                "editedAt": editedAt as Any? ?? NSNull(),
             ]
         }
     }

@@ -447,6 +447,10 @@ let extension_registry () =
   Lui_extension.register_component registry (table_viewport_schema ());
   Lui_extension.register_component registry (property_date_schema ());
   Lui_extension.register_component registry (task_date_sheet_schema ());
+  Lui_extension.register_component registry (let open Lui_protocol in let open Lui_extension in
+    component "composer-reference-button" [profile IOS SwiftUIHost] false []
+      [property "label" StringScalar true None]
+      [event "insert" [event_field "text" StringScalar true; event_field "caret-utf16-offset" IntScalar true]]);
   Lui_extension.register_component registry
     (Lui_extension.component "native-reaction-picker" [Lui_protocol.profile Lui_protocol.IOS Lui_protocol.SwiftUIHost]
       true [] [] [Lui_extension.event "dismiss" []]);

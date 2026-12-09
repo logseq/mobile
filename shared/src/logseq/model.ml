@@ -658,6 +658,7 @@ type logseq_action =
   | CloseComposerTaskDate
   | SetComposerTaskDate of string * int option
   | OpenComposerReference
+  | InsertComposerReference of string * int
   | SearchComposerReference of string
   | ChooseComposerReference of string
   | DismissComposerReference
@@ -2164,8 +2165,10 @@ let composer_edit_caret previous next =
   let caret = char_boundary (next_length - common_suffix 0) in
   prefix, Outliner_state.utf16_length (String.sub next 0 caret)
 
-let composer_reference_request active previous draft =
-  let edit_start, caret = composer_edit_caret previous draft in
+let composer_reference_request ?inserted_caret active previous draft =
+  let edit_start, caret = match inserted_caret with
+    | Some caret -> 0, caret
+    | None -> composer_edit_caret previous draft in
   match Outliner_state.autocomplete_for draft caret with
   | Some { Outliner_state.kind = Node; query } ->
     let caret_byte = Outliner_state.byte_index_of_utf16 draft caret in
@@ -2895,9 +2898,11 @@ let rec update (current : logseq_model) action =
        reads true while the field is unfocused *)
     { current with composer_autofocus = not current.composer_autofocus }
   | ApplyComposerDraft draft -> { current with composer_draft = draft }
-  | ChangeComposerDraft draft ->
+  | ChangeComposerDraft draft when draft = current.composer_draft -> current
+  | ChangeComposerDraft draft | InsertComposerReference (draft, _) ->
     let active = Option.bind current.composer_reference_caret (fun _ -> current.composer_reference_query) in
-    let request = composer_reference_request active
+    let inserted_caret = match action with InsertComposerReference (_, caret) -> Some caret | _ -> None in
+    let request = composer_reference_request ?inserted_caret active
       current.composer_draft draft in
     let query = Option.map fst request in
     let updated =

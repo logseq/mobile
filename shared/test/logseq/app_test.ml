@@ -4835,7 +4835,7 @@ let composer_matches_the_main_branch_expand_draft_and_send_contract () =
   let tag, reference = List.nth control_children 2, List.nth control_children 3 in
   check ~msg:"the page reference is directly after Tag in Capture"
     (descendant_with_identifier renderer tag "button.composer.tags" <> -1
-     && descendant_with_identifier renderer reference "button.composer.pageReference" <> -1);
+     && List.mem (extension_node application "composer-reference-button") (children renderer reference));
   check_eq ~msg:"the composer spacer remains directly testable"
     (property_string renderer control_spacer
        Lui_protocol.AccessibilityIdentifier)
@@ -5566,6 +5566,32 @@ let kotlin_composer_preserves_the_capture_contract () =
   send application (Model.ChooseComposerReference "project");
   check_eq ~msg:"appending a reference preserves the closing code fence"
     (App.model application).composer_draft "```ocaml\nlet n = 1\n``` \n[[project]]"
+
+let ios_composer_reference_button_completes_in_place () =
+  let application = App.create (ios_backend ()) in
+  start application;
+  send application (Model.ApplyCoreSnapshot
+    {(empty_core_projection ()) with selected_graph_id = Some "work"; graph_name = Some "Work"});
+  send application Model.ExpandComposer;
+  send application (Model.ChangeComposerDraft "🙂 before after");
+  flush application;
+  let control = extension_node application "composer-reference-button" in
+  let draft = "🙂 before [[]]after" in
+  let caret = Outliner_state.utf16_length "🙂 before [[" in
+  dispatch application (Lui_protocol.ExtensionEvent (control, "composer-reference-button", "insert",
+    Lui_protocol.String_map.of_list ["text", Lui_protocol.StringValue draft;
+      "caret-utf16-offset", Lui_protocol.IntValue caret]));
+  flush application;
+  check_eq (App.model application).composer_draft draft;
+  check_eq (App.model application).composer_reference_caret (Some caret);
+  check_eq (App.model application).composer_reference_query (Some "");
+  send application (Model.ChangeComposerDraft draft);
+  check_eq ~msg:"A duplicate native draft echo keeps the inserted caret"
+    (App.model application).composer_reference_caret (Some caret);
+  send application (Model.ChangeComposerDraft "🙂 before [[Pro]]after");
+  check_eq (App.model application).composer_reference_query (Some "Pro");
+  send application (Model.ChooseComposerReference "project");
+  check_eq (App.model application).composer_draft "🙂 before [[project]]after"
 
 let kotlin_sidebar_uses_compact_material_drawer_metrics () =
   let application = App.create (kotlin_backend ()) in
@@ -11973,6 +11999,7 @@ let cases =
     case "composer-focus-targets-do-not-wrap-native-menu-controls" composer_focus_targets_do_not_wrap_native_menu_controls;
     case "kotlin-journal-calendar-uses-native-presentation" kotlin_journal_calendar_uses_the_shared_native_presentation_effect;
     case "kotlin-composer-preserves-the-capture-contract" kotlin_composer_preserves_the_capture_contract;
+    case "ios-composer-reference-button-completes-in-place" ios_composer_reference_button_completes_in_place;
     case "kotlin-sidebar-uses-compact-material-drawer-metrics" kotlin_sidebar_uses_compact_material_drawer_metrics;
     case "composer-attachment-selection-is-owned-by-lg" composer_attachment_selection_is_owned_by_lg;
     case "composer-camera-preserves-draft" composer_camera_preserves_draft;

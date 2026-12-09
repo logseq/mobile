@@ -191,6 +191,19 @@ let composer_reference_button context model_source send =
   if Lui_ui.host context = KotlinHost then
     icon_button ~icon:(`app "toolbar-page-reference") ~variant:`ghost ~size:`icon
       ~width:48 ~height:48 ~foreground ~label ~accessibility_identifier ~on_press []
+  else if uses_ios_composer_controls context then
+    custom (fun context parent ->
+      let node = Lui_ui.extension context "composer-reference-button" in
+      attach context parent node;
+      Lui_ui.extension_property context node "label" (StringValue label);
+      Lui_ui.on_event context node (function
+        | ExtensionEvent (_, _, "insert", values) ->
+          (match Lui_protocol.String_map.find_opt "text" values,
+                 Lui_protocol.String_map.find_opt "caret-utf16-offset" values with
+           | Some (StringValue draft), Some (IntValue caret) -> ignore (send (Model.InsertComposerReference (draft, caret)))
+           | _ -> ())
+        | _ -> ());
+      node)
   else
     button ~text:"[[]]" ~variant:`ghost ~width:32 ~height:44 ~padding_horizontal:0
       ~foreground ~label ~accessibility_identifier ~on_press []

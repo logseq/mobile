@@ -78,6 +78,7 @@ let snapshot_task db uuid =
       || Read.value db eid "logseq.property/heading" <> None in
     let title = match Json.Util.member "displayTitle" (Node_presentation.preview db eid) with
       | `String title -> title | _ -> raw_title in
+    let status = Task_reminders.task_status db eid in
     `Assoc [
       "rawTitle", `String raw_title;
       "title", `String title;
@@ -90,7 +91,8 @@ let snapshot_task db uuid =
       "scheduledDateOnly", `Bool (date_only db Task_recurrence.scheduled);
       "priority", json_string (priority db eid);
       "customPriority", `Bool (custom_priority db eid);
-      "completed", `Bool (Task_reminders.task_status db eid = Some Task_recurrence.done_ident);
+      "completed", `Bool (status = Some Task_recurrence.done_ident);
+      "canceled", `Bool (status = Some Task_recurrence.canceled_ident);
       "recurring", `Bool (Task_reminders.repeat_metadata_present db eid);
       "editedAt", json_int (Read.int_value (Read.value db eid "block/updated-at"));
     ]
@@ -140,6 +142,7 @@ let task_edits db ~uuid ~now ~new_uuid ~current changes =
     | _ -> invalid_arg "The Logseq title is protected" in
   let completion = match List.assoc_opt "completed" changes with
     | None -> []
+    | Some _ when member "canceled" current = `Bool true -> invalid_arg "The Logseq task is canceled"
     | Some (`Bool completed) ->
       let expected = Task_recurrence.stored_property db eid Task_recurrence.status_attr in
       let value = Some (Ops.Ref_ident (if completed then Task_recurrence.done_ident else Task_recurrence.todo_ident)) in
