@@ -33,8 +33,12 @@ appId: com.logseq.logseq
     text: 'Follow up on \[\[E2E Outliner Tag\]\]'
 - tapOn:
     id: "button.send"
-- hideKeyboard
-- pressKey: BACK
+- extendedWaitUntil:
+    visible: "Added to today"
+    timeout: 10000
+- tapOn:
+    id: "surface.composer.dismiss"
+- takeScreenshot: "android-node-reference-journal"
 - extendedWaitUntil:
     visible: ".*E2E Outliner Fixture.*"
     timeout: 30000
@@ -58,8 +62,12 @@ appId: com.logseq.logseq
     index: 0
 - assertNotVisible:
     id: "toolbar.outliner.autocomplete"
+- assertVisible:
+    id: "field.outliner.block.*"
+    text: '.*\[\[E2E Outliner Tag\]\].*'
 - tapOn:
     id: "button.outliner.editor.hideKeyboard"
 - assertVisible: ".*E2E Outliner Fixture.*"
 - waitForAnimationToEnd
 - stopRecording
+- assertVisible: ".*Follow up on.*"
