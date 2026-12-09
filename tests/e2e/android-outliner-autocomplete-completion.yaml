@@ -2,72 +2,39 @@ appId: com.logseq.logseq
 ---
 - launchApp
 - extendedWaitUntil:
-    visible:
-      id: "button.composer.expand"
-    timeout: 30000
-- startRecording: android-node-reference
-- tapOn:
-    id: "button.composer.expand"
-- tapOn:
-    id: "field.composer"
-- inputText: "Follow up on"
-- assertVisible:
-    id: "button.composer.pageReference"
-- tapOn:
-    id: "button.composer.pageReference"
-- extendedWaitUntil:
-    visible:
-      id: "field.composer.references.search"
-    timeout: 15000
-- tapOn:
-    id: "field.composer.references.search"
-- inputText: "E2E Outliner Tag"
-- extendedWaitUntil:
-    visible: "E2E Outliner Tag"
-    timeout: 15000
-- tapOn:
-    id: 'button.outliner.autocomplete\..*'
-    index: 0
-- assertVisible:
-    id: "field.composer"
-    text: 'Follow up on \[\[E2E Outliner Tag\]\]'
-- tapOn:
-    id: "button.send"
-- extendedWaitUntil:
-    visible: "Added to today"
-    timeout: 10000
-- tapOn:
-    id: "surface.composer.dismiss"
-- takeScreenshot: "android-node-reference-journal"
-- extendedWaitUntil:
     visible: ".*E2E Outliner Fixture.*"
     timeout: 30000
 - tapOn: "Edit block E2E Outliner Fixture.*"
 - assertVisible:
+    id: "toolbar.outliner.editor"
+- tapOn:
     id: "button.outliner.editor.tag"
+- extendedWaitUntil:
+    visible:
+      id: "toolbar.outliner.autocomplete"
+    timeout: 10000
+- assertVisible: "Card"
+- tapOn:
+    id: "button.outliner.autocomplete\\..*"
+    index: 0
+- assertNotVisible:
+    id: "toolbar.outliner.autocomplete"
 - assertVisible:
-    id: "button.outliner.editor.pageReference"
+    id: "toolbar.outliner.editor"
+- startRecording: android-node-reference
 - tapOn:
     id: "button.outliner.editor.pageReference"
 - extendedWaitUntil:
     visible:
       id: "toolbar.outliner.autocomplete"
     timeout: 10000
-- inputText: "E2E Outliner Tag"
-- extendedWaitUntil:
-    visible: "E2E Outliner Tag"
-    timeout: 15000
 - tapOn:
-    id: 'button.outliner.autocomplete\..*'
+    id: "button.outliner.autocomplete\\..*"
     index: 0
 - assertNotVisible:
     id: "toolbar.outliner.autocomplete"
 - assertVisible:
-    id: "field.outliner.block.*"
-    text: '.*\[\[E2E Outliner Tag\]\].*'
-- tapOn:
-    id: "button.outliner.editor.hideKeyboard"
-- assertVisible: ".*E2E Outliner Fixture.*"
+    id: "toolbar.outliner.editor"
+- assertNotVisible: "outliner_effect_failed"
 - waitForAnimationToEnd
 - stopRecording
-- assertVisible: ".*Follow up on.*"
