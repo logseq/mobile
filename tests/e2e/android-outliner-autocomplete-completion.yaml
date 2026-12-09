@@ -2,10 +2,10 @@ appId: com.logseq.logseq
 ---
 - launchApp
 - extendedWaitUntil:
-    visible: ".*E2E Outliner Fixture.*"
+    visible: "Android E2E capture"
     timeout: 30000
 - startRecording: android-node-reference
-- tapOn: "E2E Outliner Fixture"
+- tapOn: "Android E2E capture"
 - assertVisible:
     id: "toolbar.outliner.editor"
 - assertVisible:
@@ -18,9 +18,10 @@ appId: com.logseq.logseq
     visible:
       id: "toolbar.outliner.autocomplete"
     timeout: 10000
-- inputText: "E2E Outliner Tag"
+- inputText: "Dec 9"
 - extendedWaitUntil:
-    visible: "E2E Outliner Tag"
+    visible:
+      id: "button.outliner.autocomplete\\..*"
     timeout: 15000
 - tapOn:
     id: "button.outliner.autocomplete\\..*"
@@ -31,8 +32,9 @@ appId: com.logseq.logseq
     id: "toolbar.outliner.editor"
 - assertVisible:
     id: "field.outliner.block.*"
-    text: '.*\[\[E2E Outliner Tag\]\].*'
+    text: '.*\[\[Dec.*2026\]\].*'
 - assertNotVisible: "outliner_effect_failed"
+- assertNotVisible: "Error"
 - takeScreenshot: "android-editor-page-reference-result"
 - waitForAnimationToEnd
 - stopRecording
