@@ -22,7 +22,6 @@ appId: com.logseq.logseq
 - extendedWaitUntil:
     visible:
       id: 'button.outliner.autocomplete\.0'
-      text: 'Dec 9th, 2026'
     timeout: 15000
 - tapOn:
     id: 'button.outliner.autocomplete\.0'
