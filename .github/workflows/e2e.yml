@@ -2,7 +2,7 @@ name: E2E
 
 on:
   push:
-    branches: [main]
+    branches: [main, devin/1796802427-mobile-android-recording]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -40,7 +40,7 @@ jobs:
 
   ios-e2e:
     name: iOS e2e
-    if: github.event_name != 'schedule' && (inputs.ios_module == '' || inputs.ios_module == 'smoke')
+    if: github.event_name != 'schedule' && github.ref_name != 'devin/1796802427-mobile-android-recording' && (inputs.ios_module == '' || inputs.ios_module == 'smoke')
     needs: duniverse
     runs-on: macos-15
     timeout-minutes: 15
@@ -503,6 +503,18 @@ jobs:
             export DUNE="$(command -v dune)"
             ./android/gradlew -p android :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.logseq.logseq.AndroidTaskDateSheetTest || { adb logcat -d -s TestRunner AndroidRuntime; find android/app/build/outputs/androidTest-results -name '*.xml' -exec cat {} +; exit 1; }
             ./scripts/test-android-e2e.sh "$ANDROID_MODULE"
+            LOGSEQ_ANDROID_E2E_SKIP_BUILD=1 LOGSEQ_ANDROID_E2E_SKIP_INSTALL=1 ./scripts/test-android-e2e.sh autocomplete
+
+      - name: Upload Android reference recording
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-reference-recording
+          path: |
+            ~/.maestro/tests/**/android-node-reference.mp4
+            **/android-node-reference.mp4
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Upload Maestro debug artifacts
         if: failure()
