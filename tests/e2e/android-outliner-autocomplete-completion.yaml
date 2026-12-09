@@ -21,11 +21,11 @@ appId: com.logseq.logseq
 - inputText: "Dec 9"
 - extendedWaitUntil:
     visible:
-      id: "button.outliner.autocomplete\\..*"
+      id: 'button.outliner.autocomplete\.0'
+      text: 'Dec 9th, 2026'
     timeout: 15000
 - tapOn:
-    id: "button.outliner.autocomplete\\..*"
-    index: 0
+    id: 'button.outliner.autocomplete\.0'
 - assertNotVisible:
     id: "toolbar.outliner.autocomplete"
 - assertVisible:
