@@ -1055,26 +1055,27 @@ let page_has_children tree parent =
     Hashtbl.replace tree.child_presence parent present;
     present
 
+let ordered_block_ids db ids =
+  let children = List.map (fun eid ->
+    (eid, string_value (value db eid "block/order"),
+     lazy (Option.value ~default:0 (int_value (value db eid "block/created-at"))),
+     lazy (Option.value ~default:"" (uuid_for_eid db eid)))) ids in
+  let compare_child (_, left, left_time, left_uuid) (_, right, right_time, right_uuid) =
+    match left, right with
+    | Some a, Some b when a <> b -> String.compare a b
+    | Some _, None -> -1
+    | None, Some _ -> 1
+    | _ ->
+      let order = Int.compare (Lazy.force left_time) (Lazy.force right_time) in
+      if order <> 0 then order
+      else String.compare (Lazy.force left_uuid) (Lazy.force right_uuid) in
+  List.sort compare_child children |> List.map (fun (eid, _, _, _) -> eid)
+
 let ordered_page_children tree parent =
   match Hashtbl.find_opt tree.child_orders parent with
   | Some ids -> ids
   | None ->
-    let db = tree.tree_db in
-    let children = page_child_ids tree parent |> List.of_seq
-      |> List.map (fun eid ->
-        (eid, string_value (value db eid "block/order"),
-         lazy (Option.value ~default:0 (int_value (value db eid "block/created-at"))),
-         lazy (Option.value ~default:"" (uuid_for_eid db eid)))) in
-    let compare_child (_, left, left_time, left_uuid) (_, right, right_time, right_uuid) =
-      match left, right with
-      | Some a, Some b when a <> b -> String.compare a b
-      | Some _, None -> -1
-      | None, Some _ -> 1
-      | _ ->
-        let order = Int.compare (Lazy.force left_time) (Lazy.force right_time) in
-        if order <> 0 then order
-        else String.compare (Lazy.force left_uuid) (Lazy.force right_uuid) in
-    let ids = List.sort compare_child children |> List.map (fun (eid, _, _, _) -> eid) in
+    let ids = ordered_block_ids tree.tree_db (List.of_seq (page_child_ids tree parent)) in
     Hashtbl.replace tree.child_orders parent ids;
     ids
 
@@ -1287,11 +1288,6 @@ let objects_for_tag decrypt_title db uuid =
     |> List.sort compare_journal_blocks
   | None -> []
 
-let rec take n list =
-  match (n, list) with
-  | 0, _ | _, [] -> []
-  | n, x :: rest -> x :: take (n - 1) rest
-
 let today () =
   Model.journal_day_for_ms (int_of_float (Unix.gettimeofday () *. 1000.))
 
@@ -1332,43 +1328,50 @@ let journal_page_uuid db day =
       else None
     | _ -> None)
 
+let journal_page_block_ids db is_visible page_eid =
+  let ids = Ds_value.datoms_by_ref db Ds.Aevt "block/page" page_eid
+    |> Seq.filter_map (fun (datom : Ds.datom) ->
+      let eid = datom.e in
+      if is_visible eid && value db eid "block/name" = None && uuid_for_eid db eid <> None
+         && (string_value (value db eid "block/title") <> None
+             || Option.fold ~none:false ~some:Journal.valid_day
+                  (int_value (value db eid "block/journal-day"))) then Some eid
+      else None)
+    |> List.of_seq in
+  let members = Hashtbl.create (List.length ids) in
+  List.iter (fun eid -> Hashtbl.add members eid ()) ids;
+  let siblings = Hashtbl.create 16 in
+  List.iter (fun eid ->
+    let parent = match Ds_value.optional_ref_eid db "block/parent" (value db eid "block/parent") with
+      | Some parent when Hashtbl.mem members parent -> parent
+      | _ -> page_eid in
+    let children = Option.value ~default:[] (Hashtbl.find_opt siblings parent) in
+    Hashtbl.replace siblings parent (eid :: children)) ids;
+  let children parent = match Hashtbl.find_opt siblings parent with
+    | None -> []
+    | Some ids -> ordered_block_ids db ids in
+  let visited = Hashtbl.create 32 in
+  let rec walk pending fallback () =
+    match pending with
+    | [] ->
+      (* Keep the same page membership for legacy data with cyclic parents. *)
+      (match fallback with [] -> Seq.Nil | eid :: rest -> walk [[eid]] rest ())
+    | [] :: rest -> walk rest fallback ()
+    | (eid :: siblings) :: rest ->
+      let pending = if siblings = [] then rest else siblings :: rest in
+      if Hashtbl.mem visited eid then walk pending fallback ()
+      else begin
+        Hashtbl.add visited eid ();
+        Seq.Cons (eid, fun () -> walk (children eid :: pending) fallback ())
+      end in
+  walk [children page_eid] ids
+
 let blocks ?block_limit ?through_day decrypt_title journal_limit db =
-  let entries =
-    recent_journal_pages ?through_day journal_limit db
-    |> List.concat_map (fun (day, page_eid) ->
-      List.of_seq (Ds_value.datoms_by_ref db Ds.Aevt "block/page" page_eid)
-      |> List.map (fun (datom : Ds.datom) -> (day, datom.e)))
-  in
   let is_visible = related_candidate_is_visible db in
-  let entries = List.filter (fun (_, eid) -> is_visible eid) entries in
-  let eids =
-    match block_limit with
-    | Some limit when List.length entries > limit ->
-      entries
-      |> List.map (fun (day, eid) ->
-        ( day
-        , string_value (value db eid "block/order")
-        , int_value (value db eid "block/created-at")
-        , eid ))
-      |> List.stable_sort
-           (fun (day_left, order_left, created_left, _)
-                (day_right, order_right, created_right, _) ->
-             let by_day = compare day_right day_left in
-             if by_day <> 0 then by_day
-             else
-               (match (order_left, order_right) with
-                | Some left, Some right -> compare left right
-                | Some _, None -> -1
-                | None, Some _ -> 1
-                | None, None ->
-                  compare
-                    (Option.value ~default:0 created_left)
-                    (Option.value ~default:0 created_right)))
-      |> take limit
-      |> List.map (fun (_, _, _, eid) -> eid)
-    | _ -> List.map snd entries
-  in
-  eids
-  |> List.filter_map (fun eid ->
-    block ~with_breadcrumbs:false decrypt_title db eid)
-  |> List.sort compare_journal_blocks
+  let rows = recent_journal_pages ?through_day journal_limit db
+    |> List.to_seq
+    |> Seq.flat_map (fun (_, page_eid) -> journal_page_block_ids db is_visible page_eid)
+    |> Seq.filter_map (block ~with_breadcrumbs:false decrypt_title db) in
+  (* Order keys only compare siblings. Limit the preorder so loading more rows
+     can extend the window without introducing an ancestor above visible rows. *)
+  List.of_seq (match block_limit with Some limit -> Seq.take limit rows | None -> rows)

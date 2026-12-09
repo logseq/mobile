@@ -15,9 +15,11 @@ type runtime_options =
   ; auto_create_today : bool
   }
 
+type 'a journal_window = { rows : 'a list; has_more_blocks : bool }
+
 type read_caches =
-  { blocks : (int * int option * int, Model.block list) Hashtbl.t
-  ; journal_selection : ((int * int option * int) * string list) option
+  { blocks : (int * int option * int, Model.block journal_window) Hashtbl.t
+  ; journal_selection : ((int * int option * int) * string journal_window) option
   ; page_blocks : (string, Model.block list) Hashtbl.t
   ; page_readers : (string, Graph_read.page_reader) Hashtbl.t
   ; node_blocks : (string, Model.block list) Hashtbl.t
@@ -298,11 +300,15 @@ let preserve_journal_selection runtime before operations changed_attributes chan
       let through_day = Model.journal_day_for_ms (int_of_float (Unix.gettimeofday () *. 1000.)) in
       let key = (state runtime).journal_limit, Some limit, through_day in
       let selected = match Hashtbl.find_opt caches.blocks key with
-        | Some blocks -> Some (List.map (fun (block : Model.block) -> block.uuid) blocks)
-        | None -> Option.bind caches.journal_selection (fun (selected_key, uuids) ->
-          if selected_key = key then Some uuids else None) in
-      Option.iter (fun uuids ->
-        let caches = { (new_read_caches ()) with journal_selection = Some (key, uuids) } in
+        | Some window ->
+          let uuids = List.map (fun (block : Model.block) -> block.uuid) window.rows in
+          Some (key, { window with rows = uuids })
+        | None ->
+          (match caches.journal_selection with
+           | Some (selected_key, _) as selection when selected_key = key -> selection
+           | _ -> None) in
+      Option.iter (fun selection ->
+        let caches = { (new_read_caches ()) with journal_selection = Some selection } in
         runtime.state := { !(runtime.state) with read_cache = Some (after, caches) }) selected
     end
   | _ -> ()
@@ -827,29 +833,37 @@ let create path server_t conn options =
        failwith ("create today's journal: " ^ message));
   runtime
 
-let blocks runtime =
-  if runtime.auto_create_today then
-    (match ensure_today_journal runtime with Ok () -> ()
-     | Error message -> failwith ("create today journal: " ^ message));
+let journal_window runtime =
   let caches = caches_for_db runtime (db runtime) in
   let limit = (state runtime).journal_limit in
   let block_limit = (state runtime).journal_block_limit in
   let through_day = Model.journal_day_for_ms (int_of_float (Unix.gettimeofday () *. 1000.)) in
   match Hashtbl.find_opt caches.blocks (limit, block_limit, through_day) with
-  | Some blocks -> blocks
+  | Some window -> window
   | None ->
-    let blocks =
+    let window =
       match caches.journal_selection with
-      | Some (key, uuids) when key = (limit, block_limit, through_day) ->
+      | Some (key, selection) when key = (limit, block_limit, through_day) ->
         let database = db runtime in
-        List.filter_map (fun uuid ->
+        let rows = List.filter_map (fun uuid ->
           Option.bind (Ds.entid database "block/uuid" (Ds.Uuid uuid))
-            (Read.block ~with_breadcrumbs:false (fun value -> Ok value) database)) uuids
-        |> List.sort Read.compare_journal_blocks
-      | _ -> Read.blocks ?block_limit ~through_day (fun v -> Ok v) limit (db runtime)
+            (Read.block ~with_breadcrumbs:false (fun value -> Ok value) database)) selection.rows in
+        { selection with rows }
+      | _ ->
+        let read_limit = Option.map succ block_limit in
+        let rows = Read.blocks ?block_limit:read_limit ~through_day (fun v -> Ok v) limit (db runtime) in
+        match block_limit with
+        | Some limit when List.length rows > limit -> { rows = List.take limit rows; has_more_blocks = true }
+        | _ -> { rows; has_more_blocks = false }
     in
-    Hashtbl.replace caches.blocks (limit, block_limit, through_day) blocks;
-    blocks
+    Hashtbl.replace caches.blocks (limit, block_limit, through_day) window;
+    window
+
+let blocks runtime =
+  if runtime.auto_create_today then
+    (match ensure_today_journal runtime with Ok () -> ()
+     | Error message -> failwith ("create today journal: " ^ message));
+  (journal_window runtime).rows
 
 let empty_journals runtime =
   let database = db runtime in
@@ -918,6 +932,7 @@ let has_older_journals runtime =
   let limit = (state runtime).journal_limit in
   List.length (Read.recent_journal_page_ids (limit + 1) (db runtime))
   > limit
+  || ((state runtime).journal_block_limit <> None && (journal_window runtime).has_more_blocks)
 
 let load_older_journals runtime =
   runtime.state :=

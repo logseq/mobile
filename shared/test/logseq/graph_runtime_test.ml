@@ -1981,14 +1981,22 @@ let synced_journal_windows_match_fresh_reads () =
     Fun.protect ~finally:(fun () -> cleanup_store path) (fun () ->
       let uuid index = Printf.sprintf "00000000-0000-4000-8000-%012d" index in
       ignore (Ds.transact_conn conn ([add 1 "block/uuid" (Ds.Uuid (uuid 1));
-        add 10 "block/uuid" (Ds.Uuid (uuid 10))] @ List.concat_map (fun index ->
+        add 10 "block/uuid" (Ds.Uuid (uuid 10)); add 10 "block/order" (Ds.String "z0")]
+        @ List.concat_map (fun index ->
         let eid = 100 + index in
         [add eid "block/uuid" (Ds.Uuid (uuid eid));
          add eid "block/title" (Ds.String ("Row " ^ string_of_int index));
-         add eid "block/page" (Ds.Ref 1); add eid "block/parent" (Ds.Ref 1);
-         add eid "block/order" (Ds.String (Printf.sprintf "b%03d" index))])
+         add eid "block/page" (Ds.Ref 1);
+         add eid "block/parent" (Ds.Ref (if index = 0 then 1 else 10));
+         add eid "block/order" (Ds.String (Printf.sprintf "a%03d" index))])
         (List.init 40 Fun.id)));
       Runtime.rebase current 42 [] [];
+      let visible_ids () = List.map (fun (block : Model.block) -> block.uuid) (Runtime.blocks current) in
+      let expected = List.map uuid (100 :: 10 :: List.init 39 (fun index -> 101 + index)) in
+      check_eq ~msg:"the startup window includes the parent before its children"
+        (visible_ids ()) (List.take 32 expected);
+      check ~msg:"overflow is loadable even when there is only one journal"
+        (Runtime.has_older_journals current);
       let check_window () =
         check_eq ~msg:"the cached window must match a fresh bounded journal read"
           (Runtime.blocks current)
@@ -2021,7 +2029,14 @@ let synced_journal_windows_match_fresh_reads () =
         add 500 "block/order" (Ds.String "a-")];
       apply [add 120 "block/order" (Ds.String "a!")];
       apply [add 500 "logseq.property/deleted-at" (Ds.Int64 100L)];
-      apply [add 1 "block/title" (Ds.String "Updated journal")]))
+      apply [add 1 "block/title" (Ds.String "Updated journal")];
+      let before_expansion = visible_ids () in
+      check (not (List.mem (uuid 139) before_expansion));
+      Runtime.load_older_journals current;
+      let expanded = visible_ids () in
+      check_eq ~msg:"expansion preserves the visible prefix" (List.take 32 expanded) before_expansion;
+      check ~msg:"expansion loads the last descendant" (List.mem (uuid 139) expanded);
+      check (not (Runtime.has_older_journals current))))
 
 let cases =
   [
