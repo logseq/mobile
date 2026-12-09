@@ -88,7 +88,9 @@ import OSLog
                     (link.identifier != nil && item.calendarItemIdentifier == link.identifier)
                         || (link.externalIdentifier != nil && item.calendarItemExternalIdentifier == link.externalIdentifier)
                 }
-                guard matches.count == 1 else { throw Graph.Unavailable() }
+                guard matches.count == 1 || (matches.isEmpty && link.list == list.calendarIdentifier) else {
+                    throw Graph.Unavailable()
+                }
             }
         }
         let linkLists = Set(links.map(\.list))
