@@ -86,8 +86,19 @@ typealias AppType = UIApplication
 }
 
 private final class DiscussionNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
+        -> UNNotificationPresentationOptions {
+        notification.request.content.categoryIdentifier == "LOGSEQ_TASK_REMINDER" ? [.banner, .list, .sound] : []
+    }
+
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
         let payload = response.notification.request.content.userInfo
+        if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+           response.notification.request.content.categoryIdentifier == "LOGSEQ_TASK_REMINDER",
+           let graph = payload["graphId"] as? String, let task = payload["taskUUID"] as? String {
+            await LogseqLogseqRuntime.shared.openTaskReminder(graphID: graph, taskID: task)
+            return
+        }
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
               let graph = payload["graphId"] as? String, let event = payload["eventId"] as? String else { return }
         await LogseqLogseqRuntime.shared.openDiscussionPush(graphID: graph, eventID: event)

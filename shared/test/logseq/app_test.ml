@@ -491,6 +491,7 @@ let settings tabs =
     system_language = None;
     spell_check = true;
     auto_correction = true;
+    automatic_task_reminders = false;
     sidebar_tabs = tabs;
     base_url = "https://api.logseq.com";
     version = "1.0";
@@ -4774,7 +4775,7 @@ let composer_matches_the_main_branch_expand_draft_and_send_contract () =
     parent_with_child_identifier renderer expanded_composer "row.composer.controls"
   in
   let field =
-    descendant_with_identifier renderer expanded "field.composer"
+    descendant_with_extension renderer application expanded "composer-input"
   in
   let controls =
     descendant_with_identifier renderer expanded "row.composer.controls"
@@ -4807,9 +4808,9 @@ let composer_matches_the_main_branch_expand_draft_and_send_contract () =
     ~msg:"expanded Capture does not stretch vertically inside its column"
     (property_float renderer expanded_row Lui_protocol.GrowValue)
     (-1.0);
-  check_eq ~msg:"expanded capture keeps its field identifier"
-    (property_string renderer field Lui_protocol.AccessibilityIdentifier)
-    "field.composer";
+  check_eq ~msg:"expanded Capture uses the native input"
+    (extension_property application field "placeholder")
+    (Some (Lui_protocol.StringValue "Capture"));
   check_eq ~msg:"expanded capture keeps its stable surface identifier"
     (property_string renderer expanded_composer
        Lui_protocol.AccessibilityIdentifier)
@@ -4834,7 +4835,7 @@ let composer_matches_the_main_branch_expand_draft_and_send_contract () =
   let tag, reference = List.nth control_children 2, List.nth control_children 3 in
   check ~msg:"the page reference is directly after Tag in Capture"
     (descendant_with_identifier renderer tag "button.composer.tags" <> -1
-     && descendant_with_identifier renderer reference "button.composer.pageReference" <> -1);
+     && List.mem (extension_node application "composer-reference-button") (children renderer reference));
   check_eq ~msg:"the composer spacer remains directly testable"
     (property_string renderer control_spacer
        Lui_protocol.AccessibilityIdentifier)
@@ -5440,13 +5441,13 @@ let composer_renders_autofocus_and_native_outside_dismissal () =
   let root = Lui_app.root_node application in
   let navigation = extension_node application "native-navigation-stack" in
   let field =
-    descendant_with_identifier renderer root "field.composer"
+    descendant_with_extension renderer application root "composer-input"
   in
   let dismissal_enabled =
     extension_property application navigation "composer-dismissal-enabled"
   in
-  check ~msg:"the expanded field receives the native autofocus edge"
-    (property_bool renderer field Lui_protocol.Autofocus);
+  check_eq ~msg:"the expanded field receives the native autofocus edge"
+    (extension_property application field "autofocus") (Some (Lui_protocol.BoolValue true));
   check_eq ~msg:"expanded capture enables the native dismissal layer"
     dismissal_enabled (Some (Lui_protocol.BoolValue true));
   dispatch application
@@ -5474,13 +5475,14 @@ let composer_focus_targets_do_not_wrap_native_menu_controls () =
       List.find_map (fun child ->
         Option.map (fun path -> current :: path) (ancestors target child))
         (children renderer current) in
-  List.iter (fun identifier ->
-    let control = descendant_with_identifier renderer composer identifier in
+  let path_check label control =
     let path = Option.get (ancestors control composer) in
-    check ~msg:(identifier ^ " must not inherit a competing composer tap gesture")
+    check ~msg:(label ^ " must not inherit a competing composer tap gesture")
       (List.for_all (fun ancestor ->
-        not (property_bool renderer ancestor Lui_protocol.PressEnabled)) path))
-    ["button.attachment"; "button.task-status"; "button.send"; "field.composer"];
+        not (property_bool renderer ancestor Lui_protocol.PressEnabled)) path) in
+  List.iter (fun identifier -> path_check identifier (descendant_with_identifier renderer composer identifier))
+    ["button.attachment"; "button.task-status"; "button.send"];
+  path_check "field.composer" (descendant_with_extension renderer application composer "composer-input");
   send application (Model.ChangeComposerDraft "Keep my draft");
   flush application;
   let before = (App.model application).composer_autofocus in
@@ -5565,6 +5567,44 @@ let kotlin_composer_preserves_the_capture_contract () =
   send application (Model.ChooseComposerReference "project");
   check_eq ~msg:"appending a reference preserves the closing code fence"
     (App.model application).composer_draft "```ocaml\nlet n = 1\n``` \n[[project]]"
+
+let home_task_reminder_opens_the_existing_sheet () =
+  let home = { (Model.initial ()) with selected_graph_id = Some "work";
+    destination = Model.JournalsDestination } in
+  let editor = (Model.update home (Model.OpenBlockTaskDate ("task-a", "reminder"))).task_date_editor in
+  check_eq (Option.map (fun (editor : Model.task_date_editor) -> editor.task_date_field) editor) (Some "reminder");
+  check_eq (Option.map (fun (editor : Model.task_date_editor) -> editor.task_date_targets) editor) (Some ["task-a"])
+
+let ios_composer_reference_button_completes_in_place () =
+  let application = App.create (ios_backend ()) in
+  start application;
+  send application (Model.ApplyCoreSnapshot
+    {(empty_core_projection ()) with selected_graph_id = Some "work"; graph_name = Some "Work"});
+  send application Model.ExpandComposer;
+  send application (Model.ChangeComposerDraft "🙂 before after");
+  flush application;
+  let control = extension_node application "composer-reference-button" in
+  let draft = "🙂 before [[]]after" in
+  let caret = Outliner_state.utf16_length "🙂 before [[" in
+  dispatch application (Lui_protocol.ExtensionEvent (control, "composer-reference-button", "insert",
+    Lui_protocol.String_map.of_list ["text", Lui_protocol.StringValue draft;
+      "caret-utf16-offset", Lui_protocol.IntValue caret]));
+  flush application;
+  check_eq (App.model application).composer_draft draft;
+  check_eq (App.model application).composer_reference_caret (Some caret);
+  check_eq (App.model application).composer_reference_query (Some "");
+  send application (Model.ChangeComposerDraft draft);
+  check_eq ~msg:"A duplicate native draft echo keeps the inserted caret"
+    (App.model application).composer_reference_caret (Some caret);
+  send application (Model.ChangeComposerDraft "🙂 before [[Pro]]after");
+  check_eq (App.model application).composer_reference_query (Some "Pro");
+  send application (Model.ChooseComposerReference "project");
+  check_eq (App.model application).composer_draft "🙂 before [[project]]after";
+  let completion = Outliner_state.utf16_length "🙂 before [[project]]" in
+  check_eq (App.model application).composer_completion_caret (Some completion);
+  flush application;
+  let editor = extension_node application "composer-input" in
+  check_eq (extension_property application editor "caret") (Some (Lui_protocol.IntValue completion))
 
 let kotlin_sidebar_uses_compact_material_drawer_metrics () =
   let application = App.create (kotlin_backend ()) in
@@ -11972,6 +12012,8 @@ let cases =
     case "composer-focus-targets-do-not-wrap-native-menu-controls" composer_focus_targets_do_not_wrap_native_menu_controls;
     case "kotlin-journal-calendar-uses-native-presentation" kotlin_journal_calendar_uses_the_shared_native_presentation_effect;
     case "kotlin-composer-preserves-the-capture-contract" kotlin_composer_preserves_the_capture_contract;
+    case "home task reminders use the existing editor" home_task_reminder_opens_the_existing_sheet;
+    case "ios-composer-reference-button-completes-in-place" ios_composer_reference_button_completes_in_place;
     case "kotlin-sidebar-uses-compact-material-drawer-metrics" kotlin_sidebar_uses_compact_material_drawer_metrics;
     case "composer-attachment-selection-is-owned-by-lg" composer_attachment_selection_is_owned_by_lg;
     case "composer-camera-preserves-draft" composer_camera_preserves_draft;

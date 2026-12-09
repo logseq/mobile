@@ -8,6 +8,9 @@ Follow [Mobile Performance Rules](PERFORMANCE.md) when changing code that runs d
 
 When changing application code, use caching only when it is explicitly specified.
 
+Follow the principle of simplicity from Rich Hickey's *Simple Made Easy*. Keep
+independent concerns separate and introduce coupling only when the problem requires it.
+
 ## Testing
 
 - Do NOT run `swift test` (xctest). It hangs indefinitely in this

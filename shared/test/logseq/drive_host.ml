@@ -73,6 +73,7 @@ let default_settings =
     system_language = Some "en";
     spell_check = true;
     auto_correction = true;
+    automatic_task_reminders = false;
     sidebar_tabs = [ "journals"; "flashcards"; "graphs" ];
     base_url = "https://api.logseq.io";
     version = "Development";

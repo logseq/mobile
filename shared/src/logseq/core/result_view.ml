@@ -704,10 +704,16 @@ let property_json ?(include_candidates = true) ?(defer_values = false) db ~owner
   let filter_values = List.map (fun value -> `Assoc [
     "title", `String (property_display db p value); "value", plain value;
     "match", (match ref_id db value with Some id -> `List [`String (uuid db id)] | None -> `List [plain value])]) candidates in
+  let date_fields =
+    if List.exists (fun (_, field) -> attr = field) Task_recurrence.fields then
+      Option.to_list (Option.map (fun day -> "calendarDay", `Int day)
+        (Task_recurrence.calendar_day db owner attr (Task_recurrence.date db id attr)))
+    else [] in
   `Assoc (("editorValue", `String (match assigned with
       | value :: _ when attr = "block/title" -> title_editor_value db (display value)
       | value :: _ -> temporal_value db p value | [] -> "")) ::
     ("text", `String text) :: ("raw", semantic_json db (raw db id attr)) ::
+    date_fields @
     ("canClearChoice", `Bool (can_clear_single_choice db id p assigned)) ::
     ("textLayout", `Bool text_layout) :: ("blocks", `List blocks) ::
     ("references", `List references) ::

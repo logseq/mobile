@@ -26,6 +26,15 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        // GitHub-hosted runners can be rate-limited when resolving this JVM test dependency.
+        exclusiveContent {
+            forRepository {
+                maven("https://maven-central.storage-download.googleapis.com/maven2")
+            }
+            filter {
+                includeModule("org.json", "json")
+            }
+        }
     }
 }
 

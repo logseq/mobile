@@ -176,6 +176,7 @@ let host_action (update : Host_update.host_update) =
         system_language = settings.system_language;
         spell_check = settings.spell_check;
         auto_correction = settings.auto_correction;
+        automatic_task_reminders = settings.automatic_task_reminders;
         sidebar_tabs = settings.sidebar_tabs;
         base_url = settings.base_url;
         version = settings.version;
@@ -234,7 +235,9 @@ let host_action (update : Host_update.host_update) =
 
 let apply_host_update kind payload =
   flush_action
-    (match Host_update.decode kind payload with
+    (match kind, payload with
+     | "task-notifications-blocked", ("true" | "false") -> Model.SetTaskNotificationsBlocked (payload = "true")
+     | _ -> match Host_update.decode kind payload with
      | Ok update -> host_action update
      | Error message -> Model.SyncFailed message)
 
@@ -325,6 +328,7 @@ let encode_settings (settings : Model.settings_projection) =
   ^ ",\"language\":" ^ Lui_wire.quoted settings.language
   ^ ",\"spellCheck\":" ^ string_of_bool settings.spell_check
   ^ ",\"autoCorrection\":" ^ string_of_bool settings.auto_correction
+  ^ ",\"automaticTaskReminders\":" ^ string_of_bool settings.automatic_task_reminders
   ^ ",\"sidebarTabs\":" ^ encode_string_vector settings.sidebar_tabs
   ^ ",\"baseURL\":" ^ Lui_wire.quoted settings.base_url ^ "}"
 
@@ -353,7 +357,7 @@ let encode_effect ?(model : Model.logseq_model option) (eff : Model.logseq_effec
   | SendTaggedCaptureEffect (id, capture) ->
     let status = match capture.capture_status with None -> `Null
       | Some status -> Yojson.Basic.from_string (encode_task_status status) in
-    let dates = List.map (fun (field, value) -> field, `Int value) capture.capture_dates in
+    let dates = List.map (fun (field, value) -> field, Task_recurrence.date_selection_json value) capture.capture_dates in
     let payload = Yojson.Basic.to_string (`Assoc (["text", `String capture.capture_text;
       "tags", Model.composer_tag_selection capture.capture_tags; "status", status] @ dates)) in
     "{\"id\":" ^ string_of_int id ^ ",\"kind\":\"send-tagged\",\"text\":" ^ Lui_wire.quoted payload ^ "}"
@@ -376,6 +380,11 @@ let encode_effect ?(model : Model.logseq_model option) (eff : Model.logseq_effec
     "{\"id\":" ^ string_of_int id ^ ",\"kind\":\"present-account-profile\",\"text\":\"\"}"
   | PresentJournalCalendarEffect id ->
     "{\"id\":" ^ string_of_int id ^ ",\"kind\":\"present-journal-calendar\",\"text\":\"\"}"
+  | PresentAppleRemindersEffect (id, task) ->
+    let payload = Option.fold ~none:"" ~some:(fun (task, title) ->
+      Yojson.Basic.to_string (`Assoc ["task", `String task; "title", `String title])) task in
+    "{\"id\":" ^ string_of_int id ^ ",\"kind\":\"present-apple-reminders\",\"text\":"
+    ^ Lui_wire.quoted payload ^ "}"
   | PresentAttachmentEffect (id, kind) ->
     "{\"id\":" ^ string_of_int id
     ^ ",\"kind\":\"present-attachment\",\"text\":" ^ Lui_wire.quoted kind
@@ -712,6 +721,8 @@ let extension_event node identifier name text value =
   let values =
     match identifier, name with
     | "bottom-tab-strip", "select" -> ["index", IntValue value]
+    | "composer-reference-button", "insert" -> ["text", StringValue text; "caret-utf16-offset", IntValue value]
+    | "composer-input", "text-change" -> ["title", StringValue text]
     | "native-pdf-workspace", "event" -> ["payload", StringValue text]
     | "outliner-block-row", "set-priority" -> ["priority", StringValue text]
     | ("outliner-block-row" | "outliner-block-content"), "set-status" -> ["uuid", StringValue text; "count", IntValue value]

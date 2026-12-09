@@ -64,6 +64,9 @@ struct OutlinerRowPayload: Decodable, Equatable {
     let selectionMode: Bool?
     let selectionMember: Bool?
     let isTask: Bool?
+    let showsReminderAction: Bool?
+    let reminderTitle: String?
+    let appleReminder: String?
     let menuLabels: [String: String]?
     struct ReactionChoice: Decodable, Equatable {
         let id: String
@@ -453,6 +456,17 @@ private struct OutlinerHostedBlockRow<Content: View>: UIViewControllerRepresenta
                 menuAction("Scheduled", icon: "calendar", action: "scheduled"),
                 menuAction("Deadline", icon: "flag", action: "deadline")
             ]
+            if row.showsReminderAction == true && !row.completed {
+                if row.appleReminder != "linked" {
+                    taskItems.append(menuAction(row.reminderTitle ?? "Remind me", icon: "bell", action: "reminder"))
+                }
+                let appleLabel = switch row.appleReminder {
+                case "linked": "Reminded by Apple"
+                case "removed": "Apple reminder removed"
+                default: "Apple Reminders"
+                }
+                taskItems.append(menuAction(appleLabel, icon: "list.bullet.circle", action: "apple-reminders"))
+            }
             if !row.statuses.isEmpty {
                 let statuses = row.statuses.enumerated().map { index, status in
                     UIAction(title: status.title, image: status.menuImage(in: semanticColors)) { _ in

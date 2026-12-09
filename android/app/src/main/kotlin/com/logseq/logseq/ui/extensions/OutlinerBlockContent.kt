@@ -589,7 +589,7 @@ internal fun AndroidBlockActionMenu(
     fun label(key: String) = labels?.optString(key, key) ?: key
     fun perform(action: String) {
         onDismiss()
-        onAction(action)
+        if (action.isNotEmpty()) onAction(action)
     }
 
     val hasReactions = actions.optBoolean("discussionsAvailable") && reactions.length() > 0
@@ -638,9 +638,19 @@ internal fun AndroidBlockActionMenu(
                     BlockMenuAction("Indent", "toolbar-indent", "indent"),
                 ))
                 "task" -> listOf(buildList {
-                    if (statuses.length() > 0) add(BlockMenuAction("Status", "toolbar-task", "status", submenu = true))
                     add(BlockMenuAction("Scheduled", "calendar", "scheduled"))
                     add(BlockMenuAction("Deadline", "deadline", "deadline"))
+                    if (actions.optBoolean("showsReminderAction") && !actions.optBoolean("completed")) {
+                        when (actions.optString("appleReminder")) {
+                            "linked" -> add(BlockMenuAction("Reminded by Apple", "bell", ""))
+                            "removed" -> {
+                                add(BlockMenuAction("Apple reminder removed", "bell", ""))
+                                add(BlockMenuAction(actions.optString("reminderTitle", "Remind me"), "bell", "reminder"))
+                            }
+                            else -> add(BlockMenuAction(actions.optString("reminderTitle", "Remind me"), "bell", "reminder"))
+                        }
+                    }
+                    if (statuses.length() > 0) add(BlockMenuAction("Status", "toolbar-task", "status", submenu = true))
                 })
                 "more" -> listOf(buildList {
                     if (canCut) add(BlockMenuAction("Cut", "toolbar-cut", "cut"))

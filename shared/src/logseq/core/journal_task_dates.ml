@@ -222,7 +222,13 @@ let rows ?actor ?on_comment_reference ?eids ~lookback ~include_all db today look
       let deadline_at = date db eid deadline in
       let status = Read.status_for_eid identity db eid in
       let ident = Option.bind status (fun status -> status.Cache_model.ident) in
-      let dates = List.filter_map (Option.map Cache_model.journal_day_for_ms) [scheduled_at; deadline_at] in
+      let uuid = Read.uuid_for_eid db eid in
+      let calendar_day attr timestamp = Option.bind uuid (fun uuid ->
+        Task_recurrence.calendar_day db uuid attr timestamp) in
+      let scheduled_day = calendar_day scheduled scheduled_at and deadline_day = calendar_day deadline deadline_at in
+      let day timestamp calendar = match calendar with
+        | Some _ -> calendar | None -> Option.map Cache_model.journal_day_for_ms timestamp in
+      let dates = List.filter_map Fun.id [day scheduled_at scheduled_day; day deadline_at deadline_day] in
       let upcoming = Option.exists (fun last -> List.exists (fun day -> day >= first_upcoming && day <= last) dates)
         upcoming_end in
       let due = lookahead <> None && List.exists in_today dates in
@@ -245,12 +251,14 @@ let rows ?actor ?on_comment_reference ?eids ~lookback ~include_all db today look
               let render_block = {block with Cache_model.status} in
               let title, created, updated = page_details page in
               (today_row, upcoming_row, all_row, block.uuid,
-                `Assoc ["uuid", `String block.uuid; "block", decorate block.uuid (Rpc_encode.block_json render_block);
+                `Assoc (["uuid", `String block.uuid; "block", decorate block.uuid (Rpc_encode.block_json render_block);
                   "page", `String title; "pageJournalDay", json_int day;
                   "pageCreated", json_int created; "pageUpdated", json_int updated;
                   "orderPath", `List (order_path eid page); "past", `Bool past;
                   "repeat", Task_recurrence.recurrence_json db eid;
-                  "scheduled", json_int scheduled_at; "deadline", json_int deadline_at]))
+                  "scheduled", json_int scheduled_at; "deadline", json_int deadline_at] @
+                  List.filter_map (fun (name, day) -> Option.map (fun day -> name, `Int day) day)
+                    ["scheduledDay", scheduled_day; "deadlineDay", deadline_day])))
               (Read.block ~with_breadcrumbs:false identity db eid)
           | _ -> None)) candidates
     |> List.of_seq
@@ -503,31 +511,39 @@ let reschedule_on_day day current =
     if valid_date stamp then Some stamp else invalid_arg "Choose a valid date and time"
   end
 
-let mutation db input =
+let mutation db ~now input =
   let expected = Json.Util.to_list (member "targets" input) in
   let targets = targets db (List.map (member "uuid") expected) in
   if targets = [] then invalid_arg "Select a block";
   let changes = Json.Util.to_assoc (member "changes" input) in
   let edits = List.map (fun (name, value) ->
     let attr = List.assoc name fields in
-    let resolve = match value with
-      | `Null -> (fun _ -> None)
-      | `Int value when valid_date value -> (fun _ -> Some value)
-      | `Assoc ["day", `Int day] when Journal.valid_day day -> reschedule_on_day day
-      | _ -> invalid_arg "Choose a valid date and time" in
-    name, attr, resolve) changes in
+    let selection = match value with `Null -> None | input ->
+      match Task_recurrence.parse_date_selection input with Some date -> Some date
+      | None -> invalid_arg "Choose a valid date and time" in
+    name, attr, selection) changes in
   let writes = List.map2 (fun (uuid, eid) expected ->
-    let changes = List.filter_map (fun (name, attr, resolve) ->
+    let edits = List.map (fun (name, attr, selection) ->
       let current = date db eid attr in
       if member name expected <> json_int current then
         invalid_arg "A task date changed. Reopen Task dates and try again";
-      let next = resolve current in
-      if current = next then None else
-        let value = Option.map (fun value -> Pending_ops.Int_value value) in
-        Some {Pending_ops.attr; expected = value current; value = value next}) edits
-      @ Task_recurrence.repeat_changes db eid expected input in
-    if changes = [] then None else Some (Pending_ops.Set_properties {uuid; updated_at = None; changes})) targets expected
-    |> List.filter_map Fun.id in
+      let previous_day = Task_recurrence.calendar_day db uuid attr current in
+      let next, day = match selection with
+        | None -> None, None
+        | Some (Task_recurrence.Date_and_time time) -> Some time, None
+        | Some (Task_recurrence.Calendar_day day) when current = None || previous_day <> None ->
+          let time = if previous_day = Some day then Option.get current else Task_recurrence.midnight day in
+          Some time, Some (time, day)
+        | Some (Task_recurrence.Calendar_day day) -> reschedule_on_day day current, None in
+      let metadata = Task_recurrence.calendar_day_edit db uuid attr day in
+      let change = if current = next && metadata = None then None else
+        Some {Pending_ops.attr; expected = Task_recurrence.stored_property db eid attr;
+              value = Option.map (fun time -> Pending_ops.Int_value time) next} in
+      change, metadata) edits in
+    let changes = List.filter_map fst edits @ Task_recurrence.repeat_changes db eid expected input in
+    if changes = [] then [] else
+      Pending_ops.Set_properties {uuid; updated_at = Some now; changes} :: List.filter_map snd edits)
+    targets expected |> List.concat in
   match writes with
   | [] -> None
   | [write] -> Some write

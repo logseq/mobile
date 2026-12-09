@@ -11,9 +11,31 @@ let task_effect_active key (current : Model.logseq_model) =
     | Model.NodePropertyEffect (_, id, _) | Model.LoadPropertyValuesEffect (_, id, _) -> id = key
     | _ -> false) (current.pending_effects @ current.in_flight_effects)
 
-let task_date_sheet ?repeat (context : Lui_ui.ui_context) parent ~model_source ~name
+let automatic_reminder_time (current : Model.logseq_model) target =
+  if not current.automatic_task_reminders then None else
+  let details = journal_task_field "automatic" target in
+  let time = match journal_task_field "kind" details with
+    | `String "date" ->
+      (match journal_task_field "day" details with
+       | `Int day ->
+         let module Date = Dev_query.Date_time_util in
+         Some (Int64.to_int (Date.date_at_local_ms (Date.journal_day_to_local_ms day) 9 0 0 0))
+       | _ -> None)
+    | `String "datetime" ->
+      (match journal_task_field "timestampMs" details with `Int time -> Some time | _ -> None)
+    | _ -> None in
+  match time with Some value when value > Session_types.now_ms () -> time | _ -> None
+
+let reminder_time current target =
+  match journal_task_field "reminder" target with
+  | `Int time when time > Session_types.now_ms () -> Some ("Manual reminder", time)
+  | _ -> Option.map (fun time -> "Automatic reminder", time) (automatic_reminder_time current target)
+
+let task_date_sheet ?repeat ?reminder_details (context : Lui_ui.ui_context) parent ~model_source ~name
     ~saved_dates ~ready ~waiting ~feedback ~close ~submit =
-  let _, field_label, _ = List.find (fun (field, _, _) -> field = name) task_date_fields in
+  let is_reminder = name = "reminder" in
+  let _, field_label, _ = if is_reminder then "reminder", "Remind me", "bell"
+    else List.find (fun (field, _, _) -> field = name) task_date_fields in
   let own signal = Signal.own_signal context.Lui_ui.ui_scope signal in
   let state initial = Signal.state context.ui_scheduler initial in
   let current = Signal.sample model_source in
@@ -31,21 +53,41 @@ let task_date_sheet ?repeat (context : Lui_ui.ui_context) parent ~model_source ~
     | None -> Signal.constant context.ui_scheduler `Null in
   let status = own (Signal.map2 (fun waiting (error, repeat) -> waiting, error, repeat) waiting
     (own (Signal.map2 (fun error repeat -> error, repeat) error repeat_options))) in
-  let payload = own (Signal.map2 (fun (saved, ready) (waiting, error, repeat) ->
-    StringValue (Yojson.Basic.to_string (`Assoc [
+  let reminder = match reminder_details with
+    | None -> Signal.constant context.ui_scheduler []
+    | Some details -> own (Signal.map2 (fun (current : Model.logseq_model) details ->
+      let automatic = automatic_reminder_time current details in
+      let current_reminder = reminder_time current details in
+      let string key = `String (tr key) in
+      [
+        "reminderStatus", string (Option.fold ~none:"No reminder" ~some:fst current_reminder);
+        "reminderTime", Option.fold ~none:`Null ~some:(fun (_, time) -> `Int time) current_reminder;
+        "reminderClearTitle", string (if automatic <> None then "Use automatic reminder" else "Remove reminder");
+        "reminderScheduled", journal_task_field "scheduled" details;
+        "reminderChangeNote", string "Saving will change Scheduled.";
+        "reminderNotificationsBlocked", `Bool current.task_notifications_blocked;
+        "reminderSettingsTitle", string "Open system settings";
+        "reminderBlockedTitle", string "System notifications are blocked";
+      ]) model_source details) in
+  let status = own (Signal.map2 (fun status reminder -> status, reminder) status reminder) in
+  let payload = own (Signal.map2 (fun (saved, ready) ((waiting, error, repeat), reminder) ->
+    StringValue (Yojson.Basic.to_string (`Assoc ([
       "title", `String (tr field_label); "clearTitle", `String (tr "Clear" ^ " " ^ tr field_label);
       "submitTitle", `String (tr "Save"); "mixedTitle", `String (tr "Mixed dates");
       "value", (match saved with [(`Int _ as value)] -> value | _ -> `Null);
       "ready", `Bool ready; "waiting", `Bool waiting;
       "canClear", `Bool (List.exists (fun value -> value <> `Null) saved);
       "mixed", `Bool (List.length saved > 1);
-      "error", error; "repeatOptions", repeat
-    ]))) dates status) in
+      "error", error; "repeatOptions", repeat;
+      "reminderPresets", (if not is_reminder then `Null else
+        `List (List.map (fun key -> `String (tr key))
+          ["In 20 minutes"; "In 1 hour"; "In 3 hours"; "Tomorrow"; "Next week"; "Custom…"]))
+    ] @ reminder)))) dates status) in
   Lui_ui.extension_property_signal context node "payload" payload;
   let apply value =
     if Signal.sample ready && not (Signal.sample waiting) then begin
       Signal.set invalid false;
-      if Signal.sample saved_dates = [value] then close () else submit value
+      if not is_reminder && Signal.sample saved_dates = [value] then close () else submit value
     end in
   Lui_ui.on_event context node (function
     | ExtensionEvent (_, _, "dismiss", _) -> close ()
@@ -57,6 +99,7 @@ let task_date_sheet ?repeat (context : Lui_ui.ui_context) parent ~model_source ~
           | Some (_, submit) when String.starts_with ~prefix:"repeat:" value
               && Signal.sample ready && not (Signal.sample waiting) ->
             submit (String.sub value 7 (String.length value - 7))
+          | _ when is_reminder -> Option.iter (fun time -> apply (`Int time)) (int_of_string_opt value)
           | _ -> Option.iter (fun day -> apply (`Assoc ["day", `Int day])) (int_of_string_opt value))
        | _ -> ())
     | ExtensionEvent (_, _, "submit", fields) ->
@@ -107,12 +150,16 @@ let task_dates_dialog model_source send : t =
                 "groupByPage", `Bool options.group_by_page;
                 "showCompleted", `Bool options.show_completed; "showPast", `Bool options.show_past]
             | _ -> `Null in
-          let payload = Yojson.Basic.to_string (`Assoc [
+          let payload = Yojson.Basic.to_string (`Assoc (if name = "reminder" then [
+            "action", `String "setTaskReminder"; "graphId", `String graph;
+            "uuid", `String (List.hd editor.task_date_targets);
+            "timestampMs", List.assoc "reminder" changes;
+          ] else [
             "action", `String "saveTaskDates"; "graphId", `String graph;
             "editingUuid", Option.fold ~none:`Null ~some:(fun uuid -> `String uuid) editing;
             "agendaDisclosedGroups", collapsed;
             "tasksView", task_view;
-            "targets", `List targets; "changes", `Assoc changes; "repeat", repeat]) in
+            "targets", `List targets; "changes", `Assoc changes; "repeat", repeat])) in
           ignore (send (Model.SubmitNodeProperty (key, payload)))
         | _ -> () in
       let ready = own (Signal.map Option.is_some loaded) in
@@ -135,7 +182,9 @@ let task_dates_dialog model_source send : t =
             "value", `String label; "choices", `List (List.map (fun (id, label) ->
               `Assoc ["id", `String id; "label", `String (tr label)]) choices)]
         | _ -> `Null) loaded) in
-      task_date_sheet ~repeat:(repeat_options, fun unit -> save [] (`String unit))
+      let reminder_details = if name = "reminder" then Some (own (Signal.map (function
+        | Some [details] -> details | _ -> `Null) loaded)) else None in
+      task_date_sheet ~repeat:(repeat_options, fun unit -> save [] (`String unit)) ?reminder_details
         context parent ~model_source ~name ~saved_dates ~ready ~waiting ~feedback ~close
         ~submit:(fun value -> save [name, value] `Null))
     (Signal.map (fun (current : Model.logseq_model) -> current.task_date_editor) model_source)
@@ -151,13 +200,19 @@ let composer_task_date_dialog model_source send : t =
       let constant value = Signal.constant context.Lui_ui.ui_scheduler value in
       let saved_dates = own (Signal.map (fun (current : Model.logseq_model) ->
         [match List.assoc_opt name current.composer_task_dates with
-         | Some value -> `Int value | None -> `Null]) model_source) in
-      let submit = function
-        | `Int value -> choose name (Some value)
-        | `Assoc ["day", `Int day] ->
-          let current = List.assoc_opt name (Signal.sample model_source).Model.composer_task_dates in
-          choose name (Journal_task_dates.reschedule_on_day day current)
-        | _ -> choose name None in
+         | Some (Task_recurrence.Calendar_day day) -> `Int (Task_recurrence.midnight day)
+         | Some (Task_recurrence.Date_and_time time) -> `Int time
+         | None -> `Null]) model_source) in
+      let submit value =
+        let selection = match Task_recurrence.parse_date_selection value with
+          | Some (Task_recurrence.Calendar_day day) as date ->
+            (match List.assoc_opt name (Signal.sample model_source).Model.composer_task_dates with
+             | Some (Task_recurrence.Date_and_time time) ->
+               Option.map (fun time -> Task_recurrence.Date_and_time time)
+                 (Journal_task_dates.reschedule_on_day day (Some time))
+             | _ -> date)
+          | date -> date in
+        choose name selection in
       task_date_sheet context parent ~model_source ~name ~saved_dates
         ~ready:(constant true) ~waiting:(constant false) ~feedback:(constant None) ~close ~submit)
     (Signal.map (fun (current : Model.logseq_model) -> current.composer_task_date_field) model_source)
@@ -217,6 +272,14 @@ let row_metadata (row : Model.outline_row) =
 let metadata_member key row =
   match row_metadata row with `Assoc fields -> Option.value ~default:`Null (List.assoc_opt key fields) | _ -> `Null
 
+let reminder_action_title (current : Model.logseq_model) row =
+  let tr = View_base.tr current in
+  match reminder_time current (metadata_member "reminderDetails" row) with
+  | None -> tr "Remind me"
+  | Some (source, time) ->
+    let title = if current.task_notifications_blocked then "Reminder blocked" else source in
+    tr title ^ " · " ^ View_property.task_date_label current time
+
 let row_reactions row =
   match metadata_member "reactions" row with `List values -> values | _ -> []
 
@@ -230,7 +293,8 @@ let block_menu_reactions current row =
 
 let block_menu_labels current =
   `Assoc (List.map (fun label -> label, `String (View_base.tr current label))
-    ["Open block"; "More actions"; "Add comment"; "Add reaction"; "Edit"; "Back"; "Task"; "Scheduled"; "Deadline"; "Status"; "Copy"; "Cut"; "Copy reference"; "Copy URL";
+    ["Open block"; "More actions"; "Add comment"; "Add reaction"; "Edit"; "Back"; "Task"; "Scheduled"; "Deadline"; "Remind me";
+     "Apple Reminders"; "Reminded by Apple"; "Apple reminder removed"; "Status"; "Copy"; "Cut"; "Copy reference"; "Copy URL";
      "Move"; "Move up"; "Move down"; "Outdent"; "Indent"; "Delete"; "Select"; "Unselect"])
 
 let open_annotation reference send =
@@ -262,9 +326,11 @@ let handle_block_menu_event model_source row_source send = function
        let uuid = Option.value ~default:row.row_uuid row.row_embed_source_uuid in
        let emoji = String.sub action 9 (String.length action - 9) in
        ignore (send (Model.ChooseDiscussionReaction (uuid, emoji)))
-     | Some (StringValue ("scheduled" | "deadline" as field)) ->
+     | Some (StringValue ("scheduled" | "deadline" | "reminder" as field)) ->
        if metadata_member "isTask" row = `Bool true then
          ignore (send (Model.OpenBlockTaskDate (row.row_uuid, field)))
+     | Some (StringValue "apple-reminders") ->
+       ignore (send (Model.OpenAppleReminders (Some (row.row_uuid, row.row_title))))
      | Some (StringValue action) -> ignore (send (Model.PerformOutlinerBlockAction (row.row_uuid, action)))
      | _ -> ())
   | ExtensionEvent (_, _, "set-status", values) ->
@@ -292,6 +358,10 @@ let outliner_rich_block_view ?(show_code_language = true) ~allow_drag model_sour
            "selectionMember", `Bool (View_base.row_selected_ current row);
            "allowsDrag", `Bool allow_drag;
            "isTask", `Bool is_task;
+           "completed", `Bool (View_base.outliner_row_completed_ row);
+           "showsReminderAction", `Bool true;
+           "reminderTitle", `String (reminder_action_title current row);
+           "appleReminder", metadata_member "appleReminder" row;
            "discussionsAvailable", `Bool (current.collaboration <> `Null && metadata_member "discussionKind" row <> `String "thread");
            "isComment", `Bool (metadata_member "discussionKind" row = `String "comment");
            "statuses", `List statuses;
@@ -797,6 +867,9 @@ let native_outliner_row ?payload_model_source ~allow_drag ~trailing_inset model_
       "selectionMode", `Bool (View_base.outliner_selection_active_ current);
       "selectionMember", `Bool (View_base.row_selected_ current row);
       "isTask", metadata_member "isTask" row;
+      "showsReminderAction", `Bool true;
+           "reminderTitle", `String (reminder_action_title current row);
+      "appleReminder", metadata_member "appleReminder" row;
       "menuLabels", block_menu_labels current;
       "reactionChoices", block_menu_reactions current row;
       "editing", `Bool (View_rows.retained_row_editing_ retained);
@@ -2046,7 +2119,7 @@ let journal_task_row context model_source task_source send =
         if current.Model.tasks_view.group_by_page then ""
         else View_base.journal_display_title current day (task_text (journal_task_field "page" task)) in
       let dates = List.map (fun (key, name, image) ->
-        key, name, image, journal_task_field key task) task_date_fields in
+        key, name, image, journal_task_field key task, journal_task_field (key ^ "Day") task) task_date_fields in
       (current.Model.language, current.system_language), dates, page,
       journal_task_field "repeat" task <> `Null) model_source task_source in
     let metadata = reactive (fun (_, dates, page, repeats) ->
@@ -2055,16 +2128,17 @@ let journal_task_row context model_source task_source send =
         View_property.compact_task_metadata ?icon_name ?overdue_signal ~label
           ~identifier:("journal-task." ^ id ^ "." ^ uuid)
           (Signal.constant context.Lui_ui.ui_scheduler value) on_press in
-      let dates = List.filter_map (fun (key, name, image, date) ->
+      let dates = List.filter_map (fun (key, name, image, date, day) ->
+        let calendar_day = match day with `Int day -> Some day | _ -> None in
         match date with
         | `Int date ->
           let overdue_signal = if key <> "deadline" then None else
             Some (Signal.map (fun (current : Model.logseq_model) ->
               match journal_task_field "day" current.journal_tasks with
-              | `Int today -> View_property.task_date_overdue ~today date
+              | `Int today -> Option.fold ~none:(View_property.task_date_overdue ~today date) ~some:(fun day -> day < today) calendar_day
               | _ -> false) model_source) in
           Some (chip key ~icon_name:image ?overdue_signal ~label:(View_base.tr current name)
-            (View_property.task_date_label current date)
+            (View_property.task_date_label ?calendar_day current date)
             (fun () -> ignore (send (Model.OpenBlockTaskDate (uuid, key)))))
         | _ -> None) dates in
       let repeat =

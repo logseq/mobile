@@ -116,6 +116,7 @@ type settings_projection =
   ; system_language : string option
   ; spell_check : bool
   ; auto_correction : bool
+  ; automatic_task_reminders : bool
   ; sidebar_tabs : string list
   ; base_url : string
   ; version : string
@@ -339,11 +340,12 @@ type composer_submission =
   ; capture_status : task_status option
   ; capture_tags : sidebar_page list
   ; capture_graph_id : string option
-  ; capture_dates : (string * int) list
+  ; capture_dates : (string * Task_recurrence.date_selection) list
   }
 
 type logseq_effect =
   | PresentAccountProfileEffect of int
+  | PresentAppleRemindersEffect of int * (string * string) option
   | PushPreferenceEffect of int * push_preferences
   | CollaborationEffect of int * string
   | PdfAnnotationEffect of int * string
@@ -498,6 +500,8 @@ type logseq_model =
   ; community_links : settings_community_link list
   ; spell_check : bool
   ; auto_correction : bool
+  ; task_notifications_blocked : bool
+  ; automatic_task_reminders : bool
   ; base_url : string
   ; base_url_draft : string
   ; version : string
@@ -539,10 +543,11 @@ type logseq_model =
   ; composer_tags_loading : bool
   ; composer_assets : composer_asset list
   ; composer_autofocus : bool
-  ; composer_task_dates : (string * int) list
+  ; composer_task_dates : (string * Task_recurrence.date_selection) list
   ; composer_task_date_field : string option
   ; composer_reference_query : string option
   ; composer_reference_candidates : outliner_autocomplete_candidate list
+  ; composer_completion_caret : int option
   ; composer_reference_caret : int option
   ; capture_confirmation : int option
   ; pending_effects : logseq_effect list
@@ -653,8 +658,9 @@ type logseq_action =
   | ToggleComposerTodo
   | OpenComposerTaskDate of string
   | CloseComposerTaskDate
-  | SetComposerTaskDate of string * int option
+  | SetComposerTaskDate of string * Task_recurrence.date_selection option
   | OpenComposerReference
+  | InsertComposerReference of string * int
   | SearchComposerReference of string
   | ChooseComposerReference of string
   | DismissComposerReference
@@ -751,9 +757,11 @@ type logseq_action =
   | ChooseJournalTitleFormat of string
   | ToggleSpellCheck of bool
   | ToggleAutoCorrection of bool
+  | ToggleAutomaticTaskReminders of bool
   | ChangeBaseURL of string
   | ApplySettings
   | ExportGraphDatabase
+  | SetTaskNotificationsBlocked of bool
   | OpenExternalURL of string
   | OpenRuntimeLog
   | DismissRuntimeLog
@@ -764,6 +772,7 @@ type logseq_action =
   | RefreshRuntimeLog
   | CopyRuntimeLog
   | OpenAccountProfile
+  | OpenAppleReminders of (string * string) option
   | RequestSignOut
   | CancelSignOut
   | SignOut
@@ -932,6 +941,8 @@ let initial () =
     community_links = settings_community_links ();
     spell_check = true;
     auto_correction = true;
+    task_notifications_blocked = false;
+    automatic_task_reminders = false;
     base_url = "https://api.logseq.io";
     base_url_draft = "https://api.logseq.io";
     version = "Development";
@@ -977,6 +988,7 @@ let initial () =
     composer_task_date_field = None;
     composer_reference_query = None;
     composer_reference_candidates = [];
+    composer_completion_caret = None;
     composer_reference_caret = None;
     capture_confirmation = None;
     result_view_feedback = [];
@@ -1055,7 +1067,8 @@ let effect_id eff =
   | PersistComposerDraftEffect (id, _) -> id
   | PersistUISessionEffect (id, _) -> id
   | PresentJournalCalendarEffect id -> id
-  | PresentAttachmentEffect (id, _) -> id
+  | PresentAttachmentEffect (id, _)
+  | PresentAppleRemindersEffect (id, _) -> id
   | PresentAssetEffect (id, _, _, _) -> id
   | PresentPageShareEffect (id, _, _) -> id
   | SetPageFavoriteEffect (id, _, _) -> id
@@ -1640,6 +1653,7 @@ let current_settings (current : logseq_model) =
     system_language = Some current.system_language;
     spell_check = current.spell_check;
     auto_correction = current.auto_correction;
+    automatic_task_reminders = current.automatic_task_reminders;
     (* Preserve the legacy preference field for native settings round trips. *)
     sidebar_tabs = [ "journals"; "graphs"; "flashcards" ];
     base_url = String.trim current.base_url;
@@ -1753,7 +1767,8 @@ let open_task_date_editor current targets editing field =
   match current.selected_graph_id, targets with
   | Some graph, owner :: _ ->
     let key = "task-dates." ^ string_of_int current.next_effect_id in
-    let payload = Yojson.Basic.to_string (`Assoc ["key", `String key; "mode", `String "taskDates";
+    let mode = if field = "reminder" then "taskReminder" else "taskDates" in
+    let payload = Yojson.Basic.to_string (`Assoc ["key", `String key; "mode", `String mode;
       "graphId", `String graph; "ownerUuid", `String owner; "attr", `String "logseq.property/scheduled";
       "targets", `List (List.map (fun uuid -> `String uuid) targets)]) in
     let editor = {task_date_key = key; task_date_graph = graph; task_date_targets = targets;
@@ -2155,8 +2170,10 @@ let composer_edit_caret previous next =
   let caret = char_boundary (next_length - common_suffix 0) in
   prefix, Outliner_state.utf16_length (String.sub next 0 caret)
 
-let composer_reference_request active previous draft =
-  let edit_start, caret = composer_edit_caret previous draft in
+let composer_reference_request ?inserted_caret active previous draft =
+  let edit_start, caret = match inserted_caret with
+    | Some caret -> 0, caret
+    | None -> composer_edit_caret previous draft in
   match Outliner_state.autocomplete_for draft caret with
   | Some { Outliner_state.kind = Node; query } ->
     let caret_byte = Outliner_state.byte_index_of_utf16 draft caret in
@@ -2465,7 +2482,8 @@ let rec update (current : logseq_model) action =
     let editing = match current.outliner_editing with
       | Some editing when editing.editing_uuid = uuid -> Some uuid
       | _ -> None in
-    if field = "scheduled" || field = "deadline" then open_task_date_editor current [uuid] editing field
+    if field = "scheduled" || field = "deadline" || field = "reminder"
+    then open_task_date_editor current [uuid] editing field
     else current
   | ToggleJournalTaskSection group when not (task_group_toggle_allowed current group) -> current
   | ToggleJournalTaskSection section ->
@@ -2885,9 +2903,11 @@ let rec update (current : logseq_model) action =
        reads true while the field is unfocused *)
     { current with composer_autofocus = not current.composer_autofocus }
   | ApplyComposerDraft draft -> { current with composer_draft = draft }
-  | ChangeComposerDraft draft ->
+  | ChangeComposerDraft draft when draft = current.composer_draft -> current
+  | ChangeComposerDraft draft | InsertComposerReference (draft, _) ->
     let active = Option.bind current.composer_reference_caret (fun _ -> current.composer_reference_query) in
-    let request = composer_reference_request active
+    let inserted_caret = match action with InsertComposerReference (_, caret) -> Some caret | _ -> None in
+    let request = composer_reference_request ?inserted_caret active
       current.composer_draft draft in
     let query = Option.map fst request in
     let updated =
@@ -2895,6 +2915,7 @@ let rec update (current : logseq_model) action =
         current with
         composer_draft = draft;
         composer_autofocus = false;
+        composer_completion_caret = None;
         composer_reference_query = query;
         composer_reference_caret = Option.map snd request;
         composer_reference_candidates =
@@ -2922,14 +2943,14 @@ let rec update (current : logseq_model) action =
     let draft =
       match current.composer_reference_query, current.composer_reference_caret with
       | Some _, Some caret ->
-        Option.map fst (Outliner_state.complete_node_text current.composer_draft caret value)
-      | Some _, None -> Some (append_composer_reference current.composer_draft value)
+        Outliner_state.complete_node_text current.composer_draft caret value |> Option.map (fun (text, caret) -> text, Some caret)
+      | Some _, None -> Some (append_composer_reference current.composer_draft value, None)
       | None, _ -> None
     in
     let closed = update current DismissComposerReference in
     (match draft with
-     | Some draft ->
-       let updated = {closed with composer_draft = draft; composer_autofocus = not current.composer_autofocus;
+     | Some (draft, caret) ->
+       let updated = {closed with composer_draft = draft; composer_completion_caret = caret; composer_autofocus = not current.composer_autofocus;
          pending_effects = remove_composer_draft_effects current.pending_effects} in
        enqueue_effect updated (PersistComposerDraftEffect (updated.next_effect_id, draft))
      | None -> closed)
@@ -2988,6 +3009,7 @@ let rec update (current : logseq_model) action =
               composer_draft = "";
               composer_autofocus = true;
               composer_task_dates = [];
+              composer_completion_caret = None;
               composer_reference_query = None;
               composer_reference_caret = None;
               composer_reference_candidates = [];
@@ -3646,6 +3668,7 @@ let rec update (current : logseq_model) action =
       system_language = Option.value ~default:current.system_language settings.system_language;
       spell_check = settings.spell_check;
       auto_correction = settings.auto_correction;
+      automatic_task_reminders = settings.automatic_task_reminders;
       base_url = settings.base_url;
       base_url_draft = settings.base_url;
       version = settings.version;
@@ -3789,6 +3812,8 @@ let rec update (current : logseq_model) action =
      | _ -> current)
   | ToggleSpellCheck enabled ->
     persist_settings_change current { current with spell_check = enabled }
+  | ToggleAutomaticTaskReminders enabled ->
+    persist_settings_change current { current with automatic_task_reminders = enabled }
   | ToggleAutoCorrection enabled ->
     persist_settings_change current
       { current with auto_correction = enabled }
@@ -3816,6 +3841,7 @@ let rec update (current : logseq_model) action =
   | ExportGraphDatabase ->
     let id = current.next_effect_id in
     enqueue_effect current (ExportGraphDatabaseEffect id)
+  | SetTaskNotificationsBlocked blocked -> {current with task_notifications_blocked = blocked}
   | OpenExternalURL url ->
     let id = current.next_effect_id in
     enqueue_effect current (OpenExternalURLEffect (id, url))
@@ -3893,6 +3919,8 @@ let rec update (current : logseq_model) action =
         | _ -> current.runtime_log_records))
   | OpenAccountProfile ->
     enqueue_effect {current with settings_open = false} (PresentAccountProfileEffect current.next_effect_id)
+  | OpenAppleReminders task ->
+    enqueue_effect {current with settings_open = false} (PresentAppleRemindersEffect (current.next_effect_id, task))
   | RequestSignOut ->
     { current with pending_sign_out = true; settings_open = false }
   | CancelSignOut ->

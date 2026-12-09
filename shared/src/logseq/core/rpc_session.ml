@@ -1662,8 +1662,13 @@ let send_tagged session input fields =
     let* uuid = Rpc.required_string fields "uuid" in
     let* now = Rpc.optional_int fields "now" in
     let* status = Rpc.optional_status_payload input in
-    let* scheduled = Rpc.optional_int fields "scheduled" in
-    let* deadline = Rpc.optional_int fields "deadline" in
+    let task_date name = match List.assoc_opt name fields with
+      | None | Some `Null -> Ok None
+      | Some input -> (match Task_recurrence.parse_date_selection input with
+          | Some date -> Ok (Some date)
+          | None -> Error "Choose a valid date and time") in
+    let* scheduled = task_date "scheduled" in
+    let* deadline = task_date "deadline" in
     let now = Option.value ~default:(now_ms ()) now in
     let text = String.trim text in
     if text = "" then Error "Enter text to capture" else
@@ -1687,11 +1692,19 @@ let send_tagged session input fields =
           Ok (Ops.Atomic [intent; Ops.Set_property {Ops.uuid; attr = "logseq.property/status";
             expected = Effects.stored_status_value db uuid;
             value = Some (Effects.status_reference status)}]) in
-      let date_changes = List.filter_map (fun (attr, value) ->
-        Option.map (fun value -> {Ops.attr; expected = None; value = Some (Ops.Int_value value)}) value)
+      let dates = List.filter_map (fun (attr, selection) ->
+        Option.map (fun selection ->
+          let timestamp, day = match selection with
+            | Task_recurrence.Date_and_time timestamp -> timestamp, None
+            | Task_recurrence.Calendar_day day ->
+              let timestamp = Task_recurrence.midnight day in timestamp, Some (timestamp, day) in
+          {Ops.attr; expected = None; value = Some (Ops.Int_value timestamp)}, (attr, day)) selection)
         ["logseq.property/scheduled", scheduled; "logseq.property/deadline", deadline] in
-      let intent = if date_changes = [] then intent
-        else Ops.Atomic [intent; Ops.Set_properties {Ops.uuid; updated_at = None; changes = date_changes}] in
+      let* intent = match dates with [] -> Ok intent | _ ->
+        let* db = match query_db session with Some db -> Ok db | None -> Error "The graph is unavailable" in
+        let changes, days = List.split dates in
+        let calendar_dates = List.filter_map (fun (attr, day) -> Task_recurrence.calendar_day_edit db uuid attr day) days in
+        Ok (Ops.Atomic (intent :: Ops.Set_properties {uuid; updated_at = None; changes} :: calendar_dates)) in
       Ok {operation with Ops.intent = intent}
   in
   match prepared with
@@ -1715,6 +1728,92 @@ let composer_references session fields =
     Rpc.success (`Assoc ["selectedGraphId", (match (state session).config with Some config -> `String config.graph_id | None -> `Null);
       "composerReferences", `Assoc ["query", `String query;
         "candidates", Rpc.reference_candidates_json (outliner_context session) query]])
+
+let apple_reminders_databases session fields =
+  let ( let* ) = Result.bind in
+  let* graph = Rpc.required_string fields "graphId" in
+  let* device = Rpc.required_string fields "device" in
+  match active_graph_db session graph, (state session).config, (host session).Types.authoritative_graph_db with
+  | Some db, Some config, Some authoritative
+    when config.Api.graph_id = graph && selected_graph_is_unlocked session && projection_server_t session <> None ->
+    let* authoritative = Option.to_result ~none:"The graph is unavailable" (authoritative ()) in
+    Ok (graph, device, db, authoritative)
+  | _ -> Error "The graph is unavailable"
+
+let configure_apple_reminders session fields =
+  let ( let* ) = Result.bind in
+  let result =
+    let* _, device, db, authoritative = apple_reminders_databases session fields in
+    let* expected = Rpc.optional_string fields "expected" in
+    let* value = Rpc.optional_string fields "configuration" in
+    let key = Apple_reminders.configuration_key in
+    if Apple_reminders.configuration db <> expected
+      || Apple_reminders.configuration authoritative <> expected then
+      Error "The Apple Reminders configuration changed"
+    else if (expected <> None && Apple_reminders.owner expected <> Some device)
+      || (value <> None && Apple_reminders.owner value <> Some device) then
+      Error "Another device manages Apple Reminders for this graph"
+    else Ok (Apple_reminders.write db key value) in
+  match result, editing_cursor session with
+  | Ok intent, Ok cursor -> stage_result session (fresh_squuid ()) cursor intent
+  | Error message, _ -> Rpc.failure "apple_reminders_configuration" message
+  | _, Error (code, message) -> Rpc.failure code message
+
+let change_apple_reminder session input fields =
+  let ( let* ) = Result.bind in
+  let result =
+    let* _, device, db, authoritative = apple_reminders_databases session fields in
+    let* uuid = Rpc.required_string fields "uuid" in
+    let* expected = Rpc.optional_string fields "expectedLink" in
+    let* link = Rpc.optional_string fields "link" in
+    let* configuration = Rpc.required_string fields "configuration" in
+    let* import = Rpc.optional_string fields "importTitle" in
+    let key = Apple_reminders.configuration_key in
+    let link_key = Apple_reminders.link_key uuid in
+    if not (Ref_text.is_uuid uuid) then Error "Invalid task ID"
+    else if Apple_reminders.configuration db <> Some configuration
+      || Apple_reminders.configuration authoritative <> Some configuration
+      || Apple_reminders.owner (Some configuration) <> Some device then
+      Error "This device is not authorized to sync Apple Reminders"
+    else if Apple_reminders.read db link_key <> expected then Error "The Apple reminder link changed"
+    else
+      let current = Apple_reminders.snapshot_task db uuid in
+      let now = now_ms () in
+      let edits = Yojson.Basic.Util.member "changes" input in
+      let* edits = match edits with `Null -> Ok [] | `Assoc edits -> Ok edits | _ -> Error "Invalid task changes" in
+      let* writes, db, current = match import with
+        | None -> Ok ([], db, current)
+        | Some title when current = `Null && Apple_reminders.live db uuid = None && expected = None ->
+          let* operations = capture_operations session uuid (Apple_reminders.literal title) now None in
+          let writes = List.map (fun (operation : Ops.pending_operation) -> operation.intent) operations in
+          let* tx = Pending_projection.compile db (Ops.Atomic writes) in
+          let db = Datascript.db_with tx db in
+          Ok (writes, db, Apple_reminders.snapshot_task db uuid)
+        | Some _ -> Error "The imported task already exists" in
+      let expected_task = Yojson.Basic.Util.member "expectedTask" input in
+      let same_task = match expected_task, current with
+        | `Assoc expected, `Assoc current -> List.sort compare expected = List.sort compare current
+        | _ -> expected_task = current in
+      if import = None && not same_task then
+        Error "The Logseq task changed"
+      else
+        try
+          let task_edits = if edits = [] then []
+            else if Apple_reminders.live db uuid = None then invalid_arg "The Logseq task is unavailable"
+            else Apple_reminders.task_edits db ~uuid ~now ~new_uuid:fresh_squuid ~current edits in
+          let link_write = Apple_reminders.write db link_key link in
+          let require_owner = Apple_reminders.write db key (Some configuration) in
+          let clear_manual = match expected, link with
+            | (None | Some ""), Some value when value <> ""
+              && Task_reminders.kv db (Task_reminders.reminder_key uuid) <> None ->
+              [Task_reminders.set_reminder uuid None]
+            | _ -> [] in
+          Ok (Ops.Atomic (require_owner :: writes @ task_edits @ (link_write :: clear_manual)))
+        with Invalid_argument message | Failure message -> Error message in
+  match result, editing_cursor session with
+  | Ok intent, Ok cursor -> stage_result session (fresh_squuid ()) cursor intent
+  | Error message, _ -> Rpc.failure "apple_reminder_changed" message
+  | _, Error (code, message) -> Rpc.failure code message
 
 let send_task session input fields =
   match
@@ -2426,6 +2525,37 @@ let rec dispatch session action payload =
       handle
   in
   match action with
+  | "appleRemindersSnapshot" -> object_action (fun _ fields ->
+    match apple_reminders_databases session fields, Rpc.optional_string fields "uuid" with
+    | Ok (graph, device, db, authoritative), Ok uuid ->
+      let include_disconnected = List.assoc_opt "includeDisconnected" fields = Some (`Bool true) in
+      Rpc.success (Apple_reminders.snapshot ~graph ~device ~include_disconnected ?uuid db authoritative)
+    | Error message, _ | _, Error message -> Rpc.failure "apple_reminders_unavailable" message)
+  | "configureAppleReminders" -> object_action (fun _ fields -> configure_apple_reminders session fields)
+  | "changeAppleReminder" -> object_action (fun input fields -> change_apple_reminder session input fields)
+  | "taskReminders" -> object_action (fun _ fields ->
+    match Rpc.required_string fields "graphId" with
+    | Ok graph_id when selected_graph_is_unlocked session && projection_server_t session <> None ->
+      (match active_graph_db session graph_id, s.config with
+       | Some db, Some config when config.Api.graph_id = graph_id ->
+         Rpc.success (`Assoc ["ready", `Bool true; "complete", `Bool true; "graphId", `String graph_id;
+           "tasks", `List (Task_reminders.reminders db)])
+       | _ -> Rpc.failure "graph_unavailable" "The graph is not available")
+    | _ -> Rpc.failure "graph_unavailable" "The graph is not available")
+  | "setTaskReminder" -> object_action (fun _ fields ->
+    let ( let* ) = Result.bind in
+    let update =
+      let* graph_id = Rpc.required_string fields "graphId" in
+      let* uuid = Rpc.required_string fields "uuid" in
+      let* time = Rpc.optional_int fields "timestampMs" in
+      match active_graph_db session graph_id, s.config with
+      | Some db, Some config when config.Api.graph_id = graph_id && selected_graph_is_unlocked session ->
+        Task_reminders.set_manual db ~uuid ~now:(now_ms ()) time
+      | _ -> Error "The graph is not available" in
+    match update, editing_cursor session with
+    | Ok intent, Ok cursor -> stage_result session (fresh_squuid ()) cursor intent
+    | Error message, _ -> Rpc.failure "invalid_task_reminder" message
+    | _, Error (code, message) -> Rpc.failure code message)
   | "widgetSnapshot" ->
     (match payload with
      | None -> widget_snapshot session
@@ -2747,6 +2877,8 @@ let rec dispatch session action payload =
            let column = if member "mode" input = `String "taskDates" then
              Journal_task_dates.values db (Journal_task_dates.targets db
                (Json.Util.to_list (member "targets" input)))
+           else if member "mode" input = `String "taskReminder" then
+             `Assoc ["targets", `List [`Assoc (Task_reminders.reminder_details db owner)]]
            else if member "mode" input = `String "filter" then
              Result_view.filter_values db ~owner ~feature:(required "featureType" input) ~attr
            else if attr = "block/title" || attr = "block/tags" || String.starts_with ~prefix:"user.property/" attr
@@ -2855,6 +2987,8 @@ let rec dispatch session action payload =
            | Some (`String graph), Some config -> graph = config.Api.graph_id
            | _ -> false in
          if not same_graph then Rpc.failure "stale_graph" "The active graph changed. Reopen the editor"
+         else if Json.Util.member "action" input = `String "setTaskReminder" then
+           dispatch session "setTaskReminder" (Some payload)
          else if Json.Util.member "action" input = `String "refreshJournalTasks" then (
            let day = `Int (Model.journal_day_for_ms (now_ms ())) in
            if Json.Util.member "day" input = day then
@@ -2864,7 +2998,7 @@ let rec dispatch session action payload =
            match editing_cursor session with
            | Error (code, message) -> Rpc.failure code message
            | Ok cursor ->
-             let intent = Journal_task_dates.mutation db input in
+             let intent = Journal_task_dates.mutation db ~now:(now_ms ()) input in
              let flush = match Json.Util.member "editingUuid" input, (state session).outliner_state.editing with
                | `Null, _ -> Ok ()
                | `String uuid, Some editing when editing.uuid = uuid ->

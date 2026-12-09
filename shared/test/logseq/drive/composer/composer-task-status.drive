@@ -7,7 +7,7 @@ wait prop:accessibility-identifier=application.shell
 wait prop:accessibility-identifier=button.composer.expand
 press prop:accessibility-identifier=button.composer.expand
 wait prop:accessibility-identifier=surface.composer.root
-wait prop:accessibility-identifier=field.composer
+wait ext:composer-input
 wait prop:accessibility-identifier=button.task-status
 press prop:accessibility-identifier=button.task-status
 expect prop:accessibility-identifier=button.composer.scheduled

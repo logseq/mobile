@@ -132,7 +132,7 @@ let mutation db ~now ~fresh_uuid input =
       let value = if language = "" then None else Some (Pending_ops.String_value language) in
       Ok (Pending_ops.Atomic [
         Pending_ops.Set_property {uuid; attr = "logseq.property.code/lang"; expected; value};
-        Pending_ops.Set_key_value {key = "logseq.kv/latest-code-lang"; value}]))
+        Pending_ops.Set_key_value {key = "logseq.kv/latest-code-lang"; value; expected = None}]))
     else if action = `String "addTags" && has_batch_owners then (
       let owners = match member "blockUuids" input with
         | `List owners -> List.map (function

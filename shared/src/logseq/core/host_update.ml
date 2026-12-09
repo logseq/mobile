@@ -33,6 +33,7 @@ type host_settings =
   ; system_language : string option
   ; spell_check : bool
   ; auto_correction : bool
+  ; automatic_task_reminders : bool
   ; sidebar_tabs : string list
   ; base_url : string
   ; version : string
@@ -85,6 +86,7 @@ let settings value =
       system_language = (match Util.member "systemLanguage" value with `String value -> Some value | _ -> None);
       spell_check = bool_field "spellCheck" value;
       auto_correction = bool_field "autoCorrection" value;
+      automatic_task_reminders = (Util.member "automaticTaskReminders" value = `Bool true);
       sidebar_tabs = string_vector (Util.member "sidebarTabs" value);
       base_url = string_field "baseURL" value;
       version = string_field "version" value;

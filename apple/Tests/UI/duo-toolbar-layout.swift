@@ -86,8 +86,8 @@ import LogseqModel
         let sideActions = ["button.navigation.camera", "button.navigation.audio", "button.navigation.search", "button.navigation.capture"]
         func sideActionsVisible() -> Bool { sideActions.allSatisfy { node($0) != nil } }
         func focusedComposer() -> UITextView? {
-            guard node("field.composer") != nil else { return nil }
-            return views(window).compactMap { $0 as? UITextView }.first { $0.isFirstResponder }
+            views(window).compactMap { $0 as? UITextView }
+                .first { $0.accessibilityIdentifier == "field.composer" && $0.isFirstResponder }
         }
         func verifySideInteractions() async throws {
             guard let audio = node("button.navigation.audio") else { throw failure("Missing side recording action") }

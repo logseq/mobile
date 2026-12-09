@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -28,6 +30,7 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Button
 import androidx.compose.material3.TextField
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -43,10 +46,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.lui.LuiExtensionContext
 import dev.lui.LuiExtensionEventSchema
@@ -57,9 +63,16 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlinx.coroutines.delay
 import org.json.JSONObject
+import org.json.JSONArray
+import com.logseq.logseq.R
+import com.logseq.logseq.TaskReminderAlarms
 
 internal fun LuiExtensionRegistry.registerTaskDateSheet() {
     val value = LuiExtensionProperty("value", LuiExtensionValueKind.STRING, required = true)
@@ -101,6 +114,11 @@ private fun TaskDateSheet(context: LuiExtensionContext, state: JSONObject) {
         onDismissRequest = { context.emit("dismiss") },
         sheetState = sheetState,
     ) {
+        val presets = state.optJSONArray("reminderPresets")
+        if (presets != null) {
+            TaskReminderControls(context, state, presets)
+            return@ModalBottomSheet
+        }
         val focus = LocalFocusManager.current
         val ready = state.optBoolean("ready")
         val waiting = state.optBoolean("waiting")
@@ -176,6 +194,93 @@ private fun TaskDateSheet(context: LuiExtensionContext, state: JSONObject) {
                     enabled = enabled,
                     modifier = Modifier.padding(horizontal = 12.dp).testTag("task-dates.clear"),
                 ) { Text(state.optString("clearTitle")) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TaskReminderControls(context: LuiExtensionContext, state: JSONObject, presets: JSONArray) {
+    val host = LocalContext.current
+    val enabled = state.optBoolean("ready") && !state.optBoolean("waiting")
+    val zone = ZoneId.systemDefault()
+    val saved = if (state.isNull("value")) null
+        else Instant.ofEpochMilli(state.getLong("value")).atZone(zone)
+    var selection by remember { mutableStateOf<ZonedDateTime?>(null) }
+    var selectedPreset by remember { mutableStateOf<Int?>(null) }
+    val format = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
+    val blocked = state.optBoolean("reminderNotificationsBlocked")
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).testTag("sheet.task-reminder")
+        .semantics { testTagsAsResourceId = true }) {
+        Column(Modifier.weight(1f, fill = false).heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+            Text(state.getString("title"), style = MaterialTheme.typography.titleLarge)
+            Text(state.optString("reminderStatus"))
+            if (!state.isNull("reminderTime")) {
+                Text(Instant.ofEpochMilli(state.getLong("reminderTime")).atZone(zone).format(format))
+            }
+            if (!state.isNull("error")) Text(state.getString("error"), color = MaterialTheme.colorScheme.error)
+            if (blocked) {
+                Text(state.optString("reminderBlockedTitle"))
+                TextButton(onClick = {
+                    host.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, host.packageName))
+                }) { Text(state.optString("reminderSettingsTitle")) }
+            } else if (!TaskReminderAlarms.canScheduleExactly(host)) {
+                Text(stringResource(R.string.task_reminder_inexact))
+                TextButton(onClick = {
+                    host.startActivity(android.content.Intent(
+                        android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                        android.net.Uri.fromParts("package", host.packageName, null),
+                    ))
+                }) { Text(stringResource(R.string.task_reminder_exact_settings)) }
+            }
+            repeat(presets.length()) { index ->
+                TextButton(enabled = enabled, onClick = {
+                    val now = ZonedDateTime.now(zone).truncatedTo(ChronoUnit.SECONDS)
+                    selectedPreset = index
+                    selection = when (index) {
+                        0 -> now.plusMinutes(20)
+                        1 -> now.plusHours(1)
+                        2 -> now.plusHours(3)
+                        3 -> now.toLocalDate().plusDays(1).atTime(9, 0).atZone(zone)
+                        4 -> now.toLocalDate().plusWeeks(1).atTime(9, 0).atZone(zone)
+                        else -> selection ?: saved?.takeIf { it.isAfter(now) } ?: now.plusHours(1)
+                    }
+                }, modifier = Modifier.semantics { selected = selectedPreset == index }) {
+                    Text(presets.getString(index))
+                    if (selectedPreset == index) Icon(Icons.Filled.Check, contentDescription = null)
+                }
+            }
+            val date = selection
+            if (selectedPreset == 5 && date != null) Row {
+                TextButton(enabled = enabled, onClick = {
+                    android.app.DatePickerDialog(host, { _, year, month, day ->
+                        selection = LocalDate.of(year, month + 1, day).atTime(date.toLocalTime()).atZone(zone)
+                    }, date.year, date.monthValue - 1, date.dayOfMonth).show()
+                }) { Text(stringResource(R.string.task_reminder_date)) }
+                TextButton(enabled = enabled, onClick = {
+                    android.app.TimePickerDialog(host, { _, hour, minute ->
+                        selection = date.toLocalDate().atTime(hour, minute).atZone(zone)
+                    }, date.hour, date.minute, android.text.format.DateFormat.is24HourFormat(host)).show()
+                }) { Text(stringResource(R.string.task_reminder_time)) }
+            }
+            if (state.optBoolean("canClear")) {
+                TextButton(enabled = enabled, onClick = { context.emit("clear") }) {
+                    Text(state.optString("reminderClearTitle", state.getString("clearTitle")))
+                }
+            }
+        }
+        selection?.let { date ->
+            val time = date.toInstant().toEpochMilli()
+            HorizontalDivider()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(date.format(format), modifier = Modifier.weight(1f))
+                Button(enabled = enabled && !blocked && date.isAfter(ZonedDateTime.now(zone)), onClick = {
+                    context.emit("choose", mapOf("value" to time.toString()))
+                }) { Text(state.getString("submitTitle")) }
+            }
+            if (!state.isNull("reminderScheduled") && state.optLong("reminderScheduled") != time) {
+                Text(state.optString("reminderChangeNote"), style = MaterialTheme.typography.bodySmall)
             }
         }
     }

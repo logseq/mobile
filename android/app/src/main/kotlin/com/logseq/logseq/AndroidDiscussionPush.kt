@@ -67,7 +67,7 @@ internal class AndroidDiscussionPush(private val context: Context) {
                     context, Manifest.permission.POST_NOTIFICATIONS,
                 ) != PackageManager.PERMISSION_GRANTED
             ) {
-                if (activity?.requestDiscussionNotificationPermission() != true) {
+                if (activity?.requestNotificationPermission() != true) {
                     throw DiscussionPushException("Allow notifications in system settings")
                 }
             }

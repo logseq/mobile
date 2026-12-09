@@ -101,6 +101,7 @@ type settings_projection =
   ; system_language : string option
   ; spell_check : bool
   ; auto_correction : bool
+  ; automatic_task_reminders : bool
   ; sidebar_tabs : string list
   ; base_url : string
   ; version : string
@@ -324,11 +325,12 @@ type composer_submission =
   ; capture_status : task_status option
   ; capture_tags : sidebar_page list
   ; capture_graph_id : string option
-  ; capture_dates : (string * int) list
+  ; capture_dates : (string * Task_recurrence.date_selection) list
   }
 
 type logseq_effect =
   | PresentAccountProfileEffect of int
+  | PresentAppleRemindersEffect of int * (string * string) option
   | PushPreferenceEffect of int * push_preferences
   | CollaborationEffect of int * string
   | PdfAnnotationEffect of int * string
@@ -483,6 +485,8 @@ type logseq_model =
   ; community_links : settings_community_link list
   ; spell_check : bool
   ; auto_correction : bool
+  ; task_notifications_blocked : bool
+  ; automatic_task_reminders : bool
   ; base_url : string
   ; base_url_draft : string
   ; version : string
@@ -524,10 +528,11 @@ type logseq_model =
   ; composer_tags_loading : bool
   ; composer_assets : composer_asset list
   ; composer_autofocus : bool
-  ; composer_task_dates : (string * int) list
+  ; composer_task_dates : (string * Task_recurrence.date_selection) list
   ; composer_task_date_field : string option
   ; composer_reference_query : string option
   ; composer_reference_candidates : outliner_autocomplete_candidate list
+  ; composer_completion_caret : int option
   ; composer_reference_caret : int option
   ; capture_confirmation : int option
   ; pending_effects : logseq_effect list
@@ -638,8 +643,9 @@ type logseq_action =
   | ToggleComposerTodo
   | OpenComposerTaskDate of string
   | CloseComposerTaskDate
-  | SetComposerTaskDate of string * int option
+  | SetComposerTaskDate of string * Task_recurrence.date_selection option
   | OpenComposerReference
+  | InsertComposerReference of string * int
   | SearchComposerReference of string
   | ChooseComposerReference of string
   | DismissComposerReference
@@ -736,9 +742,11 @@ type logseq_action =
   | ChooseJournalTitleFormat of string
   | ToggleSpellCheck of bool
   | ToggleAutoCorrection of bool
+  | ToggleAutomaticTaskReminders of bool
   | ChangeBaseURL of string
   | ApplySettings
   | ExportGraphDatabase
+  | SetTaskNotificationsBlocked of bool
   | OpenExternalURL of string
   | OpenRuntimeLog
   | DismissRuntimeLog
@@ -749,6 +757,7 @@ type logseq_action =
   | RefreshRuntimeLog
   | CopyRuntimeLog
   | OpenAccountProfile
+  | OpenAppleReminders of (string * string) option
   | RequestSignOut
   | CancelSignOut
   | SignOut

@@ -1218,6 +1218,154 @@ let built_in_tag_db () =
         add 105 "block/uuid" (Ds.Uuid "done");
         add 105 "block/title" (Ds.String "Done")])
 
+let manual_reminders_use_scheduled () =
+  let scheduled = Task_recurrence.scheduled in
+  let deadline = Task_recurrence.deadline in
+  let time = 1_797_000_000_000 in
+  let later = time + 3_600_000 in
+  let stamp time = Ds.Int64 (Int64.of_int time) in
+  let db = with_tx (built_in_tag_db ())
+    [add 10 "logseq.property/status" (Ds.Ref 104);
+     add 10 "block/title" (Ds.String "Review **release notes**");
+     add 110 "db/ident" (Ds.Keyword scheduled);
+     add 110 "logseq.property/type" (Ds.Keyword "datetime");
+     add 10 deadline (stamp later)] in
+  let set db time = match Task_reminders.set_manual db ~uuid:"block" ~now:100 time with
+    | Ok intent -> apply_intent db intent
+    | Error message -> fail message in
+  let manual_time db = Task_reminders.manual_time_for_uuid db "block" in
+  let saved = set db (Some time) in
+  check_eq ~msg:"Manual reminders reuse the existing graph schema" saved.Ds.schema db.Ds.schema;
+  check_eq (value saved "block" scheduled) (Some (stamp time));
+  check_eq (value saved "block" deadline) (Some (stamp later));
+  check_eq (manual_time saved) (Some time);
+  let projection = List.hd (Task_reminders.reminders saved) in
+  check_eq (Json.Util.member "title" projection) (`String "Review release notes");
+  check_eq (Json.Util.member "manual" projection) (`Bool true);
+  check_eq (Json.Util.member "timestampMs" (Json.Util.member "temporal" projection)) (`Int time);
+  let moved = with_tx saved [add 10 scheduled (stamp later)] in
+  check_eq (manual_time moved) (Some later);
+  let cleared = set moved None in
+  check_eq (value cleared "block" scheduled) (Some (stamp later));
+  check_eq (manual_time cleared) None;
+  check_eq ~msg:"Clearing the manual reminder preserves automatic Scheduled eligibility"
+    (List.assoc_opt "automatic" (Task_reminders.reminder_details cleared "block"))
+    (Some (`Assoc ["kind", `String "datetime"; "timestampMs", `Int later]));
+  check_eq (Json.Util.member "manual" (List.hd (Task_reminders.reminders cleared))) (`Bool false);
+  let repeating = with_tx db [add 10 (Task_recurrence.repeat_attr "repeated?") (Ds.Bool true)] in
+  let repeating = set repeating (Some time) in
+  check_eq (manual_time repeating) (Some time);
+  check_eq (manual_time (with_tx repeating [add 10 scheduled (stamp later)])) None;
+  let legacy = with_tx db [add 120 "db/ident" (Ds.Keyword "logseq.kv/task-reminder.block");
+                            add 120 "kv/value" (Ds.Vector [stamp time])] in
+  check_eq (manual_time legacy) (Some time);
+  check_eq (value (set legacy (Some time)) "block" scheduled) (Some (stamp time))
+
+let apple_reminder_edits_sync_schedule_deadline_and_priority () =
+  let priority = "logseq.property/priority" in
+  let scheduled = Task_recurrence.scheduled in
+  let deadline = Task_recurrence.deadline in
+  let db = with_tx (built_in_tag_db ())
+    [add 10 "logseq.property/status" (Ds.Ref 104);
+     add 110 "db/ident" (Ds.Keyword scheduled);
+     add 110 "logseq.property/type" (Ds.Keyword "datetime");
+     add 111 "db/ident" (Ds.Keyword deadline);
+     add 111 "logseq.property/type" (Ds.Keyword "datetime");
+     add 112 "db/ident" (Ds.Keyword (priority ^ ".high"))] in
+  let current db = Apple_reminders.snapshot_task db "block" in
+  let edit db changes =
+    Apple_reminders.task_edits db ~uuid:"block" ~now:1_797_000_000_000
+      ~new_uuid:(fun () -> fail "Timed values should not need a journal") ~current:(current db) changes
+    |> fun edits -> apply_intent db (Ops.Atomic edits) in
+  let fire = 1_797_000_060_000 in
+  let due = fire + 3_600_000 in
+  let synced = edit db ["scheduled", `Assoc ["timestamp", `Int fire];
+                        "deadline", `Assoc ["timestamp", `Int due]; "priority", `String "high"] in
+  check_eq ~msg:"Apple Reminders sync reuses the existing graph schema" synced.Ds.schema db.Ds.schema;
+  let task = current synced in
+  check_eq (Json.Util.member "scheduled" task) (`Int fire);
+  check_eq (Json.Util.member "deadline" task) (`Int due);
+  check_eq (Json.Util.member "priority" task) (`String "high");
+  let cleared = edit synced ["scheduled", `Null; "priority", `Null] |> current in
+  check_eq (Json.Util.member "scheduled" cleared) `Null;
+  check_eq (Json.Util.member "priority" cleared) `Null;
+  check_eq (Json.Util.member "deadline" cleared) (`Int due)
+
+let canceled_tasks_stop_local_reminders_without_becoming_done () =
+  let time = 1_797_000_060_000 in
+  let build db status = with_tx db [add 10 Task_recurrence.status_attr (Ds.Ref status)] in
+  let db = with_tx (built_in_tag_db ())
+    [add 110 "db/ident" (Ds.Keyword Task_recurrence.canceled_ident)] in
+  let active = build db 104 in
+  let active = match Task_reminders.set_manual active ~uuid:"block" ~now:100 (Some time) with
+    | Ok write -> apply_intent active write
+    | Error message -> fail message in
+  check_eq (List.length (Task_reminders.reminders active)) 1;
+  let canceled = build active 110 in
+  let current = Apple_reminders.snapshot_task canceled "block" in
+  check_eq (Json.Util.member "canceled" current) (`Bool true);
+  check_eq (Json.Util.member "completed" current) (`Bool false);
+  check_eq (Task_reminders.reminders canceled) [];
+  let apple_completion_rejected = try
+    ignore (Apple_reminders.task_edits canceled ~uuid:"block" ~now:100 ~new_uuid:(fun () -> "unused")
+      ~current ["completed", `Bool true]);
+    false
+  with Invalid_argument _ -> true in
+  check apple_completion_rejected;
+  let reopened = build canceled 104 in
+  check_eq (List.length (Task_reminders.reminders reopened)) 1;
+  check_eq (Json.Util.member "canceled" (Apple_reminders.snapshot_task reopened "block")) (`Bool false)
+
+let task_calendar_days_preserve_explicit_midnight_and_independent_alarms () =
+  let module Task = Task_recurrence in
+  let day = 20261210 in
+  let midnight = Task.midnight day in
+  let first_alert = midnight - 3_600_000 in
+  let db = with_tx (built_in_tag_db ())
+    [add 10 Task.status_attr (Ds.Ref 104);
+     add 110 "db/ident" (Ds.Keyword Task.scheduled);
+     add 110 "logseq.property/type" (Ds.Keyword "datetime");
+     add 111 "db/ident" (Ds.Keyword Task.deadline);
+     add 111 "logseq.property/type" (Ds.Keyword "datetime")] in
+  let task db = Apple_reminders.snapshot_task db "block" in
+  let field db name = Json.Util.member name (task db) in
+  let edit db name value =
+    let input = `Assoc ["targets", Journal_task_dates.values db ["block", 10] |> Json.Util.member "targets";
+      "changes", `Assoc [name, value]] in
+    match Journal_task_dates.mutation db ~now:100 input with
+    | Some write -> apply_intent db write | None -> db in
+  let projected_date db = Task_reminders.reminders db |> List.hd |> Json.Util.member "temporal" in
+  let date_only = edit db "deadline" (`Assoc ["day", `Int day]) in
+  check_eq date_only.Ds.schema db.Ds.schema;
+  check_eq (field date_only "deadline") (`Int midnight);
+  check_eq (field date_only "deadlineDay") (`Int day);
+  let property db = Result_view.property_json db ~owner:"block" ~attr:Task.deadline
+    ~encode_block:(fun _ -> `Null) in
+  check_eq (Json.Util.member "calendarDay" (property date_only)) (`Int day);
+  check_eq (projected_date date_only) (`Assoc ["kind", `String "date"; "day", `Int day]);
+  let timed = edit date_only "deadline" (`Int midnight) in
+  check_eq (field timed "deadlineDay") `Null;
+  check_eq (Json.Util.member "calendarDay" (property timed)) `Null;
+  check_eq (projected_date timed) (`Assoc ["kind", `String "datetime"; "timestampMs", `Int midnight]);
+  let imported = Apple_reminders.task_edits timed ~uuid:"block" ~now:100
+    ~new_uuid:(fun () -> fail "Calendar metadata should not need a journal") ~current:(task timed)
+    ["deadline", `Assoc ["timestamp", `Int midnight; "day", `Int day; "dateOnly", `Bool true]]
+    |> fun edits -> apply_intent timed (Ops.Atomic edits) in
+  check_eq (field imported "deadlineDay") (`Int day);
+  let next_day = 20261211 in
+  let series = edit imported "scheduled" (`Int first_alert)
+    |> fun db -> with_tx db [add 10 (Task.repeat_attr "repeated?") (Ds.Bool true)] in
+  let moved = edit series "deadline" (`Assoc ["day", `Int next_day]) in
+  check_eq (field moved "deadlineDay") (`Int next_day);
+  check_eq ~msg:"Editing Deadline leaves the independent Scheduled alert in place"
+    (field moved "scheduled") (`Int first_alert);
+  let advanced = match Task.complete_repetition moved ~uuid:"block"
+    ~expected:(Some (Ops.Ref_ident Task.todo_ident)) ~now:(first_alert - 1) with
+    | Some write -> apply_intent moved write | None -> fail "Could not complete the occurrence" in
+  check_eq (field advanced "deadlineDay") (`Int 20261212);
+  check_eq ~msg:"Completing the occurrence advances its Scheduled alert"
+    (field advanced "scheduled") (`Int (first_alert + 86_400_000))
+
 let task_properties_follow_master_tag_and_clear_semantics () =
   let status = "logseq.property/status" in
   let db = with_tx (built_in_tag_db ())
@@ -1492,6 +1640,10 @@ let cases =
       discussion_writes_reuse_the_thread_and_preserve_reaction_ownership;
     case "task properties follow master tag and clear semantics"
       task_properties_follow_master_tag_and_clear_semantics;
+    case "manual reminders use the scheduled date" manual_reminders_use_scheduled;
+    case "Apple reminder edits sync schedule, deadline, and priority" apple_reminder_edits_sync_schedule_deadline_and_priority;
+    case "canceled tasks stop local reminders without becoming Done" canceled_tasks_stop_local_reminders_without_becoming_done;
+    case "task calendar days preserve midnight and independent alarms" task_calendar_days_preserve_explicit_midnight_and_independent_alarms;
     case "built-in tags initialize behavior and render through cache"
       built_in_tags_initialize_behavior_and_render_through_cache;
     case "inline built-in tags initialize behavior" inline_built_in_tags_initialize_behavior;

@@ -7,7 +7,7 @@ press prop:accessibility-identifier=button.graph-add.confirm
 wait prop:accessibility-identifier=application.shell
 wait prop:accessibility-identifier=button.composer.expand
 press prop:accessibility-identifier=button.composer.expand
-wait prop:accessibility-identifier=field.composer
+wait ext:composer-input
 expect prop:accessibility-identifier=surface.composer.root
 press prop:accessibility-identifier=button.composer.tags
 wait prop:accessibility-identifier=view.edit.sheet.composer.tags
@@ -24,9 +24,9 @@ poll
 press prop:accessibility-identifier=view.edit.option.composer.tags.tag-1
 press prop:accessibility-identifier=view.edit.save.composer.tags
 wait prop:accessibility-identifier=button.composer.tag.remove.tag-1
-type prop:accessibility-identifier=field.composer "tagged note"
+ext ext:composer-input composer-input text-change '{"title":"tagged note"}'
 press prop:accessibility-identifier=button.send
-expect-prop prop:accessibility-identifier=field.composer text ""
+expect-prop ext:composer-input text ""
 wait text:"tagged note"
 expect text:'"title":"tagged note"'&text:'"uuid":"tag-1"'
 expect-absent prop:accessibility-identifier=button.composer.tag.remove.tag-1

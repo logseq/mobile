@@ -53,6 +53,7 @@ class AndroidPlatformServices(private val context: Context) {
                 "darkTheme" to normalizedDarkTheme(preferences.getString("logseq.darkTheme", null)),
                 "language" to preferences.getString("logseq.language", "system").orEmpty(),
                 "spellCheck" to preferences.getBoolean("logseq.editor.spellCheck", true),
+                "automaticTaskReminders" to preferences.getBoolean("logseq.automaticTaskReminders", false),
                 "autoCorrection" to preferences.getBoolean(
                     "logseq.editor.autoCorrection",
                     true,
@@ -81,6 +82,7 @@ class AndroidPlatformServices(private val context: Context) {
             )))
             .putString("logseq.language", settings.optString("language", "system"))
             .putBoolean("logseq.editor.spellCheck", settings.optBoolean("spellCheck", true))
+            .putBoolean("logseq.automaticTaskReminders", settings.optBoolean("automaticTaskReminders", false))
             .putBoolean(
                 "logseq.editor.autoCorrection",
                 settings.optBoolean("autoCorrection", true),
@@ -99,6 +101,10 @@ class AndroidPlatformServices(private val context: Context) {
     }
 
     fun openExternalUrl(url: String): Boolean {
+        if (url == "app-settings:") {
+            return start(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))
+        }
         val parsed = Uri.parse(url)
         if (parsed.scheme !in setOf("http", "https") || parsed.host.isNullOrBlank()) return false
         return start(Intent(Intent.ACTION_VIEW, parsed))

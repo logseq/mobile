@@ -28,20 +28,24 @@ class MainActivity : ComponentActivity() {
     private lateinit var runtime: LogseqRuntime
     private var entryToken = java.util.UUID.randomUUID().toString()
     private var entryHandled = false
-    private var discussionPermission: kotlinx.coroutines.CancellableContinuation<Boolean>? = null
-    private val requestDiscussionPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+    private var notificationPermission: kotlinx.coroutines.CancellableContinuation<Boolean>? = null
+    private val requestNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         result ->
-        discussionPermission?.let { continuation ->
-            discussionPermission = null
+        notificationPermission?.let { continuation ->
+            notificationPermission = null
             continuation.resumeWith(Result.success(result))
         }
     }
 
-    internal suspend fun requestDiscussionNotificationPermission(): Boolean =
+    internal val hasRequestedNotifications: Boolean
+        get() = getPreferences(MODE_PRIVATE).getBoolean("requestedNotifications", false)
+
+    internal suspend fun requestNotificationPermission(): Boolean =
         kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
-            check(discussionPermission == null)
-            discussionPermission = continuation
-            requestDiscussionPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+            check(notificationPermission == null)
+            notificationPermission = continuation
+            getPreferences(MODE_PRIVATE).edit().putBoolean("requestedNotifications", true).apply()
+            requestNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -140,6 +144,22 @@ class MainActivity : ComponentActivity() {
 
     private suspend fun handleAppIntent(intent: Intent?, token: String) {
         if (intent == null) return
+        if (intent.action == TaskReminderAlarms.OPEN) {
+            val path = intent.data?.pathSegments
+            if (path?.size == 2) {
+                val graphId = runCatching { java.util.UUID.fromString(path[0]) }.getOrNull()
+                val taskId = runCatching { java.util.UUID.fromString(path[1]) }.getOrNull()
+                if (graphId != null && taskId != null) {
+                    runtime.publishAppEntry(mapOf(
+                        "kind" to "task-reminder", "graphId" to graphId.toString(),
+                        "taskId" to taskId.toString(), "captureUuid" to entryId(token, "task-reminder"),
+                    ))
+                }
+            }
+            intent.action = Intent.ACTION_MAIN
+            intent.data = null
+            return
+        }
         val notificationGraph = intent.getStringExtra("graphId")
         val notificationEvent = intent.getStringExtra("eventId")
         if (notificationGraph != null && notificationEvent != null) {

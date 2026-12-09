@@ -5301,6 +5301,29 @@ let dictionaries = [
   ]);
   (* Simplified Chinese has one catalog. Locale ids such as zh-cn and zh-Hans resolve to zh-CN. *)
   ("zh-CN", [
+    ("Automatic task reminders", "自动任务提醒");
+    ("Manual reminder", "手动提醒");
+    ("Automatic reminder", "自动提醒");
+    ("No reminder", "未设置提醒");
+    ("Reminder blocked", "提醒未获授权");
+    ("Use automatic reminder", "恢复自动提醒");
+    ("Remove reminder", "移除提醒");
+    ("Saving will change Scheduled.", "保存会更改计划时间。");
+    ("System notifications are blocked", "系统通知未授权");
+    ("Open system settings", "打开系统设置");
+    ("Enable comment and reaction notifications", "开启评论与回应通知");
+    ("Turn off comment and reaction notifications", "关闭评论与回应通知");
+    ("Apple Reminders", "Apple 提醒事项");
+    ("Reminded by Apple", "由 Apple 提醒");
+    ("Apple reminder removed", "Apple 提醒事项已移除");
+    ("Remind me", "提醒我");
+    ("Clear reminder", "清除提醒");
+    ("In 20 minutes", "20 分钟后");
+    ("In 1 hour", "1 小时后");
+    ("In 3 hours", "3 小时后");
+    ("Next week", "下周");
+    ("Custom…", "自定义…");
+    ("Choose a future date and time", "请选择未来的日期和时间");
     ("Edit Profile", "编辑个人资料");
     ("Home", "首页");
     ("Tasks", "任务");
@@ -5804,6 +5827,29 @@ let dictionaries = [
     ("Report bug", "报告问题")
   ]);
   ("zh-hant", [
+    ("Automatic task reminders", "自動任務提醒");
+    ("Manual reminder", "手動提醒");
+    ("Automatic reminder", "自動提醒");
+    ("No reminder", "未設定提醒");
+    ("Reminder blocked", "提醒未獲授權");
+    ("Use automatic reminder", "恢復自動提醒");
+    ("Remove reminder", "移除提醒");
+    ("Saving will change Scheduled.", "儲存會更改計畫時間。");
+    ("System notifications are blocked", "系統通知未授權");
+    ("Open system settings", "開啟系統設定");
+    ("Enable comment and reaction notifications", "開啟留言與回應通知");
+    ("Turn off comment and reaction notifications", "關閉留言與回應通知");
+    ("Apple Reminders", "Apple 提醒事項");
+    ("Reminded by Apple", "由 Apple 提醒");
+    ("Apple reminder removed", "Apple 提醒事項已移除");
+    ("Remind me", "提醒我");
+    ("Clear reminder", "清除提醒");
+    ("In 20 minutes", "20 分鐘後");
+    ("In 1 hour", "1 小時後");
+    ("In 3 hours", "3 小時後");
+    ("Next week", "下週");
+    ("Custom…", "自訂…");
+    ("Choose a future date and time", "請選擇未來的日期和時間");
     ("Home", "首頁");
     ("Tasks", "任務");
     ("No tasks to show", "暫無任務");

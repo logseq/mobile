@@ -2,6 +2,9 @@ import Foundation
 import LUIAppleBackend
 import Observation
 import LogseqModel
+#if os(iOS)
+import UIKit
+#endif
 
 private enum LGEffectEncodingError: Error {
     case invalidUTF8
@@ -65,6 +68,7 @@ public struct LGSettingsPayload: Decodable, Equatable, Sendable {
     public let language: String
     public let spellCheck: Bool
     public let autoCorrection: Bool
+    public let automaticTaskReminders: Bool?
     public let sidebarTabs: [String]
     public let baseURL: String
 }
@@ -118,6 +122,7 @@ public final class LGPlatformEffectHandler: LGEffectExecuting {
     private let exportGraphDatabase: (@MainActor () async -> Bool)?
     private let graphEffect: (@MainActor (LGEffect) async -> LGEffectResolution)?
     private let presentJournalCalendar: (@MainActor () -> Bool)?
+    private let presentAppleReminders: (@MainActor (String?) -> Bool)?
     private let presentAttachment: (@MainActor (String) async -> Bool)?
     private let presentAsset: (@MainActor (LGAssetPresentationPayload) async -> URL?)?
     private let presentPageShare: (@MainActor (LGPageSharePayload) async -> Bool)?
@@ -136,6 +141,7 @@ public final class LGPlatformEffectHandler: LGEffectExecuting {
         exportGraphDatabase: (@MainActor () async -> Bool)? = nil,
         graphEffect: (@MainActor (LGEffect) async -> LGEffectResolution)? = nil,
         presentJournalCalendar: (@MainActor () -> Bool)? = nil,
+        presentAppleReminders: (@MainActor (String?) -> Bool)? = nil,
         presentAttachment: (@MainActor (String) async -> Bool)? = nil,
         presentAsset: (@MainActor (LGAssetPresentationPayload) async -> URL?)? = nil,
         presentPageShare: (@MainActor (LGPageSharePayload) async -> Bool)? = nil,
@@ -153,6 +159,7 @@ public final class LGPlatformEffectHandler: LGEffectExecuting {
         self.exportGraphDatabase = exportGraphDatabase
         self.graphEffect = graphEffect
         self.presentJournalCalendar = presentJournalCalendar
+        self.presentAppleReminders = presentAppleReminders
         self.presentAttachment = presentAttachment
         self.presentAsset = presentAsset
         self.presentPageShare = presentPageShare
@@ -260,8 +267,8 @@ public final class LGPlatformEffectHandler: LGEffectExecuting {
             case "open-external-url":
                 guard let url = URL(string: effect.text),
                       let scheme = url.scheme?.lowercased(),
-                      (scheme == "http" || scheme == "https"),
-                      url.host != nil,
+                      ((scheme == "http" || scheme == "https") && url.host != nil
+                          || effect.text == "app-settings:"),
                       let openExternalURL
                 else {
                     return LGEffectResolution(
@@ -292,6 +299,9 @@ public final class LGPlatformEffectHandler: LGEffectExecuting {
                 )
             case "present-journal-calendar":
                 return LGEffectResolution(succeeded: presentJournalCalendar?() ?? false,
+                    message: "", output: .discard)
+            case "present-apple-reminders":
+                return LGEffectResolution(succeeded: presentAppleReminders?(effect.text.isEmpty ? nil : effect.text) ?? false,
                     message: "", output: .discard)
             case "present-attachment":
                 guard let presentAttachment else {
@@ -416,27 +426,40 @@ private struct LGCoreEffectResponse: Decodable {
 }
 
 public final class LGCoreEffectExecutor: LGEffectExecuting {
+    private struct ReminderChange: Decodable {
+        let action: String
+        let graphId: String
+        let timestampMs: Int?
+    }
+
     private let callCore: @MainActor (LogseqRPCRequest) async -> String
     private let deleteLocalGraph: (@MainActor (String) async -> String)?
     private let platformEffect: (@MainActor (LGEffect) async -> LGEffectResolution)?
+    private let authorizeReminder: (@MainActor () async throws -> Void)?
+    private let refreshReminder: (@MainActor (String) async -> Void)?
 
     public init(
         callCore: @escaping @MainActor (LogseqRPCRequest) async -> String = { request in
             await LogseqCore.callAsync(request)
         },
         deleteLocalGraph: (@MainActor (String) async -> String)? = nil,
-        platformEffect: (@MainActor (LGEffect) async -> LGEffectResolution)? = nil
+        platformEffect: (@MainActor (LGEffect) async -> LGEffectResolution)? = nil,
+        authorizeReminder: (@MainActor () async throws -> Void)? = nil,
+        refreshReminder: (@MainActor (String) async -> Void)? = nil
     ) {
         self.deleteLocalGraph = deleteLocalGraph
         self.platformEffect = platformEffect
         self.callCore = callCore
+        self.authorizeReminder = authorizeReminder
+        self.refreshReminder = refreshReminder
     }
 
     public func execute(_ effect: LGEffect) async -> LGEffectResolution {
         switch effect.kind {
         case "report-error", "persist-ui-session", "persist-composer-draft", "sign-in", "save-settings", "refresh-runtime-log",
              "copy-runtime-log", "sign-out", "present-account-profile", "push-preference", "export-graph-database", "open-external-url",
-             "present-attachment", "present-journal-calendar", "present-asset", "present-page-share", "sync-now", "sync-pending":
+             "present-attachment", "present-journal-calendar", "present-apple-reminders", "present-asset", "present-page-share",
+             "sync-now", "sync-pending":
             guard let platformEffect else {
                 return LGEffectResolution(succeeded: false, message: "Platform settings handling is unavailable")
             }
@@ -456,17 +479,39 @@ public final class LGCoreEffectExecutor: LGEffectExecuting {
             if effect.kind == "refresh-graphs" {
                 return await Self.resolution(from: try await refreshGraphCatalog())
             }
+            let reminder: ReminderChange? = if effect.kind == "node-property",
+               let change = try? JSONDecoder().decode(ReminderChange.self, from: Data(effect.text.utf8)),
+               change.action == "setTaskReminder" { change } else { nil }
+            if reminder?.timestampMs != nil { try await authorizeReminder?() }
+
+            #if os(iOS)
+            var backgroundTask = UIBackgroundTaskIdentifier.invalid
+            func finishReminderSave() {
+                guard backgroundTask != .invalid else { return }
+                UIApplication.shared.endBackgroundTask(backgroundTask)
+                backgroundTask = .invalid
+            }
+            if reminder != nil, refreshReminder != nil {
+                backgroundTask = UIApplication.shared.beginBackgroundTask(
+                    withName: "Save task reminder", expirationHandler: finishReminderSave
+                )
+            }
+            defer { finishReminderSave() }
+            #endif
             let payload = String(decoding: try JSONEncoder().encode(effect), as: UTF8.self)
             let request = LogseqRPCRequest(method: "dispatch", params: LogseqRPCParams(
                 action: "executeEffect", payload: payload
             ))
             let resolution = await Self.resolution(from: await callCore(request))
+            if resolution.succeeded, let reminder {
+                await refreshReminder?(reminder.graphId)
+            }
             if effect.kind == "maintain-search-index", resolution.succeeded {
                 return LGEffectResolution(succeeded: true, message: resolution.message, output: .discard)
             }
             return resolution
         } catch {
-            return LGEffectResolution(succeeded: false, message: String(describing: error))
+            return LGEffectResolution(succeeded: false, message: error.localizedDescription)
         }
     }
 
