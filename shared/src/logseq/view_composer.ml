@@ -183,6 +183,18 @@ let composer_task_date_buttons context model_source send : t list =
   if uses_ios_composer_controls context then List.map (if_ ~test:visible) buttons
   else [if_ ~test:visible (row ~gap:8 ~cross:`center buttons)]
 
+let composer_reference_button context model_source send =
+  let label = View_base.tr (Signal.sample model_source) "Page reference" in
+  let accessibility_identifier = "button.composer.pageReference" in
+  let foreground = composer_action_foreground context in
+  let on_press = press send Model.OpenComposerReference in
+  if Lui_ui.host context = KotlinHost then
+    icon_button ~icon:(`app "toolbar-page-reference") ~variant:`ghost ~size:`icon
+      ~width:48 ~height:48 ~foreground ~label ~accessibility_identifier ~on_press []
+  else
+    button ~text:"[[]]" ~variant:`ghost ~width:32 ~height:44 ~padding_horizontal:0
+      ~foreground ~label ~accessibility_identifier ~on_press []
+
 let with_press handler (elem : t) : t =
  custom (fun context parent ->
   let node = mount context ?parent elem in
@@ -300,16 +312,18 @@ let composer_surface model_source ?key ?accessibility_identifier ?attachments ?t
   let grow = if compact then None else Some 1.0 in
   let surface =
     if Lui_ui.host context = KotlinHost then
+      let leading_controls =
+        match actions with
+        | [] -> spacer ~grow:1.0 ~accessibility_identifier:"spacer.composer.controls" []
+        | _ -> scroll ~orientation:`horizontal ~height:48 ~grow:1.0
+            [row ~gap:8 ~cross:`center actions] in
       column ?key ?accessibility_identifier ?grow ~gap:4 ~padding:8
         ~background:"surface-container-highest" ~corner_radius:28
         (attachment_strip
          @ [ field;
              row ~gap:8 ~height:48 ~cross:`center
                ~accessibility_identifier:"row.composer.controls"
-               (actions
-                @ [ spacer ~grow:1.0
-                      ~accessibility_identifier:"spacer.composer.controls" [] ]
-                @ send_button) ])
+               (leading_controls :: send_button) ])
     else
     (* Keep the established Apple capsule and its unused-space focus targets. *)
     column ?key ?accessibility_identifier ?grow ~min_height:58 ~main:`end_
@@ -410,6 +424,7 @@ let composer_view (context : Lui_ui.ui_context) model_source send : t =
                  ~label:(View_base.tr (Signal.sample model_source) "Add tags") ~accessibility_identifier:"button.composer.tags"
                  ~disabled_signal:(Signal.map (fun (model : Model.logseq_model) -> model.composer_tags_loading) model_source)
                  ~on_press:(press send Model.OpenComposerTags) []];
+               stack [composer_reference_button context model_source send];
              ])
            ~send_icon:(if Lui_ui.host context = KotlinHost then `send
                        else `app "arrow-up")

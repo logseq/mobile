@@ -19,6 +19,8 @@ appId: com.logseq.logseq
     id: "button.outliner.editor.indent"
 - assertVisible:
     id: "button.outliner.editor.tag"
+- assertVisible:
+    id: "button.outliner.editor.pageReference"
 - tapOn:
     id: "button.outliner.editor.more"
 - assertVisible:
@@ -51,11 +53,6 @@ appId: com.logseq.logseq
 - extendedWaitUntil:
     visible: "Task: None"
     timeout: 2000
-- tapOn:
-    id: "button.outliner.editor.more"
-- assertVisible:
-    id: "button.outliner.editor.pageReference"
-- pressKey: BACK
 - assertVisible:
     id: "button.outliner.editor.hideKeyboard"
 - takeScreenshot: tests/e2e/screenshots/android-editor-trailing

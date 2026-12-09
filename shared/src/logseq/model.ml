@@ -654,6 +654,8 @@ type logseq_action =
   | OpenComposerTaskDate of string
   | CloseComposerTaskDate
   | SetComposerTaskDate of string * int option
+  | OpenComposerReference
+  | SearchComposerReference of string
   | ChooseComposerReference of string
   | DismissComposerReference
   | ClearTaskStatus
@@ -1912,7 +1914,8 @@ let composer_for_graph (current : logseq_model) graph_id =
   if current.selected_graph_id = graph_id then current
   else {current with composer_tags = []; composer_tag_choices = [];
     composer_tags_open = false; composer_tags_loading = false;
-    composer_reference_query = None; composer_reference_candidates = []}
+    composer_reference_query = None; composer_reference_caret = None;
+    composer_reference_candidates = []}
 
 let resolve_failed_effect (current : logseq_model) eff message =
   match eff with
@@ -2161,6 +2164,32 @@ let composer_reference_request active previous draft =
       (Outliner_state.last_substring (String.sub draft 0 caret_byte) "[[") in
     if active = None && not typed then None else Some (query, caret)
   | _ -> None
+
+let load_composer_references current query =
+  let pending_effects = List.filter (function
+    | LoadComposerReferencesEffect _ -> false | _ -> true) current.pending_effects in
+  enqueue_effect {current with pending_effects}
+    (LoadComposerReferencesEffect (current.next_effect_id, query))
+
+let append_composer_reference draft value =
+  let length = String.length draft in
+  let follows_code_fence =
+    match String.rindex_opt draft '\n' with
+    | None -> false
+    | Some newline ->
+      let line = String.trim (String.sub draft (newline + 1) (length - newline - 1)) in
+      String.length line >= 3
+      && (line.[0] = '`' || line.[0] = '~')
+      && String.for_all (Char.equal line.[0]) line
+  in
+  let separator =
+    if length = 0 then ""
+    else if follows_code_fence then "\n"
+    else match draft.[length - 1] with
+      | ' ' | '\t' | '\r' | '\n' -> ""
+      | _ -> " "
+  in
+  draft ^ separator ^ "[[" ^ value ^ "]]"
 
 let remove_composer_draft_effects effects =
   List.filter
@@ -2857,7 +2886,8 @@ let rec update (current : logseq_model) action =
     { current with composer_autofocus = not current.composer_autofocus }
   | ApplyComposerDraft draft -> { current with composer_draft = draft }
   | ChangeComposerDraft draft ->
-    let request = composer_reference_request current.composer_reference_query
+    let active = Option.bind current.composer_reference_caret (fun _ -> current.composer_reference_query) in
+    let request = composer_reference_request active
       current.composer_draft draft in
     let query = Option.map fst request in
     let updated =
@@ -2876,29 +2906,42 @@ let rec update (current : logseq_model) action =
     let id = updated.next_effect_id in
     let persisted = enqueue_effect updated (PersistComposerDraftEffect (id, draft)) in
     (match query with
-     | Some query when query <> Option.value ~default:"" current.composer_reference_query
-                       || current.composer_reference_query = None ->
-       let pending = List.filter (function
-         | LoadComposerReferencesEffect _ -> false | _ -> true) persisted.pending_effects in
-       enqueue_effect {persisted with pending_effects = pending}
-         (LoadComposerReferencesEffect (persisted.next_effect_id, query))
+     | Some query when Some query <> active -> load_composer_references persisted query
      | _ -> persisted)
+  | OpenComposerReference ->
+    load_composer_references
+      {current with composer_reference_query = Some ""; composer_reference_caret = None;
+       composer_reference_candidates = []} ""
+  | SearchComposerReference query ->
+    (match current.composer_reference_query, current.composer_reference_caret with
+     | Some previous, None when previous <> query ->
+       load_composer_references {current with composer_reference_query = Some query;
+         composer_reference_candidates = []} query
+     | _ -> current)
   | ChooseComposerReference value ->
-    let caret = Option.bind current.composer_reference_query
-      (fun _ -> current.composer_reference_caret) in
-    (match Option.bind caret (fun caret ->
-       Outliner_state.complete_node_text current.composer_draft caret value) with
-     | Some (draft, _) ->
-       let updated = {current with composer_draft = draft; composer_autofocus = not current.composer_autofocus;
-         composer_reference_query = None; composer_reference_candidates = [];
+    let draft =
+      match current.composer_reference_query, current.composer_reference_caret with
+      | Some _, Some caret ->
+        Option.map fst (Outliner_state.complete_node_text current.composer_draft caret value)
+      | Some _, None -> Some (append_composer_reference current.composer_draft value)
+      | None, _ -> None
+    in
+    let closed = update current DismissComposerReference in
+    (match draft with
+     | Some draft ->
+       let updated = {closed with composer_draft = draft; composer_autofocus = not current.composer_autofocus;
          pending_effects = remove_composer_draft_effects current.pending_effects} in
        enqueue_effect updated (PersistComposerDraftEffect (updated.next_effect_id, draft))
-     | None -> {current with composer_reference_query = None; composer_reference_candidates = []})
+     | None -> closed)
   | DismissComposerReference ->
-    {current with composer_reference_query = None; composer_reference_candidates = []}
+    let refocus = current.composer_reference_query <> None && current.composer_reference_caret = None in
+    {current with composer_reference_query = None; composer_reference_caret = None;
+      composer_reference_candidates = [];
+      composer_autofocus = if refocus then not current.composer_autofocus else current.composer_autofocus}
   | DismissComposer when current.discussion_composition <> None -> update current CloseDiscussion
   | DismissComposer ->
-    let closed = { current with composer_expanded = false; composer_autofocus = false } in
+    let closed = { (update current DismissComposerReference) with
+      composer_expanded = false; composer_autofocus = false } in
     if current.composer_task_defaulted && String_kit.is_blank current.composer_draft
        && current.composer_assets = [] && current.composer_tags = [] && current.composer_task_dates = []
     then clear_task_status closed
@@ -2946,6 +2989,7 @@ let rec update (current : logseq_model) action =
               composer_autofocus = true;
               composer_task_dates = [];
               composer_reference_query = None;
+              composer_reference_caret = None;
               composer_reference_candidates = [];
               pending_effects =
                 remove_composer_draft_effects current.pending_effects;

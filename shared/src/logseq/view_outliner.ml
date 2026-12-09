@@ -1689,10 +1689,19 @@ let outliner_autocomplete_bar (context : Lui_ui.ui_context) model_source send : 
 
 let composer_reference_bar (context : Lui_ui.ui_context) model_source send : t =
   let tr = View_base.tr (Signal.sample model_source) in
+  let show_search (current : Model.logseq_model) = current.composer_reference_caret = None in
   column ~gap:2 ~padding:8 ~height:220 ~max_height:220 ~cross:`stretch ~main:`start
     ~accessibility_identifier:"toolbar.composer.references" [
     row ~grow:0.0 ~main:`space_between ~cross:`center [
-      text ~value:(tr "Pages") ~font_size:"13" ~foreground:"muted-foreground" ~padding_horizontal:8 [];
+      if_ ~test:(reactive show_search model_source)
+        (View_base.filter_search_field ~model_source ~grow:1.0 ~autofocus:true
+          ~text_signal:(reactive (fun (current : Model.logseq_model) ->
+            Option.value ~default:"" current.composer_reference_query) model_source)
+          ~placeholder:(tr "Search") ~label:(tr "Page reference")
+          ~accessibility_identifier:"field.composer.references.search"
+          ~on_input:(on_input send (fun query -> Model.SearchComposerReference query)) ());
+      if_ ~test:(reactive (fun current -> not (show_search current)) model_source)
+        (text ~value:(tr "Pages") ~font_size:"13" ~foreground:"muted-foreground" ~padding_horizontal:8 []);
       button ~text:(tr "Close") ~variant:`ghost ~height:36 ~label:(tr "Close suggestions")
         ~accessibility_identifier:"button.composer.references.dismiss"
         ~on_press:(fun _ -> ignore (send Model.DismissComposerReference)) []];
@@ -1821,6 +1830,8 @@ let outliner_editor_toolbar (context : Lui_ui.ui_context) model_source send
             if_ ~test:show_task_dates (android_date "deadline" "Deadline" "deadline");
             toolbar_button model_source (`app "toolbar-tag") "Tag"
               "button.outliner.editor.tag" "tag" send;
+            toolbar_button model_source (`app "toolbar-page-reference") "Page reference"
+              "button.outliner.editor.pageReference" "pageReference" send;
             toolbar_button model_source (`app "toolbar-outdent") "Outdent"
               "button.outliner.editor.outdent" "outdent" send;
             toolbar_button model_source (`app "toolbar-indent") "Indent"
@@ -1839,7 +1850,6 @@ let outliner_editor_toolbar (context : Lui_ui.ui_context) model_source send
                 more_item "toolbar-camera" "Take photo" "button.outliner.editor.camera" "camera";
                 more_item "toolbar-audio" "Record audio" "button.outliner.editor.audio" "audio";
                 more_item "toolbar-attachment" "Upload asset" "button.outliner.editor.attachment" "attachment";
-                more_item "toolbar-page-reference" "Page reference" "button.outliner.editor.pageReference" "pageReference";
               ]);
             toolbar_button model_source (`app "toolbar-hide-keyboard") "Hide keyboard"
               "button.outliner.editor.hideKeyboard" "hideKeyboard" send;
@@ -1865,6 +1875,16 @@ let outliner_editor_toolbar (context : Lui_ui.ui_context) model_source send
           "button.outliner.editor.task" "task";
         if_toolbar ~test:show_task_dates (ios_date "scheduled" "Scheduled" "calendar");
         if_toolbar ~test:show_task_dates (ios_date "deadline" "Deadline" "deadline");
+        apple_icon_button (`app "toolbar-tag") "Tag"
+          "button.outliner.editor.tag" "tag";
+        Lui_elements.toolbar_button ~variant:`ghost ~width:38 ~height:42
+          ~label:(View_base.tr (Signal.sample model_source) "Page reference")
+          ~accessibility_identifier:"button.outliner.editor.pageReference"
+          ~on_press:(fun _ ->
+            ignore
+              (send
+                 (Model.PerformOutlinerToolbarAction "pageReference")))
+          ~text:(View_base.tr (Signal.sample model_source) "[[]]") [];
         apple_icon_button (`app "toolbar-outdent") "Outdent"
           "button.outliner.editor.outdent" "outdent";
         apple_icon_button (`app "toolbar-indent") "Indent"
@@ -1875,20 +1895,10 @@ let outliner_editor_toolbar (context : Lui_ui.ui_context) model_source send
           "button.outliner.editor.moveDown" "moveDown";
         toolbar_new_block;
         toolbar_line_break;
-        apple_icon_button (`app "toolbar-tag") "Tag"
-          "button.outliner.editor.tag" "tag";
         apple_icon_button (`app "toolbar-camera") "Take photo"
           "button.outliner.editor.camera" "camera";
         apple_icon_button (`app "toolbar-audio") "Record audio"
           "button.outliner.editor.audio" "audio";
-        Lui_elements.toolbar_button ~variant:`ghost ~width:38 ~height:42
-          ~label:(View_base.tr (Signal.sample model_source) "Page reference")
-          ~accessibility_identifier:"button.outliner.editor.pageReference"
-          ~on_press:(fun _ ->
-            ignore
-              (send
-                 (Model.PerformOutlinerToolbarAction "pageReference")))
-          ~text:(View_base.tr (Signal.sample model_source) "[[]]") [];
         Lui_elements.toolbar_icon_button ~icon:(`app "toolbar-hide-keyboard") ~variant:`ghost
           ~width:42 ~height:42 ~label:(View_base.tr (Signal.sample model_source) "Hide keyboard")
           ~accessibility_identifier:"button.outliner.editor.hideKeyboard"
