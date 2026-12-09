@@ -287,15 +287,6 @@ public struct LogseqRootView : View {
             saveSettings: { settings in
                 let defaults = UserDefaults.standard
                 let previousBaseURL = LogseqSettingsPolicy.storedBaseURL(in: defaults)
-                if let enabled = settings.automaticTaskReminders,
-                   enabled != defaults.bool(forKey: TaskReminderCoordinator.automaticSetting) {
-                    if enabled { try await taskReminders.requestPermission() }
-                    defaults.set(enabled, forKey: TaskReminderCoordinator.automaticSetting)
-                    if !enabled { await taskReminders.clear(automaticOnly: true).value }
-                    if let graph = store.snapshot.selectedGraphId {
-                        await taskReminders.refresh(graphID: graph, automatic: enabled).value
-                    }
-                }
                 defaults.set(settings.appearance, forKey: "logseq.appearance")
                 if let darkTheme = settings.darkTheme {
                     defaults.set(LogseqDarkTheme(storedValue: darkTheme).rawValue, forKey: LogseqDarkTheme.storageKey)
@@ -316,6 +307,15 @@ public struct LogseqRootView : View {
                 defaults.set(settings.baseURL, forKey: "logseq.baseURL")
                 if LogseqSettingsPolicy.storedBaseURL(in: defaults) != previousBaseURL {
                     try await graphLifecycle.reconfigureAPI()
+                }
+                if let enabled = settings.automaticTaskReminders,
+                   enabled != defaults.bool(forKey: TaskReminderCoordinator.automaticSetting) {
+                    defaults.set(enabled, forKey: TaskReminderCoordinator.automaticSetting)
+                    if enabled { try await taskReminders.requestPermission() }
+                    if !enabled { await taskReminders.clear(automaticOnly: true).value }
+                    if let graph = store.snapshot.selectedGraphId {
+                        await taskReminders.refresh(graphID: graph, automatic: enabled).value
+                    }
                 }
             },
             persistComposerDraft: { draft in
