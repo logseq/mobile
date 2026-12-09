@@ -4,7 +4,7 @@ import Testing
 @testable import Logseq
 
 private enum RefreshReply {
-    case http(Int, String)
+    case http(Int, String, delay: TimeInterval? = nil)
     case network(URLError.Code)
 }
 
@@ -29,6 +29,10 @@ private final class RefreshReplies: @unchecked Sendable {
     func remove(_ host: String) {
         _ = lock.withLock { replies.removeValue(forKey: host) }
     }
+
+    func remaining(_ host: String) -> Int {
+        lock.withLock { replies[host]?.count ?? 0 }
+    }
 }
 
 private final class RefreshURLProtocol: URLProtocol, @unchecked Sendable {
@@ -49,29 +53,37 @@ private final class RefreshURLProtocol: URLProtocol, @unchecked Sendable {
         switch Self.replies.take(url.host!) {
         case .network(let code):
             client?.urlProtocol(self, didFailWithError: URLError(code))
-        case .http(let status, let body):
-            let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
-                headerFields: ["Content-Type": "application/json"])!
-            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: Data(body.utf8))
-            client?.urlProtocolDidFinishLoading(self)
+        case .http(let status, let body, let delay):
+            let send = { @Sendable in
+                let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil,
+                    headerFields: ["Content-Type": "application/json"])!
+                self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+                self.client?.urlProtocol(self, didLoad: Data(body.utf8))
+                self.client?.urlProtocolDidFinishLoading(self)
+            }
+            if let delay {
+                DispatchQueue.global().asyncAfter(deadline: .now() + delay, execute: send)
+            } else {
+                send()
+            }
         }
     }
 }
 
 @Suite struct CognitoRefreshTests {
-    private static let success = RefreshReply.http(200,
-        #"{"AuthenticationResult":{"IdToken":"renewed-id-token","RefreshToken":"rotated-refresh-token","ExpiresIn":3600}}"#)
+    private static let rotatedTokens = #"{"AuthenticationResult":{"IdToken":"renewed-id-token","RefreshToken":"rotated-refresh-token","ExpiresIn":3600}}"#
+    private static let success = RefreshReply.http(200, rotatedTokens)
 
     @MainActor private func withProvider(
         replies: [RefreshReply],
         expiresAt: Date = .distantPast,
         refreshToken: String = "stored-refresh-token",
+        expectedRemainingReplies: Int? = nil,
         check: (CognitoAuthProvider, CognitoTokenStore) async throws -> Void
     ) async throws {
         let host = UUID().uuidString.lowercased() + ".auth-test.invalid"
         let store = CognitoTokenStore(service: "com.logseq.auth-tests." + host)
-        try store.save(CognitoStoredTokens(idToken: "expired-id-token", refreshToken: refreshToken,
+        try await store.save(CognitoStoredTokens(idToken: "expired-id-token", refreshToken: refreshToken,
             expiresAt: expiresAt))
         RefreshURLProtocol.replies.register(host, replies)
         let configuration = URLSessionConfiguration.ephemeral
@@ -80,11 +92,32 @@ private final class RefreshURLProtocol: URLProtocol, @unchecked Sendable {
         defer {
             session.invalidateAndCancel()
             RefreshURLProtocol.replies.remove(host)
-            try? store.clear()
         }
         let provider = CognitoAuthProvider(region: "test", userPoolId: "test", appClientId: "test",
             tokenStore: store, urlSession: session, endpoint: URL(string: "https://\(host)/")!)
-        try await check(provider, store)
+        do {
+            try await check(provider, store)
+        } catch {
+            _ = try? await store.remove()
+            throw error
+        }
+        _ = try await store.remove()
+        if let expectedRemainingReplies {
+            #expect(RefreshURLProtocol.replies.remaining(host) == expectedRemainingReplies)
+        }
+    }
+
+    @Test @MainActor func overlappingCallersShareOneRefreshAndPersistTheRotation() async throws {
+        try await withProvider(replies: [
+            .http(200, Self.rotatedTokens, delay: 0.25),
+            .http(400, #"{"__type":"RefreshTokenReuseException"}"#),
+        ], expectedRemainingReplies: 1) { provider, store in
+            async let first = provider.apiToken()
+            async let second = provider.apiToken()
+            let tokens = try await [first, second]
+            #expect(tokens == ["renewed-id-token", "renewed-id-token"])
+            #expect(try await store.load()?.refreshToken == "rotated-refresh-token")
+        }
     }
 
     @Test @MainActor func temporaryFailuresRetainCredentialsAndRetryWithoutSigningIn() async throws {
@@ -103,12 +136,12 @@ private final class RefreshURLProtocol: URLProtocol, @unchecked Sendable {
                 await auth.restore()
                 #expect(auth.state == .signedIn)
                 #expect(auth.errorMessage != nil)
-                #expect(try store.load()?.refreshToken == "stored-refresh-token")
-                #expect(try store.load()?.idToken == "expired-id-token")
+                #expect(try await store.load()?.refreshToken == "stored-refresh-token")
+                #expect(try await store.load()?.idToken == "expired-id-token")
                 #expect(try await auth.apiToken() == "renewed-id-token")
                 #expect(auth.state == .signedIn)
                 #expect(auth.errorMessage == nil)
-                #expect(try store.load()?.refreshToken == "rotated-refresh-token")
+                #expect(try await store.load()?.refreshToken == "rotated-refresh-token")
             }
         }
     }
@@ -119,7 +152,7 @@ private final class RefreshURLProtocol: URLProtocol, @unchecked Sendable {
                 let auth = LogseqAuthenticationStore(provider: provider)
                 await auth.restore()
                 #expect(auth.state == .signedOut)
-                #expect(try store.load() == nil)
+                #expect(try await store.load() == nil)
             }
         }
     }
@@ -127,14 +160,14 @@ private final class RefreshURLProtocol: URLProtocol, @unchecked Sendable {
     @Test @MainActor func validTokenDoesNotRefresh() async throws {
         try await withProvider(replies: [], expiresAt: .distantFuture) { (provider, store) async throws in
             #expect(try await provider.apiToken() == "expired-id-token")
-            #expect(try store.load()?.refreshToken == "stored-refresh-token")
+            #expect(try await store.load()?.refreshToken == "stored-refresh-token")
         }
     }
 
     @Test @MainActor func missingRefreshTokenRequiresSignIn() async throws {
         try await withProvider(replies: [], refreshToken: "") { (provider, store) async throws in
             #expect(try await provider.apiToken() == nil)
-            #expect(try store.load() == nil)
+            #expect(try await store.load() == nil)
         }
     }
 
@@ -145,7 +178,7 @@ private final class RefreshURLProtocol: URLProtocol, @unchecked Sendable {
             #expect(result["signedIn"] as? Bool == true)
             #expect(!reply.contains("renewed-id-token"))
             #expect(!reply.contains("rotated-refresh-token"))
-            #expect(try store.load()?.idToken == "renewed-id-token")
+            #expect(try await store.load()?.idToken == "renewed-id-token")
         }
     }
 
@@ -158,7 +191,7 @@ private final class RefreshURLProtocol: URLProtocol, @unchecked Sendable {
                 let response = try await provider.authenticate(#"{"operation":"InitiateAuth","body":{}}"#)
                 #expect(!response.contains("signedIn"))
                 #expect(!response.contains("raw service details"))
-                #expect(try store.load()?.idToken == "expired-id-token")
+                #expect(try await store.load()?.idToken == "expired-id-token")
             }
         }
     }
@@ -169,7 +202,7 @@ private final class RefreshURLProtocol: URLProtocol, @unchecked Sendable {
                 _ = try await provider.authenticate(#"{"operation":"InitiateAuth","body":{}}"#)
                 Issue.record("An initial login requires a refresh token")
             } catch {
-                #expect(try store.load()?.idToken == "expired-id-token")
+                #expect(try await store.load()?.idToken == "expired-id-token")
             }
         }
     }

@@ -185,6 +185,9 @@ jobs:
       - name: Check sync recovery
         if: ${{ !matrix.duo }}
         run: python3 scripts/test-ios-sync-recovery.py --simulator
+      - name: Check Cognito refresh keeps the main thread responsive
+        if: ${{ !matrix.duo && !cancelled() && steps.boot-ready.outcome == 'success' }}
+        run: python3 apple/Tests/UI/run-simulator-runtime-check.py apple/Tests/UI/cognito-keychain-refresh.swift CognitoKeychainRefresh
       - name: Check editor focus
         if: ${{ !matrix.duo && !cancelled() && steps.boot-ready.outcome == 'success' }}
         run: python3 apple/Tests/UI/run-simulator-runtime-check.py apple/Tests/UI/outliner-editor-focus.swift OutlinerEditorFocusCheck
