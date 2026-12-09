@@ -4831,8 +4831,10 @@ let composer_matches_the_main_branch_expand_draft_and_send_contract () =
     ~msg:"composer controls keep a fixed footer height as the draft grows"
     (property_int renderer controls Lui_protocol.HeightValue)
     44;
-  check_eq ~msg:"main's controls include a flexible trailing spacer"
-    (List.length control_children) 5;
+  let tag, reference = List.nth control_children 2, List.nth control_children 3 in
+  check ~msg:"the page reference is directly after Tag in Capture"
+    (descendant_with_identifier renderer tag "button.composer.tags" <> -1
+     && descendant_with_identifier renderer reference "button.composer.pageReference" <> -1);
   check_eq ~msg:"the composer spacer remains directly testable"
     (property_string renderer control_spacer
        Lui_protocol.AccessibilityIdentifier)
@@ -5537,12 +5539,24 @@ let kotlin_composer_preserves_the_capture_contract () =
     (property_string renderer field Lui_protocol.TextValue) "  中文 📝\nCapture  ";
   check ~msg:"a restored draft enables Android Send"
     (property_bool renderer send_button Lui_protocol.Enabled);
+  let reference = descendant_with_identifier renderer chrome "button.composer.pageReference" in
+  dispatch application (Lui_protocol.Press reference);
+  flush application;
+  check_eq ~msg:"opening the reference search preserves the Capture draft"
+    (App.model application).composer_draft "  中文 📝\nCapture  ";
+  send application (Model.SearchComposerReference "Project");
+  flush application;
+  check ~msg:"Capture searches for nodes with the existing reference lookup"
+    (List.exists (function Model.LoadComposerReferencesEffect (_, "Project") -> true
+       | _ -> false) (App.model application).pending_effects);
+  send application (Model.ChooseComposerReference "project");
+  flush application;
   dispatch application (Lui_protocol.Press send_button);
   flush application;
   check_eq ~msg:"Android Send clears the model-owned draft"
     (App.model application).composer_draft "";
   check ~msg:"Android Send publishes the same trimmed capture as iOS"
-    (List.exists (function Model.SendCaptureEffect (_, "中文 📝\nCapture") -> true
+    (List.exists (function Model.SendCaptureEffect (_, "中文 📝\nCapture  [[project]]") -> true
        | _ -> false) (App.model application).pending_effects);
   check ~msg:"Android Send keeps capture expanded"
     (App.model application).composer_expanded
@@ -10708,7 +10722,7 @@ let kotlin_outliner_editor_toolbar_uses_a_material_bottom_surface () =
       else List.concat_map actions (children renderer id) in
     actions (descendant_with_node_kind renderer toolbar Lui_protocol.Scroll) in
   check_eq ~msg:"frequent editor actions remain in the horizontal toolbar"
-    (List.length scrolling_buttons) 9;
+    (List.length scrolling_buttons) 10;
   let hide_keyboard = descendant_with_identifier renderer toolbar
     "button.outliner.editor.hideKeyboard" in
   List.iter
@@ -10723,16 +10737,20 @@ let kotlin_outliner_editor_toolbar_uses_a_material_bottom_surface () =
          (property_string renderer button Lui_protocol.SizeValue)
          "icon")
     (hide_keyboard :: scrolling_buttons);
-  let line_break = List.nth scrolling_buttons 8 in
+  let line_break = List.nth scrolling_buttons 9 in
   check_eq ~msg:"line break follows the structural editor actions"
     (property_string renderer line_break Lui_protocol.AccessibilityIdentifier)
     "button.outliner.editor.lineBreak";
   let more = descendant_with_identifier renderer toolbar
     "button.outliner.editor.more" in
   let menu = descendant_with_node_kind renderer more Lui_protocol.DropdownMenu in
-  check_eq ~msg:"the pinned overflow exposes media and page reference"
-    (List.length (children renderer menu)) 4;
-  let page_reference = menu_item_with_text renderer more "Page reference" in
+  check_eq ~msg:"the pinned overflow exposes media"
+    (List.length (children renderer menu)) 3;
+  let tag, page_reference = List.nth scrolling_buttons 3, List.nth scrolling_buttons 4 in
+  check_eq ~msg:"page reference is directly after Tag in the editor"
+    (List.map (fun button -> property_string renderer button Lui_protocol.AccessibilityIdentifier)
+       [tag; page_reference])
+    ["button.outliner.editor.tag"; "button.outliner.editor.pageReference"];
   check_eq ~msg:"page reference uses its native bracket icon"
     (property_string renderer page_reference Lui_protocol.InlineIconName)
     "app:toolbar-page-reference";
@@ -10889,14 +10907,14 @@ let outliner_editor_toolbar_and_autocomplete_use_core_owned_state () =
       (6, "app:toolbar-move-down");
       (7, "app:toolbar-line-break");
       (8, "app:toolbar-tag");
-      (9, "app:toolbar-camera");
-      (10, "app:toolbar-audio");
+      (10, "app:toolbar-camera");
+      (11, "app:toolbar-audio");
     ];
   check_eq ~msg:"the iOS editor toolbar omits the file picker"
     (descendant_with_identifier renderer editor_toolbar
        "button.outliner.editor.attachment")
     (-1);
-  let page_reference_button = List.nth editor_buttons 11 in
+  let page_reference_button = List.nth editor_buttons 9 in
   let hide_keyboard_button = List.nth editor_buttons 12 in
   check_eq ~msg:"page reference retains main's compact symbolic label"
     (property_string renderer page_reference_button Lui_protocol.TextValue)

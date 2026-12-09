@@ -639,6 +639,8 @@ type logseq_action =
   | OpenComposerTaskDate of string
   | CloseComposerTaskDate
   | SetComposerTaskDate of string * int option
+  | OpenComposerReference
+  | SearchComposerReference of string
   | ChooseComposerReference of string
   | DismissComposerReference
   | ClearTaskStatus
