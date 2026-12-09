@@ -845,9 +845,11 @@ internal class LogseqRuntime(
         val resolution = executor.execute(effect)
         if (resolution is NativeEffectResolution.CoreResponse) trackSyncState(resolution.response)
         if (effect.kind == "save-outliner-editing" && resolution.succeeded) scheduleStoppedWidgetRefresh()
+        if (effect.kind == "delete-local-graph" && resolution.succeeded) {
+            TaskReminderAlarms.clear(activity, effect.text)
+        }
         if (deletingOpenGraph) {
             if (resolution.succeeded) {
-                TaskReminderAlarms.clear(activity, effect.text)
                 platformEffects.persistSelectedGraphId("")
                 selectedGraphId = ""
             } else {

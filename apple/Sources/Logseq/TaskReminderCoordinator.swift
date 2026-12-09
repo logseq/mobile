@@ -292,13 +292,15 @@ final class TaskReminderCoordinator {
     }
 
     @discardableResult
-    func clear(automaticOnly: Bool = false) -> Task<Void, Never> {
-        revision += 1
+    func clear(graphID: String? = nil, automaticOnly: Bool = false) -> Task<Void, Never> {
+        if graphID == nil { revision += 1 }
         let previous = tail
         let task = Task {
             await previous?.value
             func shouldRemove(_ notification: TaskReminderStoredNotification) -> Bool {
-                Self.managed(notification) && (!automaticOnly || notification.manual == false)
+                Self.managed(notification)
+                    && (graphID == nil || notification.graphId == graphID)
+                    && (!automaticOnly || notification.manual == false)
             }
             let pending = await center.pending().filter(shouldRemove)
             await center.removePending(pending.map(\.identifier))

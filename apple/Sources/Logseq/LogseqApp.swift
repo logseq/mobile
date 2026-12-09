@@ -361,7 +361,13 @@ public struct LogseqRootView : View {
                 return false
                 #endif
             },
-            graphEffect: { effect in await graphLifecycle.execute(effect) },
+            graphEffect: { effect in
+                let result = await graphLifecycle.execute(effect)
+                if effect.kind == "delete-local-graph", result.succeeded {
+                    await taskReminders.clear(graphID: effect.text).value
+                }
+                return result
+            },
             presentJournalCalendar: { presentationCoordinator.presentJournalCalendar() },
             presentAppleReminders: { task in
                 guard let graphID = store.snapshot.selectedGraphId else { return false }
