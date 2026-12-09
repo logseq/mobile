@@ -2172,9 +2172,20 @@ let load_composer_references current query =
     (LoadComposerReferencesEffect (current.next_effect_id, query))
 
 let append_composer_reference draft value =
+  let length = String.length draft in
+  let follows_code_fence =
+    match String.rindex_opt draft '\n' with
+    | None -> false
+    | Some newline ->
+      let line = String.trim (String.sub draft (newline + 1) (length - newline - 1)) in
+      String.length line >= 3
+      && (line.[0] = '`' || line.[0] = '~')
+      && String.for_all (Char.equal line.[0]) line
+  in
   let separator =
-    if draft = "" then ""
-    else match draft.[String.length draft - 1] with
+    if length = 0 then ""
+    else if follows_code_fence then "\n"
+    else match draft.[length - 1] with
       | ' ' | '\t' | '\r' | '\n' -> ""
       | _ -> " "
   in

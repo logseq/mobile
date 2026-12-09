@@ -5559,7 +5559,12 @@ let kotlin_composer_preserves_the_capture_contract () =
     (List.exists (function Model.SendCaptureEffect (_, "中文 📝\nCapture  [[project]]") -> true
        | _ -> false) (App.model application).pending_effects);
   check ~msg:"Android Send keeps capture expanded"
-    (App.model application).composer_expanded
+    (App.model application).composer_expanded;
+  send application (Model.ChangeComposerDraft "```ocaml\nlet n = 1\n``` ");
+  send application Model.OpenComposerReference;
+  send application (Model.ChooseComposerReference "project");
+  check_eq ~msg:"appending a reference preserves the closing code fence"
+    (App.model application).composer_draft "```ocaml\nlet n = 1\n``` \n[[project]]"
 
 let kotlin_sidebar_uses_compact_material_drawer_metrics () =
   let application = App.create (kotlin_backend ()) in
