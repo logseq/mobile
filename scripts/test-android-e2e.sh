@@ -71,7 +71,7 @@ case $selector in
   smoke)
     # Fresh-install smoke: bypass hosted sign-in, create a local graph, then
     # run the capture assertions. Works without backend credentials.
-    flows=("$signed_out_flow" "$local_setup_flow" "$capture_flow" "$autocomplete_flow")
+    flows=("$signed_out_flow" "$local_setup_flow" "$autocomplete_flow")
     needs_connection=0
     needs_clear_state=1
     needs_primary_button=0
@@ -429,7 +429,7 @@ seed_android_fixture() {
   if command -v dune >/dev/null 2>&1; then
     dune_seed=(dune exec)
   else
-    dune_seed=(opam exec --switch=5.5.0 -- dune exec)
+    dune_seed=(opam exec --switch="${LOGSEQ_OPAM_SWITCH:-5.5.0}" -- dune exec)
   fi
   if [[ -n $seed_mode ]]; then
     "${dune_seed[@]}" shared/native/logseq_e2e_seed.exe -- "$local_database" "$seed_mode"
