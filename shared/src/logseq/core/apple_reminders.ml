@@ -156,8 +156,8 @@ let task_edits db ~uuid ~now ~new_uuid ~current changes =
     | Some value ->
       let expected = Task_recurrence.stored_property db eid attr in
       let invalid_date () = invalid_arg ("Invalid Apple " ^ name) in
-      let prepare, value = match value with
-        | `Null -> [], None
+      let prepare, value, calendar_date = match value with
+        | `Null -> [], None, None
         | `Assoc fields ->
           let day = List.assoc_opt "day" fields in
           let timestamp = List.assoc_opt "timestamp" fields in
@@ -174,14 +174,20 @@ let task_edits db ~uuid ~now ~new_uuid ~current changes =
                     page, [Ops.Create_journal {page_uuid = page; block_uuid = new_uuid (); block_title = "";
                       title = Journal.title db day; journal_day = day; created_at = now}]
                   end in
-              prepare, Some (Ops.Ref_uuid page)
+              prepare, Some (Ops.Ref_uuid page), None
             | _ -> invalid_date ())
           else
             (match timestamp with
-            | Some (`Int value) when Task_recurrence.valid_date value -> [], Some (Ops.Int_value value)
+            | Some (`Int value) when Task_recurrence.valid_date value ->
+              let calendar_date = match List.assoc_opt "dateOnly" fields, day with
+                | Some (`Bool true), Some (`Int day) when Journal.valid_day day -> Some (value, day)
+                | Some (`Bool true), _ -> invalid_date ()
+                | _ -> None in
+              [], Some (Ops.Int_value value), calendar_date
             | _ -> invalid_date ())
         | _ -> invalid_date () in
-      prepare @ [Ops.Set_properties {uuid; updated_at = Some now; changes = [{attr; expected; value}]}] in
+      prepare @ [Ops.Set_properties {uuid; updated_at = Some now; changes = [{attr; expected; value}]}]
+      @ Option.to_list (Task_recurrence.calendar_day_edit db uuid attr calendar_date) in
   let priority = match List.assoc_opt "priority" changes with
     | None -> []
     | Some _ when custom_priority db eid -> invalid_arg "Logseq has a custom priority"

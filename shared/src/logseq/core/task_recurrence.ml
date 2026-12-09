@@ -16,6 +16,42 @@ let date db eid attr =
   | Some value when valid_date value -> Some value
   | _ -> None
 
+type date_selection = Calendar_day of int | Date_and_time of int
+
+let date_selection_json = function
+  | Calendar_day day -> `Assoc ["day", `Int day]
+  | Date_and_time time -> `Int time
+
+let parse_date_selection = function
+  | `Assoc ["day", `Int day] when Journal.valid_day day -> Some (Calendar_day day)
+  | `Int time when valid_date time -> Some (Date_and_time time)
+  | _ -> None
+
+let midnight day = Int64.to_int (Dev_query.Date_time_util.journal_day_to_local_ms day)
+
+let date_only_key uuid attr =
+  let name = List.find_map (fun (name, field) -> if field = attr then Some name else None) fields in
+  "logseq.kv/task-calendar-day." ^ Option.get name ^ "." ^ uuid
+
+let stored_date_only db uuid attr =
+  Option.bind (Ds.entid db "db/ident" (Ds.Keyword (date_only_key uuid attr)))
+    (fun eid -> Read.value db eid "kv/value")
+
+let calendar_day db uuid attr timestamp =
+  match stored_date_only db uuid attr, timestamp with
+  | Some (Ds.Vector [Ds.Int64 stored; Ds.Int64 day]), Some actual
+      when stored = Int64.of_int actual && Journal.valid_day (Int64.to_int day) -> Some (Int64.to_int day)
+  | _ -> None
+
+let calendar_day_edit db uuid attr calendar_date =
+  let current = stored_date_only db uuid attr in
+  let value = Option.map (fun (time, day) -> Ops.Vector_value [Ops.Int_value time; Ops.Int_value day]) calendar_date in
+  let expected = Option.bind current (fun value -> Result.to_option (Ops.semantic_value_from_datascript value)) in
+  if expected = value || (value = None && expected = Some (Ops.String_value "")) then None
+  else
+    let value = Some (Option.value ~default:(Ops.String_value "") value) in
+    Some (Ops.Set_key_value {key = date_only_key uuid attr; value; expected = Some expected})
+
 let done_ident = "logseq.property/status.done"
 let canceled_ident = "logseq.property/status.canceled"
 let todo_ident = "logseq.property/status.todo"
@@ -152,7 +188,15 @@ let complete_repetition db ~uuid ~expected ~now =
     let status = {Ops.attr = status_attr; expected; value = Some (Ops.Ref_ident todo_ident)} in
     let repeated = Some (Ops.Bool_value true) in
     let guard = {Ops.attr = repeat_attr "repeated?"; expected = repeated; value = repeated} in
-    Some (Ops.Set_properties {uuid; changes = status :: guard :: changes; updated_at = Some now})
+    let dates = List.filter_map (fun (change : Ops.property_change) ->
+      match change.expected, change.value with
+      | Some (Ops.Int_value previous), Some (Ops.Int_value next) when
+          List.exists (fun (_, attr) -> attr = change.attr) fields
+          && calendar_day db uuid change.attr (Some previous) <> None ->
+        calendar_day_edit db uuid change.attr (Some (next, Cache_model.journal_day_for_ms next))
+      | _ -> None) changes in
+    let advance = Ops.Set_properties {uuid; changes = status :: guard :: changes; updated_at = Some now} in
+    Some (if dates = [] then advance else Ops.Atomic (advance :: dates))
   | _ -> None
 
 let status_edit ?db ~now ~uuid ~expected ~value fallback =

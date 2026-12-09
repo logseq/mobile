@@ -126,7 +126,10 @@ let temporal db id attr =
          | _ -> content db attr raw in
        (match unwrapped with
         | None -> None
-        | Some (Ds.Int64 timestamp | Ds.Instant timestamp) -> Some (Datetime timestamp)
+        | Some (Ds.Int64 timestamp | Ds.Instant timestamp) ->
+          let day = Option.bind (Read.uuid_for_eid db id) (fun uuid ->
+            Task_recurrence.calendar_day db uuid attr (Some (Int64.to_int timestamp))) in
+          Some (match day with Some day -> Date day | None -> Datetime timestamp)
         | Some (Ds.Float timestamp) when Float.is_finite timestamp && abs_float timestamp <= 8.64e15 -> Some (Datetime (Int64.of_float timestamp))
         | _ -> None)
      | _ -> None)
@@ -188,14 +191,13 @@ let set_manual db ~uuid ~now time =
        let reminder = set_reminder uuid (Some (Ops.Vector_value (Ops.Bool_value true :: dates))) in
        let attr = Task_recurrence.scheduled in
        let current = Task_recurrence.date db eid attr in
-       if current = Some time then Ok reminder
+       let metadata = Option.to_list (Task_recurrence.calendar_day_edit db uuid attr None) in
+       if current = Some time && metadata = [] then Ok reminder
        else
-         let expected = match Read.value db eid attr with
-           | Some (Ds.Instant timestamp) -> Some (Ops.Instant_value (Int64.to_int timestamp))
-           | _ -> Option.map (fun value -> Ops.Int_value value) current in
+         let expected = Task_recurrence.stored_property db eid attr in
          let changes = [{Ops.attr; expected; value = Some (Ops.Int_value time)}] in
          let scheduled = Ops.Set_properties {uuid; updated_at = Some now; changes} in
-         Ok (Ops.Atomic [scheduled; reminder])
+         Ok (Ops.Atomic (scheduled :: reminder :: metadata))
      | Some _ -> Error "Choose a future date and time")
   | _, `Linked _ -> Error "This task is reminded by Apple"
   | _ -> Error "The task is no longer available"

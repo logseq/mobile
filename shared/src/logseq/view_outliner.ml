@@ -161,13 +161,19 @@ let composer_task_date_dialog model_source send : t =
       let constant value = Signal.constant context.Lui_ui.ui_scheduler value in
       let saved_dates = own (Signal.map (fun (current : Model.logseq_model) ->
         [match List.assoc_opt name current.composer_task_dates with
-         | Some value -> `Int value | None -> `Null]) model_source) in
-      let submit = function
-        | `Int value -> choose name (Some value)
-        | `Assoc ["day", `Int day] ->
-          let current = List.assoc_opt name (Signal.sample model_source).Model.composer_task_dates in
-          choose name (Journal_task_dates.reschedule_on_day day current)
-        | _ -> choose name None in
+         | Some (Task_recurrence.Calendar_day day) -> `Int (Task_recurrence.midnight day)
+         | Some (Task_recurrence.Date_and_time time) -> `Int time
+         | None -> `Null]) model_source) in
+      let submit value =
+        let selection = match Task_recurrence.parse_date_selection value with
+          | Some (Task_recurrence.Calendar_day day) as date ->
+            (match List.assoc_opt name (Signal.sample model_source).Model.composer_task_dates with
+             | Some (Task_recurrence.Date_and_time time) ->
+               Option.map (fun time -> Task_recurrence.Date_and_time time)
+                 (Journal_task_dates.reschedule_on_day day (Some time))
+             | _ -> date)
+          | date -> date in
+        choose name selection in
       task_date_sheet context parent ~model_source ~name ~saved_dates
         ~ready:(constant true) ~waiting:(constant false) ~feedback:(constant None) ~close ~submit)
     (Signal.map (fun (current : Model.logseq_model) -> current.composer_task_date_field) model_source)

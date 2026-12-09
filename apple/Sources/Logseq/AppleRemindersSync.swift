@@ -220,7 +220,7 @@ import OSLog
                 externalIdentifier: item.calendarItemExternalIdentifier,
                 appleTitle: Self.titleFingerprint(title),
                 localDeadline: snapshot.deadlineDateOnly ? nil : due?.timestamp,
-                localDeadlineDay: snapshot.deadlineDateOnly ? due?.calendarDay : nil,
+                localDeadlineDay: snapshot.deadlineDateOnly ? due?.calendarDay : due?.day,
                 appleDeadline: due, localScheduled: snapshot.scheduledDateOnly ? nil : alarm,
                 localScheduledDay: snapshot.scheduledDateOnly ? scheduled?.calendarDay : nil, appleScheduled: alarm,
                 localPriority: priority, applePriority: priority?.appleValue ?? 0,
@@ -404,7 +404,7 @@ import OSLog
         func importDeadline() {
             changes["deadline"] = appleDue.map(\.json) as Any? ?? NSNull()
             link.localDeadline = task.dateOnly ? nil : appleDue?.timestamp
-            link.localDeadlineDay = task.dateOnly ? appleDue?.calendarDay : nil
+            link.localDeadlineDay = task.dateOnly ? appleDue?.calendarDay : appleDue?.day
             link.appleDeadline = appleDue
         }
         if !recurrenceConflict {
@@ -468,6 +468,8 @@ import OSLog
                 }
             }
         }
+        // Scheduled owns this alert. A Logseq occurrence advance can move Scheduled;
+        // an edit to Deadline alone leaves the independent alert in place.
         if syncAlarm, !link.completing, alarm != nil {
             let localAlarm = task.alarm
             if localAlarm == appleAlarm {

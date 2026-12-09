@@ -31,7 +31,7 @@ import LogseqModel
             return (parts.year ?? 0) * 10_000 + (parts.month ?? 0) * 100 + (parts.day ?? 0)
         }
 
-        var json: [String: Any] { ["timestamp": timestamp, "day": calendarDay] }
+        var json: [String: Any] { ["timestamp": timestamp, "day": calendarDay, "dateOnly": day != nil] }
     }
 
     struct Link: Codable, Equatable {

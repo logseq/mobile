@@ -1662,8 +1662,13 @@ let send_tagged session input fields =
     let* uuid = Rpc.required_string fields "uuid" in
     let* now = Rpc.optional_int fields "now" in
     let* status = Rpc.optional_status_payload input in
-    let* scheduled = Rpc.optional_int fields "scheduled" in
-    let* deadline = Rpc.optional_int fields "deadline" in
+    let task_date name = match List.assoc_opt name fields with
+      | None | Some `Null -> Ok None
+      | Some input -> (match Task_recurrence.parse_date_selection input with
+          | Some date -> Ok (Some date)
+          | None -> Error "Choose a valid date and time") in
+    let* scheduled = task_date "scheduled" in
+    let* deadline = task_date "deadline" in
     let now = Option.value ~default:(now_ms ()) now in
     let text = String.trim text in
     if text = "" then Error "Enter text to capture" else
@@ -1687,11 +1692,19 @@ let send_tagged session input fields =
           Ok (Ops.Atomic [intent; Ops.Set_property {Ops.uuid; attr = "logseq.property/status";
             expected = Effects.stored_status_value db uuid;
             value = Some (Effects.status_reference status)}]) in
-      let date_changes = List.filter_map (fun (attr, value) ->
-        Option.map (fun value -> {Ops.attr; expected = None; value = Some (Ops.Int_value value)}) value)
+      let dates = List.filter_map (fun (attr, selection) ->
+        Option.map (fun selection ->
+          let timestamp, day = match selection with
+            | Task_recurrence.Date_and_time timestamp -> timestamp, None
+            | Task_recurrence.Calendar_day day ->
+              let timestamp = Task_recurrence.midnight day in timestamp, Some (timestamp, day) in
+          {Ops.attr; expected = None; value = Some (Ops.Int_value timestamp)}, (attr, day)) selection)
         ["logseq.property/scheduled", scheduled; "logseq.property/deadline", deadline] in
-      let intent = if date_changes = [] then intent
-        else Ops.Atomic [intent; Ops.Set_properties {Ops.uuid; updated_at = None; changes = date_changes}] in
+      let* intent = match dates with [] -> Ok intent | _ ->
+        let* db = match query_db session with Some db -> Ok db | None -> Error "The graph is unavailable" in
+        let changes, days = List.split dates in
+        let calendar_dates = List.filter_map (fun (attr, day) -> Task_recurrence.calendar_day_edit db uuid attr day) days in
+        Ok (Ops.Atomic (intent :: Ops.Set_properties {uuid; updated_at = None; changes} :: calendar_dates)) in
       Ok {operation with Ops.intent = intent}
   in
   match prepared with

@@ -355,7 +355,7 @@ let encode_effect ?(model : Model.logseq_model option) (eff : Model.logseq_effec
   | SendTaggedCaptureEffect (id, capture) ->
     let status = match capture.capture_status with None -> `Null
       | Some status -> Yojson.Basic.from_string (encode_task_status status) in
-    let dates = List.map (fun (field, value) -> field, `Int value) capture.capture_dates in
+    let dates = List.map (fun (field, value) -> field, Task_recurrence.date_selection_json value) capture.capture_dates in
     let payload = Yojson.Basic.to_string (`Assoc (["text", `String capture.capture_text;
       "tags", Model.composer_tag_selection capture.capture_tags; "status", status] @ dates)) in
     "{\"id\":" ^ string_of_int id ^ ",\"kind\":\"send-tagged\",\"text\":" ^ Lui_wire.quoted payload ^ "}"

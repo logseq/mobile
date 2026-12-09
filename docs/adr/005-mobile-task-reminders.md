@@ -25,6 +25,7 @@ user.
 - Scheduled and Deadline changes are silent by default. A default-off setting on iOS and Android lets users
   enable automatic Logseq alerts for eligible dated, nonrecurring tasks. Use Scheduled when set
   and Deadline otherwise. Date-only values use 09:00 local time, and timed values retain their instant.
+  Calendar selections in datetime properties carry their day in the graph's existing key-value store.
   The Tasks menu can set an individual reminder regardless of that setting.
   A manual reminder takes precedence over the automatic reminder for the same occurrence. Send one
   Logseq alert per occurrence and skip automatic catch-up alerts for past dates.
@@ -96,6 +97,8 @@ user.
 - For a Logseq recurrence, a Done action from either app completes the current occurrence in
   Logseq. Logseq calculates the next date with its existing repeat rule and updates the linked
   Apple item for that occurrence, including the next alert time when a series alert is configured.
+  Moving Deadline alone leaves the separate absolute alert in place. Logseq advances that alert
+  when its repeat rule advances Scheduled.
   The Apple item represents one occurrence at a time and has no independent repeat rule.
 - For an Apple recurrence, a Done action from either app completes the current Apple occurrence.
   Sync the next occurrence that Apple produces back to Logseq. Apply a completion once even if

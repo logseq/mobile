@@ -510,24 +510,32 @@ let mutation db ~now input =
   let changes = Json.Util.to_assoc (member "changes" input) in
   let edits = List.map (fun (name, value) ->
     let attr = List.assoc name fields in
-    let resolve = match value with
-      | `Null -> (fun _ -> None)
-      | `Int value when valid_date value -> (fun _ -> Some value)
-      | `Assoc ["day", `Int day] when Journal.valid_day day -> reschedule_on_day day
-      | _ -> invalid_arg "Choose a valid date and time" in
-    name, attr, resolve) changes in
+    let selection = match value with `Null -> None | input ->
+      match Task_recurrence.parse_date_selection input with Some date -> Some date
+      | None -> invalid_arg "Choose a valid date and time" in
+    name, attr, selection) changes in
   let writes = List.map2 (fun (uuid, eid) expected ->
-    let changes = List.filter_map (fun (name, attr, resolve) ->
+    let edits = List.map (fun (name, attr, selection) ->
       let current = date db eid attr in
       if member name expected <> json_int current then
         invalid_arg "A task date changed. Reopen Task dates and try again";
-      let next = resolve current in
-      if current = next then None else
-        let value = Option.map (fun value -> Pending_ops.Int_value value) in
-        Some {Pending_ops.attr; expected = value current; value = value next}) edits
-      @ Task_recurrence.repeat_changes db eid expected input in
-    if changes = [] then None else Some (Pending_ops.Set_properties {uuid; updated_at = Some now; changes})) targets expected
-    |> List.filter_map Fun.id in
+      let previous_day = Task_recurrence.calendar_day db uuid attr current in
+      let next, day = match selection with
+        | None -> None, None
+        | Some (Task_recurrence.Date_and_time time) -> Some time, None
+        | Some (Task_recurrence.Calendar_day day) when current = None || previous_day <> None ->
+          let time = if previous_day = Some day then Option.get current else Task_recurrence.midnight day in
+          Some time, Some (time, day)
+        | Some (Task_recurrence.Calendar_day day) -> reschedule_on_day day current, None in
+      let metadata = Task_recurrence.calendar_day_edit db uuid attr day in
+      let change = if current = next && metadata = None then None else
+        Some {Pending_ops.attr; expected = Task_recurrence.stored_property db eid attr;
+              value = Option.map (fun time -> Pending_ops.Int_value time) next} in
+      change, metadata) edits in
+    let changes = List.filter_map fst edits @ Task_recurrence.repeat_changes db eid expected input in
+    if changes = [] then [] else
+      Pending_ops.Set_properties {uuid; updated_at = Some now; changes} :: List.filter_map snd edits)
+    targets expected |> List.concat in
   match writes with
   | [] -> None
   | [write] -> Some write

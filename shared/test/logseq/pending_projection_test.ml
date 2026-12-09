@@ -1313,6 +1313,52 @@ let canceled_tasks_stop_local_reminders_without_becoming_done () =
   check_eq (List.length (Task_reminders.reminders reopened)) 1;
   check_eq (Json.Util.member "canceled" (Apple_reminders.snapshot_task reopened "block")) (`Bool false)
 
+let task_calendar_days_preserve_explicit_midnight_and_independent_alarms () =
+  let module Task = Task_recurrence in
+  let day = 20261210 in
+  let midnight = Task.midnight day in
+  let first_alert = midnight - 3_600_000 in
+  let db = with_tx (built_in_tag_db ())
+    [add 10 Task.status_attr (Ds.Ref 104);
+     add 110 "db/ident" (Ds.Keyword Task.scheduled);
+     add 110 "logseq.property/type" (Ds.Keyword "datetime");
+     add 111 "db/ident" (Ds.Keyword Task.deadline);
+     add 111 "logseq.property/type" (Ds.Keyword "datetime")] in
+  let task db = Apple_reminders.snapshot_task db "block" in
+  let field db name = Json.Util.member name (task db) in
+  let edit db name value =
+    let input = `Assoc ["targets", Journal_task_dates.values db ["block", 10] |> Json.Util.member "targets";
+      "changes", `Assoc [name, value]] in
+    match Journal_task_dates.mutation db ~now:100 input with
+    | Some write -> apply_intent db write | None -> db in
+  let projected_date db = Task_reminders.reminders db |> List.hd |> Json.Util.member "temporal" in
+  let date_only = edit db "deadline" (`Assoc ["day", `Int day]) in
+  check_eq date_only.Ds.schema db.Ds.schema;
+  check_eq (field date_only "deadline") (`Int midnight);
+  check_eq (field date_only "deadlineDay") (`Int day);
+  check_eq (projected_date date_only) (`Assoc ["kind", `String "date"; "day", `Int day]);
+  let timed = edit date_only "deadline" (`Int midnight) in
+  check_eq (field timed "deadlineDay") `Null;
+  check_eq (projected_date timed) (`Assoc ["kind", `String "datetime"; "timestampMs", `Int midnight]);
+  let imported = Apple_reminders.task_edits timed ~uuid:"block" ~now:100
+    ~new_uuid:(fun () -> fail "Calendar metadata should not need a journal") ~current:(task timed)
+    ["deadline", `Assoc ["timestamp", `Int midnight; "day", `Int day; "dateOnly", `Bool true]]
+    |> fun edits -> apply_intent timed (Ops.Atomic edits) in
+  check_eq (field imported "deadlineDay") (`Int day);
+  let next_day = 20261211 in
+  let series = edit imported "scheduled" (`Int first_alert)
+    |> fun db -> with_tx db [add 10 (Task.repeat_attr "repeated?") (Ds.Bool true)] in
+  let moved = edit series "deadline" (`Assoc ["day", `Int next_day]) in
+  check_eq (field moved "deadlineDay") (`Int next_day);
+  check_eq ~msg:"Editing Deadline leaves the independent Scheduled alert in place"
+    (field moved "scheduled") (`Int first_alert);
+  let advanced = match Task.complete_repetition moved ~uuid:"block"
+    ~expected:(Some (Ops.Ref_ident Task.todo_ident)) ~now:(first_alert - 1) with
+    | Some write -> apply_intent moved write | None -> fail "Could not complete the occurrence" in
+  check_eq (field advanced "deadlineDay") (`Int 20261212);
+  check_eq ~msg:"Completing the occurrence advances its Scheduled alert"
+    (field advanced "scheduled") (`Int (first_alert + 86_400_000))
+
 let task_properties_follow_master_tag_and_clear_semantics () =
   let status = "logseq.property/status" in
   let db = with_tx (built_in_tag_db ())
@@ -1590,6 +1636,7 @@ let cases =
     case "manual reminders use the scheduled date" manual_reminders_use_scheduled;
     case "Apple reminder edits sync schedule, deadline, and priority" apple_reminder_edits_sync_schedule_deadline_and_priority;
     case "canceled tasks stop local reminders without becoming Done" canceled_tasks_stop_local_reminders_without_becoming_done;
+    case "task calendar days preserve midnight and independent alarms" task_calendar_days_preserve_explicit_midnight_and_independent_alarms;
     case "built-in tags initialize behavior and render through cache"
       built_in_tags_initialize_behavior_and_render_through_cache;
     case "inline built-in tags initialize behavior" inline_built_in_tags_initialize_behavior;
