@@ -1226,6 +1226,7 @@ let manual_reminders_use_scheduled () =
   let stamp time = Ds.Int64 (Int64.of_int time) in
   let db = with_tx (built_in_tag_db ())
     [add 10 "logseq.property/status" (Ds.Ref 104);
+     add 10 "block/title" (Ds.String "Review **release notes**");
      add 110 "db/ident" (Ds.Keyword scheduled);
      add 110 "logseq.property/type" (Ds.Keyword "datetime");
      add 10 deadline (stamp later)] in
@@ -1234,10 +1235,12 @@ let manual_reminders_use_scheduled () =
     | Error message -> fail message in
   let manual_time db = Task_reminders.manual_time_for_uuid db "block" in
   let saved = set db (Some time) in
+  check_eq ~msg:"Manual reminders reuse the existing graph schema" saved.Ds.schema db.Ds.schema;
   check_eq (value saved "block" scheduled) (Some (stamp time));
   check_eq (value saved "block" deadline) (Some (stamp later));
   check_eq (manual_time saved) (Some time);
   let projection = List.hd (Task_reminders.reminders saved) in
+  check_eq (Json.Util.member "title" projection) (`String "Review release notes");
   check_eq (Json.Util.member "manual" projection) (`Bool true);
   check_eq (Json.Util.member "timestampMs" (Json.Util.member "temporal" projection)) (`Int time);
   let moved = with_tx saved [add 10 scheduled (stamp later)] in
@@ -1254,6 +1257,36 @@ let manual_reminders_use_scheduled () =
                             add 120 "kv/value" (Ds.Vector [stamp time])] in
   check_eq (manual_time legacy) (Some time);
   check_eq (value (set legacy (Some time)) "block" scheduled) (Some (stamp time))
+
+let apple_reminder_edits_sync_schedule_deadline_and_priority () =
+  let priority = "logseq.property/priority" in
+  let scheduled = Task_recurrence.scheduled in
+  let deadline = Task_recurrence.deadline in
+  let db = with_tx (built_in_tag_db ())
+    [add 10 "logseq.property/status" (Ds.Ref 104);
+     add 110 "db/ident" (Ds.Keyword scheduled);
+     add 110 "logseq.property/type" (Ds.Keyword "datetime");
+     add 111 "db/ident" (Ds.Keyword deadline);
+     add 111 "logseq.property/type" (Ds.Keyword "datetime");
+     add 112 "db/ident" (Ds.Keyword (priority ^ ".high"))] in
+  let current db = Apple_reminders.snapshot_task db "block" in
+  let edit db changes =
+    Apple_reminders.task_edits db ~uuid:"block" ~now:1_797_000_000_000
+      ~new_uuid:(fun () -> fail "Timed values should not need a journal") ~current:(current db) changes
+    |> fun edits -> apply_intent db (Ops.Atomic edits) in
+  let fire = 1_797_000_060_000 in
+  let due = fire + 3_600_000 in
+  let synced = edit db ["scheduled", `Assoc ["timestamp", `Int fire];
+                        "deadline", `Assoc ["timestamp", `Int due]; "priority", `String "high"] in
+  check_eq ~msg:"Apple Reminders sync reuses the existing graph schema" synced.Ds.schema db.Ds.schema;
+  let task = current synced in
+  check_eq (Json.Util.member "scheduled" task) (`Int fire);
+  check_eq (Json.Util.member "deadline" task) (`Int due);
+  check_eq (Json.Util.member "priority" task) (`String "high");
+  let cleared = edit synced ["scheduled", `Null; "priority", `Null] |> current in
+  check_eq (Json.Util.member "scheduled" cleared) `Null;
+  check_eq (Json.Util.member "priority" cleared) `Null;
+  check_eq (Json.Util.member "deadline" cleared) (`Int due)
 
 let task_properties_follow_master_tag_and_clear_semantics () =
   let status = "logseq.property/status" in
@@ -1530,6 +1563,7 @@ let cases =
     case "task properties follow master tag and clear semantics"
       task_properties_follow_master_tag_and_clear_semantics;
     case "manual reminders use the scheduled date" manual_reminders_use_scheduled;
+    case "Apple reminder edits sync schedule, deadline, and priority" apple_reminder_edits_sync_schedule_deadline_and_priority;
     case "built-in tags initialize behavior and render through cache"
       built_in_tags_initialize_behavior_and_render_through_cache;
     case "inline built-in tags initialize behavior" inline_built_in_tags_initialize_behavior;

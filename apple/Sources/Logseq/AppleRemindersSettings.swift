@@ -72,7 +72,7 @@ struct AppleRemindersSettings: View {
                     Text(list.title).tag(Optional(list.calendarIdentifier))
                 }
             } label: { label("Reminders list") }
-            Text(taskReminderLocalized("Task titles, deadlines, and completion can sync through your Apple account."))
+            Text(taskReminderLocalized("Task titles, schedules, deadlines, priorities, and completion can sync through your Apple account."))
             Button(action: {
                 guard let list = lists.first(where: { $0.calendarIdentifier == selectedList }) else { return }
                 perform { try await sync.connect(list: list) }

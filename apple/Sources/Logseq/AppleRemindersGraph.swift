@@ -48,13 +48,38 @@ import LogseqModel
         var localDeadlineDay: Int?
         var appleDeadline: Deadline?
         var localScheduled: Int64?
+        var localScheduledDay: Int?
+        var appleScheduled: Int64?
+        var localPriority: Priority?
+        var applePriority: Int?
         var localCompleted: Bool?
         var appleCompleted: Bool?
         var appleRecurring = false
         var completing = false
     }
 
-    struct TaskFields: Decodable {
+    enum Priority: String, Codable {
+        case urgent, high, medium, low
+
+        init?(appleValue: Int) {
+            switch appleValue {
+            case 1...4: self = .high
+            case 5: self = .medium
+            case 6...9: self = .low
+            default: return nil
+            }
+        }
+
+        var appleValue: Int {
+            switch self {
+            case .urgent, .high: 1
+            case .medium: 5
+            case .low: 9
+            }
+        }
+    }
+
+    struct TaskFields: Decodable, Equatable {
         let rawTitle: String
         let title: String
         let protectedTitle: Bool
@@ -62,6 +87,10 @@ import LogseqModel
         let deadlineDay: Int?
         let dateOnly: Bool
         let scheduled: Int64?
+        let scheduledDay: Int?
+        let scheduledDateOnly: Bool
+        let priority: Priority?
+        let customPriority: Bool
         let completed: Bool
         let recurring: Bool
         let editedAt: Int64?
@@ -75,11 +104,24 @@ import LogseqModel
             return deadline.map { Deadline(timestamp: $0) }
         }
 
+        var alarm: Int64? {
+            if let scheduledDay {
+                let parts = DateComponents(year: scheduledDay / 10_000, month: scheduledDay / 100 % 100,
+                                           day: scheduledDay % 100, hour: 9)
+                return Calendar(identifier: .gregorian).date(from: parts).map {
+                    Int64($0.timeIntervalSince1970 * 1_000)
+                }
+            }
+            return scheduled
+        }
+
         var json: [String: Any] {
             [
                 "rawTitle": rawTitle, "title": title, "protectedTitle": protectedTitle,
                 "deadline": deadline as Any? ?? NSNull(), "deadlineDay": deadlineDay as Any? ?? NSNull(),
                 "dateOnly": dateOnly, "scheduled": scheduled as Any? ?? NSNull(),
+                "scheduledDay": scheduledDay as Any? ?? NSNull(), "scheduledDateOnly": scheduledDateOnly,
+                "priority": priority?.rawValue as Any? ?? NSNull(), "customPriority": customPriority,
                 "completed": completed, "recurring": recurring, "editedAt": editedAt as Any? ?? NSNull(),
             ]
         }
@@ -99,6 +141,8 @@ import LogseqModel
         let graphId: String
         let configuration: String?
         let projectedConfiguration: String?
+        let deadlineDateOnly: Bool
+        let scheduledDateOnly: Bool
         let links: [Entry]
 
         var binding: Configuration? { AppleRemindersGraph.decode(Configuration.self, configuration) }

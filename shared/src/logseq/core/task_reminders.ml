@@ -163,7 +163,11 @@ let reminders db =
     else
       let state = apple_state db uuid in
       let item temporal manual =
+        let decode title = Ok title in
+        let title = Read.entity_title decode db eid
+          |> Option.map (fun title -> String.trim (Read.display_title decode db title)) in
         `Assoc ["uuid", `String uuid; "pageId", `String page; "manual", `Bool manual;
+          "title", Option.fold ~none:`Null ~some:(fun title -> `String title) title;
           "temporal", temporal_json temporal] in
       match state, manual_time db eid uuid with
       | `Linked _, _ -> None

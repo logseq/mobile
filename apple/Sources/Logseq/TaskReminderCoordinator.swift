@@ -30,6 +30,7 @@ struct NativeTaskReminderProjection: Decodable, Sendable {
     struct Task: Decodable, Sendable {
         let uuid: String
         let pageId: String
+        let title: String?
         let temporal: Temporal
         let manual: Bool
     }
@@ -79,8 +80,14 @@ struct TaskReminderPlan: Sendable, Equatable {
         let graphId: String
         let taskUUID: String
         let pageId: String
+        let title: String?
         let manual: Bool
         let trigger: Trigger
+
+        var notificationBody: String {
+            if let title, !title.isEmpty { return title }
+            return taskReminderLocalized("A task is due.")
+        }
 
         var triggerTimeZone: TimeZone {
             switch trigger {
@@ -162,6 +169,7 @@ struct TaskReminderPlan: Sendable, Equatable {
                 graphId: graphId,
                 taskUUID: task.uuid,
                 pageId: task.pageId,
+                title: task.title,
                 manual: task.manual,
                 trigger: trigger
             )
@@ -185,6 +193,7 @@ struct TaskReminderStoredNotification: Sendable {
     let graphId: String?
     let taskUUID: String?
     let pageId: String?
+    let body: String
     let manual: Bool?
     let fireDate: Date?
     let trigger: TaskReminderPlan.Trigger?
@@ -214,7 +223,7 @@ struct TaskReminderStoredNotification: Sendable {
     func add(_ item: TaskReminderPlan.Item) async throws {
         let content = UNMutableNotificationContent()
         content.title = taskReminderLocalized("Task reminder")
-        content.body = taskReminderLocalized("A task is due.")
+        content.body = item.notificationBody
         content.userInfo = ["graphId": item.graphId, "taskUUID": item.taskUUID,
                             "pageId": item.pageId, "manual": item.manual]
         content.categoryIdentifier = "LOGSEQ_TASK_REMINDER"
@@ -243,6 +252,7 @@ struct TaskReminderStoredNotification: Sendable {
             graphId: content.userInfo["graphId"] as? String,
             taskUUID: content.userInfo["taskUUID"] as? String,
             pageId: content.userInfo["pageId"] as? String,
+            body: content.body,
             manual: content.userInfo["manual"] as? Bool,
             fireDate: trigger?.nextTriggerDate(),
             trigger: trigger.flatMap { TaskReminderPlan.Trigger.from($0.dateComponents) }
@@ -355,6 +365,7 @@ final class TaskReminderCoordinator {
             guard isCurrent(requested) else { return }
             if let request = existing[item.identifier],
                request.pageId == item.pageId,
+               request.body == item.notificationBody,
                request.manual == item.manual,
                request.fireDate.map({ abs($0.timeIntervalSince(item.fireDate)) < 1 }) == true,
                request.trigger == item.trigger { continue }

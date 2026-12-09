@@ -45,10 +45,13 @@ user.
   when the designated device can run it again. To switch devices, stop Apple sync on the previous
   device before enabling it on the new one. The new device verifies the configured list and
   existing links before writing to Apple.
-- Sync plain-text titles, deadlines, and completion of linked tasks in both directions. Map the
-  Logseq deadline to the Apple due date, preserving date-only values. Keep Logseq Scheduled and the
-  Apple alert time independent of the deadline. Changing a deadline preserves a separately
-  configured alert.
+- Sync plain-text titles, Scheduled, Deadline, priority, and completion of linked tasks in both
+  directions. Map Deadline to the Apple due date, preserving date-only values. Map Scheduled to
+  the Apple time-based alert, using 09:00 local time for a date without a time. Existing Logseq
+  values take precedence when establishing a baseline for Scheduled and priority. Apple High maps
+  to Logseq High, and Logseq Urgent maps to Apple High. Keep custom priority values in Logseq.
+  Leave Scheduled alone when an Apple task has multiple timed alerts because the corresponding
+  alert cannot be identified uniquely.
 - A title containing a page reference, block reference, inline tag (`#tag` or `#[[tag name]]`),
   or other Logseq markup is protected from Apple title writes regardless of edit time. Check the
   current Logseq title when applying the write. Export a plain-text preview and keep reference IDs
@@ -58,7 +61,7 @@ user.
   edits. Import eligible Apple titles as literal text.
 - Keep tags, custom properties and their values, child blocks, and rich content in Logseq. Map
   Apple completion to the task's Done action and preserve Logseq's active status values during
-  unrelated syncs. Preserve Apple-specific fields outside the mapping, such as notes, priority,
+  unrelated syncs. Preserve Apple-specific fields outside the mapping, such as notes
   and location alerts.
 - Reconcile against the last synced values. Merge independent field edits. When both the Logseq
   task and its Apple reminder have changed the same bidirectional field since the last sync,

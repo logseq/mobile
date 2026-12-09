@@ -32,6 +32,7 @@ internal object TaskReminderAlarms {
     private data class Reminder(
         val graph: String,
         val task: String,
+        val title: String?,
         val timestampMs: Long,
         val localDay: Int?,
         val automatic: Boolean,
@@ -51,7 +52,8 @@ internal object TaskReminderAlarms {
         val json = JSONArray(preferences(context).getString("schedule", "[]"))
         return List(json.length()) { index ->
             val entry = json.getJSONObject(index)
-            Reminder(entry.getString("graph"), entry.getString("task"), entry.getLong("timestamp"),
+            Reminder(entry.getString("graph"), entry.getString("task"), (entry.opt("title") as? String)?.takeIf { it.isNotBlank() },
+                entry.getLong("timestamp"),
                 entry.optInt("localDay").takeIf { it != 0 }, entry.optBoolean("automatic"))
         }
     }
@@ -79,9 +81,10 @@ internal object TaskReminderAlarms {
                 if (!automatic && !manual) continue
                 val temporal = task.getJSONObject("temporal")
                 val uuid = task.getString("uuid")
+                val title = (task.opt("title") as? String)?.takeIf { it.isNotBlank() }
                 when (temporal.getString("kind")) {
-                    "date" -> add(Reminder(graph, uuid, 0, temporal.getInt("day"), !manual))
-                    "datetime" -> add(Reminder(graph, uuid, temporal.getLong("timestampMs"), null, !manual))
+                    "date" -> add(Reminder(graph, uuid, title, 0, temporal.getInt("day"), !manual))
+                    "datetime" -> add(Reminder(graph, uuid, title, temporal.getLong("timestampMs"), null, !manual))
                 }
             }
         }
@@ -111,8 +114,10 @@ internal object TaskReminderAlarms {
         val desired = reminders.associateBy(Reminder::tag)
         cancelDelivered(context) { tag -> tag.startsWith("$TAG_PREFIX$graph/") && tag !in desired }
         val now = System.currentTimeMillis()
-        val remaining = read(context).filter { old ->
-            old.graph != graph || (old.timestamp <= now && desired[old.tag] == old)
+        val remaining = read(context).mapNotNull { old ->
+            if (old.graph != graph) old else desired[old.tag]?.takeIf { replacement ->
+                old.timestamp <= now && replacement.copy(title = old.title) == old
+            }
         }
         write(context, remaining + reminders.filter { it.timestamp > now })
     }
@@ -129,6 +134,7 @@ internal object TaskReminderAlarms {
         val json = JSONArray()
         reminders.forEach {
             json.put(JSONObject().put("graph", it.graph).put("task", it.task)
+                .put("title", it.title)
                 .put("timestamp", it.timestampMs).put("localDay", it.localDay).put("automatic", it.automatic))
         }
         if (!preferences(context).edit().putString("schedule", json.toString()).commit()) return
@@ -173,7 +179,7 @@ internal object TaskReminderAlarms {
         manager.notify(reminder.tag, 0, NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.mipmap.ic_launcher_monochrome)
             .setContentTitle(title)
-            .setContentText(context.getString(R.string.task_reminder_body))
+            .setContentText(reminder.title ?: context.getString(R.string.task_reminder_body))
             .addExtras(Bundle().apply { putBoolean(AUTOMATIC, reminder.automatic) })
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setContentIntent(pending)

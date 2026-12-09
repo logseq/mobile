@@ -209,14 +209,24 @@ import OSLog
             let uuid = Self.uuid(for: "\(graph.graphID)\0\(binding.list)\0\(item.calendarItemIdentifier)")
             guard !existing.contains(uuid), let title = item.title, !title.isEmpty else { continue }
             let due = Self.deadline(item)
+            let alarm = Self.scheduledAlarm(item)?.timestamp
+            let scheduled = alarm.map { Graph.Deadline(timestamp: $0) }
+            let priority = Graph.Priority(appleValue: item.priority)
             let link = Link(
                 state: .linked, list: binding.linkList, identifier: item.calendarItemIdentifier,
                 externalIdentifier: item.calendarItemExternalIdentifier,
-                appleTitle: Self.titleFingerprint(title), localDeadline: due?.timestamp, appleDeadline: due,
+                appleTitle: Self.titleFingerprint(title),
+                localDeadline: snapshot.deadlineDateOnly ? nil : due?.timestamp,
+                localDeadlineDay: snapshot.deadlineDateOnly ? due?.calendarDay : nil,
+                appleDeadline: due, localScheduled: snapshot.scheduledDateOnly ? nil : alarm,
+                localScheduledDay: snapshot.scheduledDateOnly ? scheduled?.calendarDay : nil, appleScheduled: alarm,
+                localPriority: priority, applePriority: priority?.appleValue ?? 0,
                 localCompleted: false, appleCompleted: false, appleRecurring: item.hasRecurrenceRules
             )
             var changes: [String: Any] = ["completed": false]
             if let due { changes["deadline"] = due.json }
+            if let scheduled { changes["scheduled"] = scheduled.json }
+            if let priority { changes["priority"] = priority.rawValue }
             try await graph.change(uuid, snapshot: snapshot, entry: nil, to: link, changes: changes, importTitle: title)
         }
     }
@@ -256,6 +266,8 @@ import OSLog
                 created.title = task.title
                 created.url = marker
                 Self.setDeadline(task.due, for: created)
+                Self.setAlarm(task.alarm, replacing: nil, in: created)
+                created.priority = task.priority?.appleValue ?? 0
                 created.isCompleted = task.completed
                 try store.save(created, commit: true)
                 // Keep the marker in EventKit so a retry can adopt this item.
@@ -282,6 +294,11 @@ import OSLog
         let appleTitle = item.title ?? ""
         let appleDue = Self.deadline(item)
         let appleDone = item.isCompleted
+        let alarm = Self.scheduledAlarm(item)
+        let appleAlarm = alarm?.timestamp
+        let rawApplePriority = item.priority
+        let applePriority = Graph.Priority(appleValue: rawApplePriority)?.appleValue ?? 0
+        let newSyncFields = link.applePriority == nil
         func winner(local: Bool, apple: Bool) -> Side? {
             switch (local, apple) {
             case (true, false): .logseq
@@ -297,7 +314,8 @@ import OSLog
         var titleToSave: String?
         var dueToSave: Graph.Deadline??
         var doneToSave: Bool?
-        var alarmShift: TimeInterval?
+        var alarmToSave: Int64??
+        var priorityToSave: Int?
         let localTitle = Self.titleFingerprint(task.rawTitle)
         let localTitleChanged = link.localTitle != nil && link.localTitle != localTitle
         let appleTitleFingerprint = Self.titleFingerprint(appleTitle)
@@ -327,11 +345,16 @@ import OSLog
         }
 
         let localDeadlineChanged = link.localDeadline != task.deadline || link.localDeadlineDay != task.deadlineDay
-        let localDateChanged = localDeadlineChanged || link.localScheduled != task.scheduled
+        let localAlarmChanged = link.localScheduled != task.scheduled || link.localScheduledDay != task.scheduledDay
+        let localDateChanged = localDeadlineChanged || localAlarmChanged
         let localDoneChanged = link.localCompleted != task.completed
         let appleDoneChanged = link.appleCompleted != appleDone
         let appleDateChanged = link.appleDeadline != appleDue
+        let appleAlarmChanged = alarm != nil && link.appleScheduled != appleAlarm
+        let appleOccurrenceChanged = appleDateChanged || (!newSyncFields && appleAlarmChanged)
         let recurrenceConflict = task.recurring && item.hasRecurrenceRules
+        var syncAlarm = !recurrenceConflict
+        var alarmWinner: Side?
         func importDeadline() {
             changes["deadline"] = appleDue.map(\.json) as Any? ?? NSNull()
             link.localDeadline = task.dateOnly ? nil : appleDue?.timestamp
@@ -339,12 +362,14 @@ import OSLog
             link.appleDeadline = appleDue
         }
         if !recurrenceConflict {
-            if link.completing || (link.appleRecurring && task.completed && appleDateChanged) {
-                if !appleDateChanged && !appleDone && item.hasRecurrenceRules {
+            if link.completing || (link.appleRecurring && task.completed && appleOccurrenceChanged) {
+                if !appleOccurrenceChanged && !appleDone && item.hasRecurrenceRules {
                     // EventKit advances the retained active item when this occurrence is completed.
                     doneToSave = true
+                    syncAlarm = false
                 } else {
                     importDeadline()
+                    alarmWinner = .apple
                     if task.completed != appleDone { changes["completed"] = appleDone }
                     link.localCompleted = appleDone
                     link.appleCompleted = appleDone
@@ -353,16 +378,13 @@ import OSLog
             } else if task.recurring && appleDone && (appleDoneChanged || localDateChanged) {
                 if !localDateChanged {
                     changes["completed"] = true
+                    syncAlarm = false
                 } else {
                     dueToSave = .some(task.due)
                     doneToSave = false
-                    if let prior = link.localDeadline ?? link.localScheduled,
-                       let next = task.deadline ?? task.scheduled {
-                        alarmShift = TimeInterval(next - prior) / 1_000
-                    }
+                    if localAlarmChanged { alarmWinner = .logseq }
                     link.localDeadline = task.deadline
                     link.localDeadlineDay = task.deadlineDay
-                    link.localScheduled = task.scheduled
                     link.appleDeadline = dueToSave ?? nil
                     link.appleCompleted = false
                     link.localCompleted = false
@@ -373,10 +395,6 @@ import OSLog
                     case .logseq:
                         let due = task.due
                         dueToSave = .some(due)
-                        if task.recurring && localDateChanged, let prior = appleDue?.timestamp,
-                           let next = due?.timestamp {
-                            alarmShift = TimeInterval(next - prior) / 1_000
-                        }
                         link.appleDeadline = due
                         link.localDeadline = task.deadline
                         link.localDeadlineDay = task.deadlineDay
@@ -384,7 +402,6 @@ import OSLog
                         importDeadline()
                     }
                 }
-                link.localScheduled = task.scheduled
                 if task.completed == appleDone {
                     link.localCompleted = task.completed
                     link.appleCompleted = appleDone
@@ -405,26 +422,72 @@ import OSLog
                 }
             }
         }
+        if syncAlarm, !link.completing, alarm != nil {
+            let localAlarm = task.alarm
+            if localAlarm == appleAlarm {
+                link.localScheduled = task.scheduled
+                link.localScheduledDay = task.scheduledDay
+                link.appleScheduled = appleAlarm
+            } else {
+                let side = alarmWinner ?? (newSyncFields ? (localAlarm == nil ? .apple : .logseq)
+                    : winner(local: localAlarmChanged, apple: appleAlarmChanged))
+                switch side {
+                case .logseq:
+                    alarmToSave = .some(localAlarm)
+                    link.localScheduled = task.scheduled
+                    link.localScheduledDay = task.scheduledDay
+                    link.appleScheduled = localAlarm
+                case .apple:
+                    let value = appleAlarm.map { Graph.Deadline(timestamp: $0) }
+                    changes["scheduled"] = value.map(\.json) as Any? ?? NSNull()
+                    link.localScheduled = task.scheduledDateOnly ? nil : appleAlarm
+                    link.localScheduledDay = task.scheduledDateOnly ? value?.calendarDay : nil
+                    link.appleScheduled = appleAlarm
+                case nil: break
+                }
+            }
+        }
+
+        let localPriority = task.priority?.appleValue ?? 0
+        if task.customPriority || localPriority == applePriority {
+            link.localPriority = task.priority
+            link.applePriority = applePriority
+        } else {
+            let side = newSyncFields ? (task.priority == nil ? Side.apple : .logseq)
+                : winner(local: link.localPriority != task.priority, apple: link.applePriority != applePriority)
+            switch side {
+            case .logseq:
+                priorityToSave = localPriority
+                link.localPriority = task.priority
+                link.applePriority = localPriority
+            case .apple:
+                let priority = Graph.Priority(appleValue: applePriority)
+                changes["priority"] = priority?.rawValue as Any? ?? NSNull()
+                link.localPriority = priority
+                link.applePriority = applePriority
+            case nil: break
+            }
+        }
         link.identifier = item.calendarItemIdentifier
         link.externalIdentifier = item.calendarItemExternalIdentifier
         link.appleRecurring = item.hasRecurrenceRules
 
-        if titleToSave != nil || dueToSave != nil || doneToSave != nil {
+        if titleToSave != nil || dueToSave != nil || doneToSave != nil || alarmToSave != nil || priorityToSave != nil {
             _ = try await verifiedEntry(graph, snapshot: snapshot, entry: entry)
             guard let current = store.calendarItem(withIdentifier: item.calendarItemIdentifier) as? EKReminder,
                   current.calendar.calendarIdentifier == item.calendar.calendarIdentifier,
                   current.isCompleted == appleDone, current.title == appleTitle,
-                  Self.deadline(current) == appleDue, current.lastModifiedDate == modifiedAt
+                  Self.deadline(current) == appleDue, current.priority == rawApplePriority,
+                  Self.scheduledAlarm(current)?.timestamp == appleAlarm,
+                  current.lastModifiedDate == modifiedAt
             else { throw Graph.Unavailable() }
             if let titleToSave { current.title = titleToSave }
-            if let alarmShift, alarmShift != 0 {
-                for alarm in current.alarms ?? [] {
-                    if let time = alarm.absoluteDate { alarm.absoluteDate = time.addingTimeInterval(alarmShift) }
-                }
-            }
+            if let alarmToSave { Self.setAlarm(alarmToSave, replacing: Self.scheduledAlarm(current)?.alarm, in: current) }
             if let dueToSave { Self.setDeadline(dueToSave, for: current) }
             if let doneToSave { current.isCompleted = doneToSave }
+            if let priorityToSave { current.priority = priorityToSave }
             try store.save(current, commit: true)
+            if alarmToSave != nil { link.appleScheduled = Self.scheduledAlarm(current)?.timestamp }
             if !link.completing {
                 link.appleDeadline = Self.deadline(current)
                 link.appleCompleted = current.isCompleted
@@ -447,10 +510,37 @@ import OSLog
         link.localDeadlineDay = task.deadlineDay
         link.appleDeadline = deadline(item)
         link.localScheduled = task.scheduled
+        link.localScheduledDay = task.scheduledDay
+        link.appleScheduled = scheduledAlarm(item)?.timestamp
+        link.localPriority = task.priority
+        link.applePriority = Graph.Priority(appleValue: item.priority)?.appleValue ?? 0
         link.localCompleted = task.completed
         link.appleCompleted = item.isCompleted
         link.appleRecurring = item.hasRecurrenceRules
         return link
+    }
+
+    private struct ScheduledAlarm {
+        let alarm: EKAlarm?
+        let timestamp: Int64?
+    }
+
+    private static func scheduledAlarm(_ item: EKReminder) -> ScheduledAlarm? {
+        let alarms = (item.alarms ?? []).filter { $0.structuredLocation == nil && $0.proximity == .none }
+        guard alarms.count <= 1 else { return nil }
+        guard let alarm = alarms.first else { return ScheduledAlarm(alarm: nil, timestamp: nil) }
+        let date = alarm.absoluteDate ?? (item.startDateComponents.flatMap(\.date)
+            ?? deadline(item).map { Date(timeIntervalSince1970: Double($0.timestamp) / 1_000) })?
+            .addingTimeInterval(alarm.relativeOffset)
+        guard let date else { return nil }
+        let timestamp = (date.timeIntervalSince1970 * 1_000).rounded()
+        guard (-62_135_596_800_000...253_402_300_799_999).contains(timestamp) else { return nil }
+        return ScheduledAlarm(alarm: alarm, timestamp: Int64(timestamp))
+    }
+
+    private static func setAlarm(_ timestamp: Int64?, replacing alarm: EKAlarm?, in item: EKReminder) {
+        if let alarm { item.removeAlarm(alarm) }
+        if let timestamp { item.addAlarm(EKAlarm(absoluteDate: Date(timeIntervalSince1970: Double(timestamp) / 1_000))) }
     }
 
     private static func deadline(_ item: EKReminder) -> Graph.Deadline? {
@@ -474,6 +564,7 @@ import OSLog
                 [.calendar, .timeZone, .year, .month, .day, .hour, .minute, .second],
                 from: Date(timeIntervalSince1970: Double(deadline.timestamp) / 1_000))
         }
+        if item.startDateComponents == nil { item.startDateComponents = item.dueDateComponents }
     }
 
     private func verifiedEntry(_ graph: Graph, snapshot: Graph.Snapshot, entry: Graph.Entry) async throws -> Graph.Entry {
@@ -483,12 +574,7 @@ import OSLog
               EKEventStore.authorizationStatus(for: .reminder) == .fullAccess,
               let latest = current.links.first(where: { $0.uuid == entry.uuid }),
               latest.confirmedLink == entry.confirmedLink, latest.link == entry.link,
-              latest.task?.rawTitle == entry.task?.rawTitle,
-              latest.task?.editedAt == entry.task?.editedAt,
-              latest.task?.deadline == entry.task?.deadline, latest.task?.deadlineDay == entry.task?.deadlineDay,
-              latest.task?.dateOnly == entry.task?.dateOnly,
-              latest.task?.scheduled == entry.task?.scheduled,
-              latest.task?.completed == entry.task?.completed, latest.task?.recurring == entry.task?.recurring
+              latest.task == entry.task
         else { throw Graph.Unavailable() }
         return latest
     }

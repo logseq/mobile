@@ -561,7 +561,7 @@ public final class LGRuntime {
                 didSaveOutlinerEditing?()
             }
             if resolution.succeeded, ["open-graph", "unlock-graph", "create-graph", "delete-block",
-                "delete-page", "set-outliner-task-status", "send-task", "node-property"].contains(effect.kind) {
+                "delete-page", "set-outliner-task-status", "set-outliner-task-priority", "send-task", "node-property"].contains(effect.kind) {
                 didChangeTasks?()
             }
             lastError = resolution.succeeded ? nil : resolution.message

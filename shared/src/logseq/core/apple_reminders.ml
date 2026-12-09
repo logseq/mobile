@@ -25,8 +25,8 @@ let owner = function
 let json_string = function None -> `Null | Some value -> `String value
 let json_int = function None -> `Null | Some value -> `Int value
 
-let deadline_day db eid =
-  match Task_reminders.temporal db eid Task_recurrence.deadline with
+let date_day db eid attr =
+  match Task_reminders.temporal db eid attr with
   | Some (Task_reminders.Date day) -> Some day
   | _ -> None
 
@@ -34,6 +34,20 @@ let date_only db attr =
   match Ds.entid db "db/ident" (Ds.Keyword attr) with
   | Some property -> Read.value db property "logseq.property/type" = Some (Ds.Keyword "date")
   | None -> false
+
+let priority_attr = "logseq.property/priority"
+
+let priority_ident name = priority_attr ^ "." ^ name
+
+let priorities = ["urgent"; "high"; "medium"; "low"]
+
+let priority db eid =
+  let ident = Task_recurrence.referenced_ident db eid priority_attr in
+  List.find_opt (fun name -> ident = Some (priority_ident name)) priorities
+
+let custom_priority db eid =
+  Read.value db eid priority_attr <> None && priority db eid = None
+  && Task_recurrence.referenced_ident db eid priority_attr <> Some "logseq.property/empty-placeholder"
 
 let live db uuid =
   match Ds.entid db "block/uuid" (Ds.Uuid uuid) with
@@ -69,9 +83,13 @@ let snapshot_task db uuid =
       "title", `String title;
       "protectedTitle", `Bool protected;
       "deadline", json_int (Task_recurrence.date db eid Task_recurrence.deadline);
-      "deadlineDay", json_int (deadline_day db eid);
+      "deadlineDay", json_int (date_day db eid Task_recurrence.deadline);
       "dateOnly", `Bool (date_only db Task_recurrence.deadline);
       "scheduled", json_int (Task_recurrence.date db eid Task_recurrence.scheduled);
+      "scheduledDay", json_int (date_day db eid Task_recurrence.scheduled);
+      "scheduledDateOnly", `Bool (date_only db Task_recurrence.scheduled);
+      "priority", json_string (priority db eid);
+      "customPriority", `Bool (custom_priority db eid);
       "completed", `Bool (Task_reminders.task_status db eid = Some Task_recurrence.done_ident);
       "recurring", `Bool (Task_reminders.repeat_metadata_present db eid);
       "editedAt", json_int (Read.int_value (Read.value db eid "block/updated-at"));
@@ -102,6 +120,8 @@ let snapshot ~graph ~device ~include_disconnected ?uuid db authoritative =
     "graphId", `String graph;
     "configuration", json_string configuration;
     "projectedConfiguration", json_string projected_configuration;
+    "deadlineDateOnly", `Bool (date_only db Task_recurrence.deadline);
+    "scheduledDateOnly", `Bool (date_only db Task_recurrence.scheduled);
     "links", `List (List.map (fun (uuid, link) ->
       `Assoc ["uuid", `String uuid; "link", json_string link;
          "task", snapshot_task db uuid;
@@ -127,11 +147,12 @@ let task_edits db ~uuid ~now ~new_uuid ~current changes =
          (Ops.Set_properties {uuid; updated_at = Some now;
            changes = [{attr = Task_recurrence.status_attr; expected; value}]})]
     | _ -> invalid_arg "Invalid Apple completion" in
-  let deadline = match List.assoc_opt "deadline" changes with
+  let prepared_days = ref [] in
+  let date_edit name attr = match List.assoc_opt name changes with
     | None -> []
     | Some value ->
-      let attr = Task_recurrence.deadline in
       let expected = Task_recurrence.stored_property db eid attr in
+      let invalid_date () = invalid_arg ("Invalid Apple " ^ name) in
       let prepare, value = match value with
         | `Null -> [], None
         | `Assoc fields ->
@@ -144,14 +165,31 @@ let task_edits db ~uuid ~now ~new_uuid ~current changes =
                 | Some page -> page, []
                 | None ->
                   let page = Journal.page_uuid day in
-                  page, [Ops.Create_journal {page_uuid = page; block_uuid = new_uuid (); block_title = "";
-                    title = Journal.title db day; journal_day = day; created_at = now}] in
+                  if List.mem day !prepared_days then page, []
+                  else begin
+                    prepared_days := day :: !prepared_days;
+                    page, [Ops.Create_journal {page_uuid = page; block_uuid = new_uuid (); block_title = "";
+                      title = Journal.title db day; journal_day = day; created_at = now}]
+                  end in
               prepare, Some (Ops.Ref_uuid page)
-            | _ -> invalid_arg "Invalid Apple deadline day")
+            | _ -> invalid_date ())
           else
             (match timestamp with
             | Some (`Int value) when Task_recurrence.valid_date value -> [], Some (Ops.Int_value value)
-            | _ -> invalid_arg "Invalid Apple deadline")
-        | _ -> invalid_arg "Invalid Apple deadline" in
+            | _ -> invalid_date ())
+        | _ -> invalid_date () in
       prepare @ [Ops.Set_properties {uuid; updated_at = Some now; changes = [{attr; expected; value}]}] in
-  title @ completion @ deadline
+  let priority = match List.assoc_opt "priority" changes with
+    | None -> []
+    | Some _ when custom_priority db eid -> invalid_arg "Logseq has a custom priority"
+    | Some input ->
+      let value = match input with
+        | `Null -> None
+        | `String name when List.mem name priorities
+            && Ds.entid db "db/ident" (Ds.Keyword (priority_ident name)) <> None ->
+          Some (Ops.Ref_ident (priority_ident name))
+        | _ -> invalid_arg "Invalid Apple priority" in
+      let expected = Task_recurrence.stored_property db eid priority_attr in
+      if expected = value then [] else
+        [Ops.Set_properties {uuid; updated_at = Some now; changes = [{attr = priority_attr; expected; value}]}] in
+  title @ completion @ List.concat_map (fun (name, attr) -> date_edit name attr) Task_recurrence.fields @ priority
