@@ -451,7 +451,8 @@ public final class LGCoreEffectExecutor: LGEffectExecuting {
         switch effect.kind {
         case "report-error", "persist-ui-session", "persist-composer-draft", "sign-in", "save-settings", "refresh-runtime-log",
              "copy-runtime-log", "sign-out", "present-account-profile", "push-preference", "export-graph-database", "open-external-url",
-             "present-attachment", "present-journal-calendar", "present-asset", "present-page-share", "sync-now", "sync-pending":
+             "present-attachment", "present-journal-calendar", "present-apple-reminders", "present-asset", "present-page-share",
+             "sync-now", "sync-pending":
             guard let platformEffect else {
                 return LGEffectResolution(succeeded: false, message: "Platform settings handling is unavailable")
             }

@@ -305,6 +305,9 @@ let outliner_rich_block_view ?(show_code_language = true) ~allow_drag model_sour
            "selectionMember", `Bool (View_base.row_selected_ current row);
            "allowsDrag", `Bool allow_drag;
            "isTask", `Bool is_task;
+           "completed", `Bool (View_base.outliner_row_completed_ row);
+           "showsReminderAction", `Bool (current.destination = Model.TasksDestination);
+           "appleReminder", metadata_member "appleReminder" row;
            "discussionsAvailable", `Bool (current.collaboration <> `Null && metadata_member "discussionKind" row <> `String "thread");
            "isComment", `Bool (metadata_member "discussionKind" row = `String "comment");
            "statuses", `List statuses;
