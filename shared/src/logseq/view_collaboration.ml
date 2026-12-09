@@ -320,7 +320,7 @@ let notification_label current =
 let notification_menu ~android source send =
   let current = Signal.sample source in
   let push_label model = copy model (if model.Model.push_preferences.enabled
-    then "Turn off system notifications" else "Enable system notifications") in
+    then "Turn off comment and reaction notifications" else "Enable comment and reaction notifications") in
   box ~width:44 ~height:44 [
     menu ~icon:(`app "more-horiz")
       ?foreground:(if android then Some "foreground" else None)

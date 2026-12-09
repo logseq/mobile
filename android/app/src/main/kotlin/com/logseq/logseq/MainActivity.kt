@@ -37,10 +37,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    internal val hasRequestedNotifications: Boolean
+        get() = getPreferences(MODE_PRIVATE).getBoolean("requestedNotifications", false)
+
     internal suspend fun requestNotificationPermission(): Boolean =
         kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
             check(notificationPermission == null)
             notificationPermission = continuation
+            getPreferences(MODE_PRIVATE).edit().putBoolean("requestedNotifications", true).apply()
             requestNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
 

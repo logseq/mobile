@@ -638,7 +638,6 @@ internal fun AndroidBlockActionMenu(
                     BlockMenuAction("Indent", "toolbar-indent", "indent"),
                 ))
                 "task" -> listOf(buildList {
-                    if (statuses.length() > 0) add(BlockMenuAction("Status", "toolbar-task", "status", submenu = true))
                     add(BlockMenuAction("Scheduled", "calendar", "scheduled"))
                     add(BlockMenuAction("Deadline", "deadline", "deadline"))
                     if (actions.optBoolean("showsReminderAction") && !actions.optBoolean("completed")) {
@@ -646,11 +645,12 @@ internal fun AndroidBlockActionMenu(
                             "linked" -> add(BlockMenuAction("Reminded by Apple", "bell", ""))
                             "removed" -> {
                                 add(BlockMenuAction("Apple reminder removed", "bell", ""))
-                                add(BlockMenuAction("Remind me", "bell", "reminder"))
+                                add(BlockMenuAction(actions.optString("reminderTitle", "Remind me"), "bell", "reminder"))
                             }
-                            else -> add(BlockMenuAction("Remind me", "bell", "reminder"))
+                            else -> add(BlockMenuAction(actions.optString("reminderTitle", "Remind me"), "bell", "reminder"))
                         }
                     }
+                    if (statuses.length() > 0) add(BlockMenuAction("Status", "toolbar-task", "status", submenu = true))
                 })
                 "more" -> listOf(buildList {
                     if (canCut) add(BlockMenuAction("Cut", "toolbar-cut", "cut"))

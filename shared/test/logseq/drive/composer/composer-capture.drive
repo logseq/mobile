@@ -7,11 +7,15 @@ press prop:accessibility-identifier=button.graph-add.confirm
 wait prop:accessibility-identifier=application.shell
 wait prop:accessibility-identifier=button.composer.expand
 press prop:accessibility-identifier=button.composer.expand
-wait prop:accessibility-identifier=field.composer
+wait ext:composer-input
 expect prop:accessibility-identifier=surface.composer.root
 expect-prop prop:accessibility-identifier=button.send enabled false
-type prop:accessibility-identifier=field.composer "first drive note"
+ext ext:composer-reference-button composer-reference-button insert '{"text":"[[]]","caret-utf16-offset":2}'
+expect prop:accessibility-identifier=toolbar.composer.references
+ext ext:composer-input composer-input text-change '{"title":""}'
+expect-absent prop:accessibility-identifier=toolbar.composer.references
+ext ext:composer-input composer-input text-change '{"title":"first drive note"}'
 expect-prop prop:accessibility-identifier=button.send enabled true
 press prop:accessibility-identifier=button.send
-expect-prop prop:accessibility-identifier=field.composer text ""
+expect-prop ext:composer-input text ""
 expect-prop prop:accessibility-identifier=button.send enabled false

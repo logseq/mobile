@@ -353,11 +353,20 @@ let settings_task_reminders_control context model_source send =
     current.automatic_task_reminders) model_source in
   let accessibility_identifier = "switch.settings.automatic-task-reminders" in
   let on_toggle enabled = ignore (send (Model.ToggleAutomaticTaskReminders enabled)) in
-  let text = View_base.tr (Signal.sample model_source) "Automatic task reminders" in
-  if Lui_ui.host context = KotlinHost then
-    switch_ ~min_height:56 ~checked_signal ~accessibility_identifier ~on_toggle ~text []
-  else
-    with_native_control_tint "switch" (toggle ~checked_signal ~accessibility_identifier ~on_toggle ~text [])
+  let label = View_base.tr (Signal.sample model_source) "Automatic task reminders" in
+  let control = if Lui_ui.host context = KotlinHost then
+    switch_ ~min_height:56 ~checked_signal ~accessibility_identifier ~on_toggle ~text:label []
+  else with_native_control_tint "switch" (toggle ~checked_signal ~accessibility_identifier ~on_toggle ~text:label []) in
+  let blocked = Signal.map (fun (model : Model.logseq_model) -> model.automatic_task_reminders && model.task_notifications_blocked) model_source in
+  let tr = View_base.tr (Signal.sample model_source) in
+  column ~cross:`stretch [
+    control;
+    if_ ~test:blocked (column ~padding_horizontal:16 ~gap:4 ~cross:`start [
+      text ~value:(tr "System notifications are blocked") ~style_class:"footnote" ~foreground:"muted-foreground" [];
+      button ~text:(tr "Open system settings") ~variant:`ghost
+        ~on_press:(press send (Model.OpenExternalURL "app-settings:")) [];
+    ]);
+  ]
 
 let android_settings_group ?gap ?padding ?padding_horizontal ?style_class ?accessibility_identifier children =
   column ?gap ?padding ?padding_horizontal ?style_class ?accessibility_identifier

@@ -281,7 +281,7 @@ let composer_surface model_source ?key ?accessibility_identifier ?attachments ?t
     ?text_signal ?(autofocus = false) ?autofocus_signal ?submit_on_enter
     ?send_icon ?send_disabled_signal ?on_input ?on_submit ?on_send ?on_press
     ?(field_identifier = "field.composer") ?(send_identifier = "button.send")
-    ?(send_label = "Send") ?(compact = false) ()
+    ?(send_label = "Send") ?(compact = false) ?native_field ()
     : t =
  custom (fun context parent ->
   (* A tap gesture around the whole capsule competes with its native menus.
@@ -312,9 +312,10 @@ let composer_surface model_source ?key ?accessibility_identifier ?attachments ?t
       ~accessibility_identifier:field_identifier ?on_input ?on_submit []
   in
   let field =
-    match autofocus_signal with
-    | None -> field
-    | Some signal_ -> View_base.with_bool_prop_signal Lui_protocol.Autofocus signal_ field
+    match native_field, autofocus_signal with
+    | Some field, _ -> field
+    | None, None -> field
+    | None, Some signal_ -> View_base.with_bool_prop_signal Lui_protocol.Autofocus signal_ field
   in
   let field = match tag_strip with None -> field | Some tags -> column ~gap:0 [field; tags] in
   let send_button = match on_send with
@@ -404,6 +405,28 @@ let collapsed_composer model_source (context : Lui_ui.ui_context) send : t =
   in
   View_base.with_liquid_glass "bottom-capture" surface
 
+let native_composer_input model_source send =
+  custom (fun context parent ->
+    let node = Lui_ui.extension context "composer-input" in
+    attach context parent node;
+    Lui_ui.extension_property context node "placeholder"
+      (StringValue (View_base.tr (Signal.sample model_source) "Capture"));
+    let own signal = Signal.own_signal context.Lui_ui.ui_scope signal in
+    let signal get = own (Signal.cutoff (=) (own (Signal.map get model_source))) in
+    Lui_ui.extension_property_signal context node "text"
+      (signal (fun model -> Lui_protocol.StringValue model.Model.composer_draft));
+    Lui_ui.extension_property_signal context node "caret"
+      (signal (fun model -> Lui_protocol.IntValue (Option.value ~default:(-1) model.Model.composer_completion_caret)));
+    Lui_ui.extension_property_signal context node "autofocus"
+      (signal (fun model -> Lui_protocol.BoolValue model.Model.composer_autofocus));
+    Lui_ui.on_event context node (function
+      | ExtensionEvent (_, _, "text-change", values) ->
+        (match Lui_protocol.String_map.find_opt "title" values with
+         | Some (StringValue text) -> ignore (send (Model.ChangeComposerDraft text))
+         | _ -> ())
+      | _ -> ());
+    node)
+
 let composer_view (context : Lui_ui.ui_context) model_source send : t =
   box ~accessibility_identifier:"surface.composer.root" ~grow:1.0
     ~min_height:58
@@ -411,6 +434,7 @@ let composer_view (context : Lui_ui.ui_context) model_source send : t =
       if_
         ~test:(Signal.map View_base.composer_expanded_ model_source)
         (composer_surface model_source
+           ?native_field:(if uses_ios_composer_controls context then Some (native_composer_input model_source send) else None)
            ~placeholder:(View_base.tr (Signal.sample model_source) "Capture") ~label:(View_base.tr (Signal.sample model_source) "Capture")
            ~text_signal:(reactive View_base.composer_draft model_source)
            ~autofocus_signal:

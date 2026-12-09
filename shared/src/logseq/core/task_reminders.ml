@@ -180,6 +180,21 @@ let reminders db =
       | _ -> None in
   List.filter_map reminder (Ids.elements candidates)
 
+let reminder_details db uuid =
+  match Ds.entid db "block/uuid" (Ds.Uuid uuid) with
+  | None -> []
+  | Some eid ->
+    let json_int = Option.fold ~none:`Null ~some:(fun value -> `Int value) in
+    let manual = manual_time db eid uuid in
+    let scheduled = Task_recurrence.date db eid Task_recurrence.scheduled in
+    let automatic = match scheduled_or_deadline db eid with
+      | Some _ as time when open_task db eid && apple_state db uuid = `Unlinked
+                           && not (repeat_metadata_present db eid) -> time
+      | _ -> None in
+    let fields = ["reminder", json_int manual; "scheduled", json_int scheduled;
+      "automatic", Option.fold ~none:`Null ~some:temporal_json automatic] in
+    List.filter (fun (_, value) -> value <> `Null) fields
+
 let set_manual db ~uuid ~now time =
   match Ds.entid db "block/uuid" (Ds.Uuid uuid), apple_state db uuid with
   | Some eid, (`Unlinked | `Removed) when open_task db eid ->

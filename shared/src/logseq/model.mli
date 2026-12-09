@@ -330,7 +330,7 @@ type composer_submission =
 
 type logseq_effect =
   | PresentAccountProfileEffect of int
-  | PresentAppleRemindersEffect of int * string option
+  | PresentAppleRemindersEffect of int * (string * string) option
   | PushPreferenceEffect of int * push_preferences
   | CollaborationEffect of int * string
   | PdfAnnotationEffect of int * string
@@ -485,6 +485,7 @@ type logseq_model =
   ; community_links : settings_community_link list
   ; spell_check : bool
   ; auto_correction : bool
+  ; task_notifications_blocked : bool
   ; automatic_task_reminders : bool
   ; base_url : string
   ; base_url_draft : string
@@ -531,6 +532,7 @@ type logseq_model =
   ; composer_task_date_field : string option
   ; composer_reference_query : string option
   ; composer_reference_candidates : outliner_autocomplete_candidate list
+  ; composer_completion_caret : int option
   ; composer_reference_caret : int option
   ; capture_confirmation : int option
   ; pending_effects : logseq_effect list
@@ -744,6 +746,7 @@ type logseq_action =
   | ChangeBaseURL of string
   | ApplySettings
   | ExportGraphDatabase
+  | SetTaskNotificationsBlocked of bool
   | OpenExternalURL of string
   | OpenRuntimeLog
   | DismissRuntimeLog
@@ -754,7 +757,7 @@ type logseq_action =
   | RefreshRuntimeLog
   | CopyRuntimeLog
   | OpenAccountProfile
-  | OpenAppleReminders of string option
+  | OpenAppleReminders of (string * string) option
   | RequestSignOut
   | CancelSignOut
   | SignOut

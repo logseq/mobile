@@ -11,9 +11,9 @@ expect prop:accessibility-identifier=button.navigation.search
 expect prop:accessibility-identifier=button.navigation.capture
 expect prop:accessibility-identifier=button.journal-calendar
 press prop:accessibility-identifier=button.navigation.capture
-wait prop:accessibility-identifier=field.composer
+wait ext:composer-input
 ext ext:native-navigation-stack native-navigation-stack dismiss-composer '{}'
-expect-absent prop:accessibility-identifier=field.composer
+expect-absent ext:composer-input
 press prop:accessibility-identifier=button.navigation.search
 wait prop:accessibility-identifier=screen.search
 ext ext:native-search-presentation native-search-presentation dismiss '{}'

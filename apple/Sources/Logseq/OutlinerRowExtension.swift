@@ -65,6 +65,7 @@ struct OutlinerRowPayload: Decodable, Equatable {
     let selectionMember: Bool?
     let isTask: Bool?
     let showsReminderAction: Bool?
+    let reminderTitle: String?
     let appleReminder: String?
     let menuLabels: [String: String]?
     struct ReactionChoice: Decodable, Equatable {
@@ -457,7 +458,7 @@ private struct OutlinerHostedBlockRow<Content: View>: UIViewControllerRepresenta
             ]
             if row.showsReminderAction == true && !row.completed {
                 if row.appleReminder != "linked" {
-                    taskItems.append(menuAction("Remind me", icon: "bell", action: "reminder"))
+                    taskItems.append(menuAction(row.reminderTitle ?? "Remind me", icon: "bell", action: "reminder"))
                 }
                 let appleLabel = switch row.appleReminder {
                 case "linked": "Reminded by Apple"

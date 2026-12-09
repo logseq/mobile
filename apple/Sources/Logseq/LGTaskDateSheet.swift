@@ -56,6 +56,14 @@ struct LGTaskDateSheetState: Decodable, Equatable {
     let error: String?
     let repeatOptions: RepeatOptions?
     let reminderPresets: [String]?
+    let reminderStatus: String?
+    let reminderTime: Int?
+    let reminderClearTitle: String?
+    let reminderScheduled: Int?
+    let reminderChangeNote: String?
+    let reminderNotificationsBlocked: Bool?
+    let reminderSettingsTitle: String?
+    let reminderBlockedTitle: String?
 
     var selection: Date? {
         value.map { Date(timeIntervalSince1970: Double($0) / 1000) }
@@ -109,6 +117,7 @@ struct LGTaskDateSheet: View {
     @FocusState private var editingInput: Bool
     @State private var input = ""
     @State private var reminderDate: Date?
+    @State private var selectedPreset: Int?
     private var context: LUIAppleExtensionViewContext { request.context }
     private var state: LGTaskDateSheetState { request.state }
     private var enabled: Bool { state.ready && !state.waiting }
@@ -126,47 +135,86 @@ struct LGTaskDateSheet: View {
 
     private func reminderControls(_ presets: [String]) -> some View {
         List {
-            if let date = state.selection {
-                Text(date.formatted(date: .abbreviated, time: .shortened))
-            }
-            if let error = state.error {
-                Text(error).foregroundStyle(.red)
-            }
-            ForEach(Array(presets.enumerated()), id: \.offset) { index, title in
-                Button(title) {
-                    let now = Date.now
-                    switch index {
-                    case 0: reminderDate = now.addingTimeInterval(20 * 60)
-                    case 1: reminderDate = now.addingTimeInterval(60 * 60)
-                    case 2: reminderDate = now.addingTimeInterval(3 * 60 * 60)
-                    case 3, 4:
-                        let days = index == 3 ? 1 : 7
-                        reminderDate = calendar.date(byAdding: .day, value: days, to: now).flatMap {
-                            calendar.date(bySettingHour: 9, minute: 0, second: 0, of: $0)
-                        }
-                    default: reminderDate = state.selection.flatMap { $0 > now ? $0 : nil } ?? now.addingTimeInterval(60 * 60)
+            Section {
+                if let status = state.reminderStatus { Text(status) }
+                if let time = state.reminderTime {
+                    Text(Date(timeIntervalSince1970: Double(time) / 1000).formatted(date: .abbreviated, time: .shortened))
+                        .foregroundStyle(.secondary)
+                }
+                if let error = state.error { Text(error).foregroundStyle(.red) }
+                if state.reminderNotificationsBlocked == true {
+                    Text(state.reminderBlockedTitle ?? "").foregroundStyle(.secondary)
+                    Button(state.reminderSettingsTitle ?? "") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                     }
                 }
-            }
-            if let reminderDate {
-                DatePicker(state.title, selection: Binding(
-                    get: { self.reminderDate ?? reminderDate },
-                    set: { self.reminderDate = $0 }
-                ))
-                Button(state.submitTitle) {
-                    let time = Int(reminderDate.timeIntervalSince1970 * 1000)
-                    try? context.emit(name: "choose", values: ["value": .string(String(time))])
+            } header: { Text(state.title) }
+            Section {
+                ForEach(Array(presets.enumerated()), id: \.offset) { index, title in
+                    Button { chooseReminderPreset(index) } label: {
+                        HStack {
+                            Text(title)
+                            Spacer()
+                            if selectedPreset == index { Image(systemName: "checkmark") }
+                        }
+                    }
+                    .accessibilityAddTraits(selectedPreset == index ? .isSelected : [])
                 }
-                .disabled(reminderDate <= .now)
+                if selectedPreset == 5, let reminderDate {
+                    DatePicker(state.title, selection: Binding(
+                        get: { self.reminderDate ?? reminderDate },
+                        set: { self.reminderDate = $0 }
+                    ))
+                }
             }
             if state.canClear {
-                Button(state.clearTitle, role: .destructive) {
+                Button(state.reminderClearTitle ?? state.clearTitle) {
                     try? context.emit(name: "clear", values: [:])
                 }
             }
         }
+        .safeAreaInset(edge: .bottom) {
+            if let reminderDate {
+                let time = Int(reminderDate.timeIntervalSince1970 * 1000)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text(reminderDate.formatted(date: .abbreviated, time: .shortened))
+                        Spacer()
+                        Button(state.submitTitle) {
+                            try? context.emit(name: "choose", values: ["value": .string(String(time))])
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(reminderDate <= .now || state.reminderNotificationsBlocked == true)
+                    }
+                    if let scheduled = state.reminderScheduled, scheduled != time, let note = state.reminderChangeNote {
+                        Text(note).font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 8)
+                .background(.regularMaterial)
+            }
+        }
         .disabled(!enabled)
         .accessibilityIdentifier("sheet.task-reminders")
+    }
+
+    private func chooseReminderPreset(_ index: Int) {
+        let now = Date.now
+        selectedPreset = index
+        switch index {
+        case 0: reminderDate = now.addingTimeInterval(20 * 60)
+        case 1: reminderDate = now.addingTimeInterval(60 * 60)
+        case 2: reminderDate = now.addingTimeInterval(3 * 60 * 60)
+        case 3, 4:
+            let days = index == 3 ? 1 : 7
+            reminderDate = calendar.date(byAdding: .day, value: days, to: now).flatMap {
+                calendar.date(bySettingHour: 9, minute: 0, second: 0, of: $0)
+            }
+        default:
+            reminderDate = reminderDate ?? state.selection.flatMap { $0 > now ? $0 : nil }
+                ?? now.addingTimeInterval(60 * 60)
+        }
     }
 
     private var taskDateControls: some View {

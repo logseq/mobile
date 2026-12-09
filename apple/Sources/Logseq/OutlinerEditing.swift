@@ -158,14 +158,19 @@ enum NativeEditorInputPolicy {
               let policy = try? JSONDecoder().decode(Policy.self, from: Data(inputPolicy.utf8)) else { return nil }
         let value = text as NSString
         for rule in policy.emptyPairs ?? [] {
-            let length = (rule.text as NSString).length
-            guard length > 1, rule.deleteOffset >= 0, rule.deleteOffset < length,
-                  range.location >= rule.deleteOffset else { continue }
-            let pair = NSRange(location: range.location - rule.deleteOffset, length: length)
-            guard NSMaxRange(pair) <= value.length, value.substring(with: pair) == rule.text else { continue }
+            guard let pair = emptyPairRange(in: value, deletingAt: range.location,
+                                            text: rule.text, deleteOffset: rule.deleteOffset) else { continue }
             return (value.replacingCharacters(in: pair, with: ""), pair.location)
         }
         return nil
+    }
+
+    static func emptyPairRange(in value: NSString, deletingAt location: Int,
+                               text: String, deleteOffset: Int) -> NSRange? {
+        let length = text.utf16.count
+        guard length > 1, deleteOffset >= 0, deleteOffset < length, location >= deleteOffset else { return nil }
+        let pair = NSRange(location: location - deleteOffset, length: length)
+        return NSMaxRange(pair) <= value.length && value.substring(with: pair) == text ? pair : nil
     }
 }
 

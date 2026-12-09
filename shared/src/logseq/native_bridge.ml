@@ -235,7 +235,9 @@ let host_action (update : Host_update.host_update) =
 
 let apply_host_update kind payload =
   flush_action
-    (match Host_update.decode kind payload with
+    (match kind, payload with
+     | "task-notifications-blocked", ("true" | "false") -> Model.SetTaskNotificationsBlocked (payload = "true")
+     | _ -> match Host_update.decode kind payload with
      | Ok update -> host_action update
      | Error message -> Model.SyncFailed message)
 
@@ -379,8 +381,10 @@ let encode_effect ?(model : Model.logseq_model option) (eff : Model.logseq_effec
   | PresentJournalCalendarEffect id ->
     "{\"id\":" ^ string_of_int id ^ ",\"kind\":\"present-journal-calendar\",\"text\":\"\"}"
   | PresentAppleRemindersEffect (id, task) ->
+    let payload = Option.fold ~none:"" ~some:(fun (task, title) ->
+      Yojson.Basic.to_string (`Assoc ["task", `String task; "title", `String title])) task in
     "{\"id\":" ^ string_of_int id ^ ",\"kind\":\"present-apple-reminders\",\"text\":"
-    ^ Lui_wire.quoted (Option.value ~default:"" task) ^ "}"
+    ^ Lui_wire.quoted payload ^ "}"
   | PresentAttachmentEffect (id, kind) ->
     "{\"id\":" ^ string_of_int id
     ^ ",\"kind\":\"present-attachment\",\"text\":" ^ Lui_wire.quoted kind
@@ -718,6 +722,7 @@ let extension_event node identifier name text value =
     match identifier, name with
     | "bottom-tab-strip", "select" -> ["index", IntValue value]
     | "composer-reference-button", "insert" -> ["text", StringValue text; "caret-utf16-offset", IntValue value]
+    | "composer-input", "text-change" -> ["title", StringValue text]
     | "native-pdf-workspace", "event" -> ["payload", StringValue text]
     | "outliner-block-row", "set-priority" -> ["priority", StringValue text]
     | ("outliner-block-row" | "outliner-block-content"), "set-status" -> ["uuid", StringValue text; "count", IntValue value]

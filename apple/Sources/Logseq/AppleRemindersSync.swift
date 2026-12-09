@@ -11,7 +11,12 @@ import OSLog
     typealias Link = Graph.Link
 
     enum Status: Equatable {
-        case off, waiting, otherDevice, paused, active
+        case off, waiting, otherDevice, active
+        case paused(PauseReason)
+    }
+
+    enum PauseReason: Equatable {
+        case access, list, reconcile
     }
 
     private let store = EKEventStore()
@@ -22,6 +27,7 @@ import OSLog
     private var queued = false
     private var missing: Set<String> = []
     private(set) var status = Status.off
+    private(set) var linkRevision = 0
     private(set) var listName: String?
     private(set) var conflictedTasks: Set<String> = []
 
@@ -44,6 +50,7 @@ import OSLog
             conflictedTasks = []
             listName = nil
             status = .off
+            linkRevision += 1
         }
         refresh()
     }
@@ -58,7 +65,7 @@ import OSLog
                     do { try await reconcile(scope) }
                     catch {
                         if self.scope?.graphID == scope.graphID {
-                            status = .paused
+                            status = .paused(.reconcile)
                             logger.error("Apple Reminders reconciliation paused: \(error.localizedDescription)")
                         }
                     }
@@ -73,11 +80,18 @@ import OSLog
         return store.calendars(for: .reminder).filter(\.allowsContentModifications)
     }
 
-    func connect(list: EKCalendar) async throws {
-        guard let scope, list.allowsContentModifications else { throw Graph.Unavailable() }
+    func connect(list: EKCalendar, replacingUnavailableList: Bool = false) async throws {
+        guard let scope, EKEventStore.authorizationStatus(for: .reminder) == .fullAccess,
+              list.allowsContentModifications else { throw Graph.Unavailable() }
         let snapshot = try await scope.snapshot(includeDisconnected: true)
-        guard self.scope?.graphID == scope.graphID, snapshot.configuration == nil,
-              snapshot.projectedConfiguration == nil else { throw Graph.Unavailable() }
+        guard self.scope?.graphID == scope.graphID,
+              snapshot.configuration == snapshot.projectedConfiguration else { throw Graph.Unavailable() }
+        if let binding = snapshot.binding {
+            guard replacingUnavailableList, binding.device == device,
+                  writableList(for: binding) == nil else { throw Graph.Unavailable() }
+        } else if replacingUnavailableList {
+            throw Graph.Unavailable()
+        }
         let links = snapshot.links.compactMap(\.association).filter {
             $0.state == .linked || $0.state == .deleting || $0.state == .exporting
         }
@@ -137,7 +151,14 @@ import OSLog
             link.state = .detached
             try await scope.change(task, snapshot: snapshot, entry: entry, to: link)
         }
+        linkRevision += 1
         refresh()
+    }
+
+    private func writableList(for binding: Graph.Configuration) -> EKCalendar? {
+        guard let list = store.calendar(withIdentifier: binding.list),
+              list.source.sourceIdentifier == binding.source, list.allowsContentModifications else { return nil }
+        return list
     }
 
     private func reconcile(_ graph: Graph) async throws {
@@ -156,10 +177,13 @@ import OSLog
             status = .otherDevice
             return
         }
-        guard EKEventStore.authorizationStatus(for: .reminder) == .fullAccess,
-              let list = store.calendar(withIdentifier: binding.list),
-              list.source.sourceIdentifier == binding.source, list.allowsContentModifications else {
-            status = .paused
+        guard EKEventStore.authorizationStatus(for: .reminder) == .fullAccess else {
+            status = .paused(.access)
+            return
+        }
+        guard let list = writableList(for: binding) else {
+            listName = nil
+            status = .paused(.list)
             return
         }
         let items = try await fetch(list)
@@ -199,13 +223,14 @@ import OSLog
             }
             if try await update(graph, snapshot: snapshot, entry: entry, link: link, item: matches.first, list: list) {
                 conflictedTasks = conflicts
+                linkRevision += 1
                 return
             }
             if matches.isEmpty { unresolved = true }
         }
         conflictedTasks = conflicts
         // A link with unknown identity may still correspond to an unclaimed item.
-        if unresolved { status = .paused; return }
+        if unresolved { status = .paused(.reconcile); return }
         let existing = Set(snapshot.links.map(\.uuid))
         for item in items where !item.isCompleted && !claimed.contains(item.calendarItemIdentifier) {
             guard item.url?.scheme != "logseq" || item.url?.host != "apple-reminders" else { continue }

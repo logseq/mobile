@@ -1,6 +1,13 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "Retry" : {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"重试"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"重試"}}}},
+    "Resume sync" : {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"恢复同步"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"恢復同步"}}}},
+    "Open system settings" : {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"打开系统设置"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"開啟系統設定"}}}},
+    "Check Reminders lists" : {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"检查提醒事项清单"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"檢查提醒事項清單"}}}},
+    "The Reminders list is unavailable." : {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"提醒事项清单不可用。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"提醒事項清單無法使用。"}}}},
+    "Apple Reminders access is blocked." : {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"Apple 提醒事项访问未授权。"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"Apple 提醒事項存取未授權。"}}}},
+    "Task" : {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"任务"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"任務"}}}},
     "Apple Reminders" : {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"Apple 提醒事项"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"Apple 提醒事項"}}}},
     "Reminders list" : {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"提醒事项清单"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"提醒事項清單"}}}},
     "Waiting for graph sync…" : {"localizations":{"zh-Hans":{"stringUnit":{"state":"translated","value":"正在等待图谱同步…"}},"zh-Hant":{"stringUnit":{"state":"translated","value":"正在等待圖譜同步…"}}}},

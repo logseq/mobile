@@ -1,4 +1,4 @@
-val task_date_label : Model.logseq_model -> int -> string
+val task_date_label : ?calendar_day:int -> Model.logseq_model -> int -> string
 val task_date_overdue : today:int -> int -> bool
 
 val compact_task_metadata : ?icon_name:string -> ?icon_identifier:string ->

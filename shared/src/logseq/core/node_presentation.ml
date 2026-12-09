@@ -214,6 +214,10 @@ let decorate ?actor ?on_comment_reference db =
         :: ("appleReminder", (match Task_reminders.apple_state db uuid with
           | `Linked _ -> `String "linked" | `Removed -> `String "removed" | `Unlinked -> `Null))
         :: ("isEmbed", `Bool embedded) :: ("taskDates", task_dates uuid eid) :: (match list_marker eid with Some (n, marker) -> ["listNumber", `Int n; "listMarker", `String marker] | None -> [])
+         @ (if Task_reminders.is_task db eid && Task_reminders.open_task db eid then
+              match Task_reminders.reminder_details db uuid with
+              | [] -> [] | details -> ["reminderDetails", `Assoc details]
+            else [])
          @ discussion body @ fields)
     | _ -> encoded in
   decorate [] 128 false

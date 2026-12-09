@@ -39,7 +39,8 @@ let display_value property =
     Printf.sprintf "%s, %02d:%02d" date value.tm_hour value.tm_min
   | _ -> raw
 
-let task_date_label current value =
+let task_date_label ?calendar_day current value =
+  let value = Option.fold ~none:value ~some:Task_recurrence.midnight calendar_day in
   let tm = Unix.localtime (float_of_int value /. 1000.) in
   let today = Cache_model.journal_day_for_ms (int_of_float (Unix.gettimeofday () *. 1000.)) in
   let day = Cache_model.journal_day_for_ms value in
@@ -50,7 +51,7 @@ let task_date_label current value =
     else Printf.sprintf "%s %d%s"
       (View_base.tr current Journal.month_short.(tm.Unix.tm_mon)) tm.tm_mday
       (if day / 10000 = today / 10000 then "" else Printf.sprintf ", %d" (tm.tm_year + 1900)) in
-  if tm.tm_hour = 0 && tm.tm_min = 0 then date
+  if calendar_day <> None then date
   else Printf.sprintf "%s, %02d:%02d" date tm.tm_hour tm.tm_min
 
 let task_date_overdue ~today value = Cache_model.journal_day_for_ms value < today
@@ -251,7 +252,10 @@ let view ?(compact = false) ?task_completed ~render_block model_source raw_sourc
                 (model.pending_effects @ model.in_flight_effects)) property_source model_source) in
           let value = button ~variant:`ghost ~foreground:"muted-foreground" ~text_alignment:`start
             ~min_height:(if compact then 28 else 32) ~padding_horizontal:0 ~padding_vertical:0 ~grow:(if compact then 0.0 else 1.0)
-            ~text:(reactive (own (Signal.map2 (fun current p -> let value = display_value p in
+            ~text:(reactive (own (Signal.map2 (fun current p ->
+              let value = match field "calendarDay" p with
+                | `Int day -> task_date_label ~calendar_day:day current (Task_recurrence.midnight day)
+                | _ -> display_value p in
               if value = "" then View_base.tr current "Empty"
               else if field "kind" p = `String "datetime" && List.mem value ["Today"; "Tomorrow"]
               then View_base.tr current value else value) model_source property_source)))
@@ -295,7 +299,8 @@ let view ?(compact = false) ?task_completed ~render_block model_source raw_sourc
                 let value = own (Signal.map2 (fun current property ->
                   match timestamp property with
                   | Some millis when abs_float (float_of_int millis) <= 8640000000000000. ->
-                    task_date_label current millis
+                    let calendar_day = match field "calendarDay" property with `Int day -> Some day | _ -> None in
+                    task_date_label ?calendar_day current millis
                   | _ -> display_value property) model_source property_source) in
                 let overdue_signal = match task_completed, attr with
                   | Some completed, "logseq.property/deadline" ->
@@ -304,7 +309,9 @@ let view ?(compact = false) ?task_completed ~render_block model_source raw_sourc
                       | `Int day -> day
                       | _ -> Cache_model.journal_day_for_ms (Session_types.now_ms ())) model_source) in
                     let overdue = own (Signal.map2 (fun today property ->
-                      Option.exists (fun millis -> abs_float (float_of_int millis) <= 8640000000000000.
+                      match field "calendarDay" property with
+                      | `Int day -> day < today
+                      | _ -> Option.exists (fun millis -> abs_float (float_of_int millis) <= 8640000000000000.
                         && task_date_overdue ~today millis) (timestamp property)) today property_source) in
                     Some (own (Signal.map2 (fun completed overdue -> not completed && overdue) completed overdue))
                   | _ -> None in

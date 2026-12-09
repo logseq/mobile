@@ -267,8 +267,8 @@ public final class LGPlatformEffectHandler: LGEffectExecuting {
             case "open-external-url":
                 guard let url = URL(string: effect.text),
                       let scheme = url.scheme?.lowercased(),
-                      (scheme == "http" || scheme == "https"),
-                      url.host != nil,
+                      ((scheme == "http" || scheme == "https") && url.host != nil
+                          || effect.text == "app-settings:"),
                       let openExternalURL
                 else {
                     return LGEffectResolution(

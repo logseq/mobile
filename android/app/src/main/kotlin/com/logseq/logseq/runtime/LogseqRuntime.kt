@@ -361,10 +361,18 @@ internal class LogseqRuntime(
         }
     }.await()
 
+    private suspend fun publishTaskNotificationPermission() {
+        val permissionRequested = android.os.Build.VERSION.SDK_INT < 33 ||
+            (activity as? MainActivity)?.hasRequestedNotifications == true || automaticTaskReminders
+        val blocked = permissionRequested && !TaskReminderAlarms.notificationsAllowed(activity)
+        hostUpdate("task-notifications-blocked", blocked.toString())
+    }
+
     fun onLifecycleResumed(resumed: Boolean) {
         appIsForeground = resumed
         updateCatalogPolling("lifecycle")
         ensureGraphEventsSync()
+        if (resumed) scope.launch { publishTaskNotificationPermission() }
         if (resumed && hasOpenGraph) {
             requestTaskReminderRefresh()
             appEntries.markReady()
@@ -776,6 +784,7 @@ internal class LogseqRuntime(
                             TaskReminderAlarms.notificationsAllowed(activity)
                     } else false
                 }
+                publishTaskNotificationPermission()
                 if (!allowed) return NativeEffectResolution.Failure(activity.getString(R.string.task_reminder_permission_blocked))
             }
         }
@@ -863,6 +872,7 @@ internal class LogseqRuntime(
                 } else {
                     TaskReminderAlarms.disableAutomatic(activity)
                 }
+                publishTaskNotificationPermission()
                 requestTaskReminderRefresh()
             }
             if (storage.baseUrl != storageBaseUrl) {

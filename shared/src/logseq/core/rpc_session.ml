@@ -2878,8 +2878,7 @@ let rec dispatch session action payload =
              Journal_task_dates.values db (Journal_task_dates.targets db
                (Json.Util.to_list (member "targets" input)))
            else if member "mode" input = `String "taskReminder" then
-             let time = Option.fold ~none:`Null ~some:(fun value -> `Int value) (Task_reminders.manual_time_for_uuid db owner) in
-             `Assoc ["targets", `List [`Assoc ["reminder", time]]]
+             `Assoc ["targets", `List [`Assoc (Task_reminders.reminder_details db owner)]]
            else if member "mode" input = `String "filter" then
              Result_view.filter_values db ~owner ~feature:(required "featureType" input) ~attr
            else if attr = "block/title" || attr = "block/tags" || String.starts_with ~prefix:"user.property/" attr

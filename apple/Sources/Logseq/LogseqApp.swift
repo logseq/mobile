@@ -46,6 +46,7 @@ public struct LogseqRootView : View {
     @AppStorage("logseq.language") private var language = "system"
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
+    @State private var returnsToSettingsAfterAppleReminders = false
 
     private let runtime = LogseqLogseqRuntime.shared
     @State private var errorFeedback = LogseqErrorFeedback.shared
@@ -114,6 +115,7 @@ public struct LogseqRootView : View {
             }
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
+                await runtime.refreshTaskNotificationPermission()
                 runtime.requestTaskReminderRefresh()
                 while !Task.isCancelled {
                     await runtime.refreshLocalJournalDay()
@@ -134,8 +136,14 @@ public struct LogseqRootView : View {
             .sheet(item: Binding(
                 get: { runtime.presentationCoordinator.appleRemindersRequest },
                 set: { runtime.presentationCoordinator.appleRemindersRequest = $0 }
-            )) { request in
+            ), onDismiss: {
+                if returnsToSettingsAfterAppleReminders {
+                    returnsToSettingsAfterAppleReminders = false
+                    try? runtime.lgRuntime.applyHostUpdate(kind: "resume-settings", payload: "null")
+                }
+            }) { request in
                 AppleRemindersSettings(request: request, sync: runtime.appleReminders)
+                    .onAppear { returnsToSettingsAfterAppleReminders = request.task == nil }
             }
             .modifier(LGPlatformPresentationHost(
                 coordinator: runtime.presentationCoordinator,
@@ -311,7 +319,10 @@ public struct LogseqRootView : View {
                 if let enabled = settings.automaticTaskReminders,
                    enabled != defaults.bool(forKey: TaskReminderCoordinator.automaticSetting) {
                     defaults.set(enabled, forKey: TaskReminderCoordinator.automaticSetting)
-                    if enabled { try await taskReminders.requestPermission() }
+                    if enabled {
+                        // Preserve the preference while publishing the system state even after denial.
+                        _ = try? await taskReminders.requestPermission()
+                    }
                     if !enabled { await taskReminders.clear(automaticOnly: true).value }
                     if let graph = store.snapshot.selectedGraphId {
                         await taskReminders.refresh(graphID: graph, automatic: enabled).value
@@ -345,7 +356,9 @@ public struct LogseqRootView : View {
                 try await LGDiscussionPush.shared.setPreferences(value, sessionToken: token)
             },
             openExternalURL: { url in
-                return await UIApplication.shared.open(url)
+                let destination = url.absoluteString == "app-settings:"
+                    ? URL(string: UIApplication.openSettingsURLString) ?? url : url
+                return await UIApplication.shared.open(destination)
             },
             exportGraphDatabase: {
                 guard let graphID = store.snapshot.selectedGraphId,
@@ -369,10 +382,11 @@ public struct LogseqRootView : View {
                 return result
             },
             presentJournalCalendar: { presentationCoordinator.presentJournalCalendar() },
-            presentAppleReminders: { task in
+            presentAppleReminders: { payload in
                 guard let graphID = store.snapshot.selectedGraphId else { return false }
                 let graphName = store.snapshot.graphs?.first(where: { $0.id == graphID })?.name ?? graphID
-                presentationCoordinator.appleRemindersRequest = AppleRemindersRequest(graphName: graphName, task: task)
+                let task = payload.flatMap { try? JSONDecoder().decode(AppleRemindersRequest.TaskContext.self, from: Data($0.utf8)) }
+                presentationCoordinator.appleRemindersRequest = AppleRemindersRequest(graphName: graphName, task: task?.task, taskTitle: task?.title)
                 return true
             },
             presentAttachment: { kind in
@@ -447,6 +461,9 @@ public struct LogseqRootView : View {
             platformCommandHandler: platformCommandRouter
         )
         self.lgRuntime = lgRuntime
+        taskReminders.permissionChanged = { [weak lgRuntime] blocked in
+            try? lgRuntime?.applyHostUpdate(kind: "task-notifications-blocked", payload: blocked ? "true" : "false")
+        }
         lgRuntime.didSaveOutlinerEditing = { [weak self] in
             self?.widgetContent.requestBackgroundRefresh()
         }
@@ -664,6 +681,11 @@ public struct LogseqRootView : View {
         guard UUID(uuidString: graphID) != nil, UUID(uuidString: eventID) != nil else { return }
         pendingDiscussionPush = try? JSONEncoder().encode(["graphId": graphID, "eventId": eventID])
         deliverPendingDiscussionPush()
+    }
+
+    func refreshTaskNotificationPermission() async {
+        let blocked = await taskReminders.notificationsBlocked()
+        try? lgRuntime.applyHostUpdate(kind: "task-notifications-blocked", payload: blocked ? "true" : "false")
     }
 
     func requestTaskReminderRefresh() {

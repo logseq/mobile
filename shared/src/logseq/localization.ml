@@ -5302,6 +5302,17 @@ let dictionaries = [
   (* Simplified Chinese has one catalog. Locale ids such as zh-cn and zh-Hans resolve to zh-CN. *)
   ("zh-CN", [
     ("Automatic task reminders", "自动任务提醒");
+    ("Manual reminder", "手动提醒");
+    ("Automatic reminder", "自动提醒");
+    ("No reminder", "未设置提醒");
+    ("Reminder blocked", "提醒未获授权");
+    ("Use automatic reminder", "恢复自动提醒");
+    ("Remove reminder", "移除提醒");
+    ("Saving will change Scheduled.", "保存会更改计划时间。");
+    ("System notifications are blocked", "系统通知未授权");
+    ("Open system settings", "打开系统设置");
+    ("Enable comment and reaction notifications", "开启评论与回应通知");
+    ("Turn off comment and reaction notifications", "关闭评论与回应通知");
     ("Apple Reminders", "Apple 提醒事项");
     ("Reminded by Apple", "由 Apple 提醒");
     ("Apple reminder removed", "Apple 提醒事项已移除");
@@ -5817,6 +5828,17 @@ let dictionaries = [
   ]);
   ("zh-hant", [
     ("Automatic task reminders", "自動任務提醒");
+    ("Manual reminder", "手動提醒");
+    ("Automatic reminder", "自動提醒");
+    ("No reminder", "未設定提醒");
+    ("Reminder blocked", "提醒未獲授權");
+    ("Use automatic reminder", "恢復自動提醒");
+    ("Remove reminder", "移除提醒");
+    ("Saving will change Scheduled.", "儲存會更改計畫時間。");
+    ("System notifications are blocked", "系統通知未授權");
+    ("Open system settings", "開啟系統設定");
+    ("Enable comment and reaction notifications", "開啟留言與回應通知");
+    ("Turn off comment and reaction notifications", "關閉留言與回應通知");
     ("Apple Reminders", "Apple 提醒事項");
     ("Reminded by Apple", "由 Apple 提醒");
     ("Apple reminder removed", "Apple 提醒事項已移除");

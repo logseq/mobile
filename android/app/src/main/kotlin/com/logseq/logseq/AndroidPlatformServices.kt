@@ -101,6 +101,10 @@ class AndroidPlatformServices(private val context: Context) {
     }
 
     fun openExternalUrl(url: String): Boolean {
+        if (url == "app-settings:") {
+            return start(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))
+        }
         val parsed = Uri.parse(url)
         if (parsed.scheme !in setOf("http", "https") || parsed.host.isNullOrBlank()) return false
         return start(Intent(Intent.ACTION_VIEW, parsed))

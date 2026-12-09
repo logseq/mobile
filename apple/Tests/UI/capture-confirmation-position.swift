@@ -37,7 +37,26 @@ import LogseqModel
         try await Task.sleep(for: .milliseconds(400))
         try backend.performPress(node: find { $0.property(.accessibilityIdentifier)?.stringValue == "button.composer.expand" })
         try await Task.sleep(for: .milliseconds(800))
-        try backend.performTextChange(node: find { $0.property(.styleClass)?.stringValue == "composer-input" }, text: "Remember this")
+        func focusedComposer(in view: UIView) -> UITextView? {
+            if let input = view as? UITextView,
+               input.accessibilityIdentifier == "field.composer", input.isFirstResponder { return input }
+            return view.subviews.lazy.compactMap { focusedComposer(in: $0) }.first
+        }
+        guard let input = focusedComposer(in: window) else { throw failure("Capture did not receive focus") }
+        let prefix = "🙂 Remember "
+        input.insertText(prefix + "this")
+        input.selectedRange = NSRange(location: prefix.utf16.count, length: 0)
+        guard LGComposerReferenceButton.insert(into: input) != nil else { throw failure("Could not insert a page link") }
+        input.deleteBackward()
+        guard input.text == prefix + "this", input.isFirstResponder,
+              input.selectedRange == NSRange(location: prefix.utf16.count, length: 0) else {
+            throw failure("Deleting an empty page link should preserve the text around it and leave the caret in place")
+        }
+        // A nonempty link still deletes a single character.
+        input.insertText("[[Go]]")
+        input.selectedRange = NSRange(location: prefix.utf16.count + 4, length: 0)
+        input.deleteBackward()
+        guard input.text == prefix + "[[G]]this" else { throw failure("Backspace removed a nonempty page link") }
         await runtime.drainEffectsForTesting()
         try await Task.sleep(for: .milliseconds(500))
         try backend.performPress(node: find { $0.property(.accessibilityIdentifier)?.stringValue == "button.send" })

@@ -222,7 +222,13 @@ let rows ?actor ?on_comment_reference ?eids ~lookback ~include_all db today look
       let deadline_at = date db eid deadline in
       let status = Read.status_for_eid identity db eid in
       let ident = Option.bind status (fun status -> status.Cache_model.ident) in
-      let dates = List.filter_map (Option.map Cache_model.journal_day_for_ms) [scheduled_at; deadline_at] in
+      let uuid = Read.uuid_for_eid db eid in
+      let calendar_day attr timestamp = Option.bind uuid (fun uuid ->
+        Task_recurrence.calendar_day db uuid attr timestamp) in
+      let scheduled_day = calendar_day scheduled scheduled_at and deadline_day = calendar_day deadline deadline_at in
+      let day timestamp calendar = match calendar with
+        | Some _ -> calendar | None -> Option.map Cache_model.journal_day_for_ms timestamp in
+      let dates = List.filter_map Fun.id [day scheduled_at scheduled_day; day deadline_at deadline_day] in
       let upcoming = Option.exists (fun last -> List.exists (fun day -> day >= first_upcoming && day <= last) dates)
         upcoming_end in
       let due = lookahead <> None && List.exists in_today dates in
@@ -245,12 +251,14 @@ let rows ?actor ?on_comment_reference ?eids ~lookback ~include_all db today look
               let render_block = {block with Cache_model.status} in
               let title, created, updated = page_details page in
               (today_row, upcoming_row, all_row, block.uuid,
-                `Assoc ["uuid", `String block.uuid; "block", decorate block.uuid (Rpc_encode.block_json render_block);
+                `Assoc (["uuid", `String block.uuid; "block", decorate block.uuid (Rpc_encode.block_json render_block);
                   "page", `String title; "pageJournalDay", json_int day;
                   "pageCreated", json_int created; "pageUpdated", json_int updated;
                   "orderPath", `List (order_path eid page); "past", `Bool past;
                   "repeat", Task_recurrence.recurrence_json db eid;
-                  "scheduled", json_int scheduled_at; "deadline", json_int deadline_at]))
+                  "scheduled", json_int scheduled_at; "deadline", json_int deadline_at] @
+                  List.filter_map (fun (name, day) -> Option.map (fun day -> name, `Int day) day)
+                    ["scheduledDay", scheduled_day; "deadlineDay", deadline_day])))
               (Read.block ~with_breadcrumbs:false identity db eid)
           | _ -> None)) candidates
     |> List.of_seq

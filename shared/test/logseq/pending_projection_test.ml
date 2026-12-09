@@ -1248,6 +1248,9 @@ let manual_reminders_use_scheduled () =
   let cleared = set moved None in
   check_eq (value cleared "block" scheduled) (Some (stamp later));
   check_eq (manual_time cleared) None;
+  check_eq ~msg:"Clearing the manual reminder preserves automatic Scheduled eligibility"
+    (List.assoc_opt "automatic" (Task_reminders.reminder_details cleared "block"))
+    (Some (`Assoc ["kind", `String "datetime"; "timestampMs", `Int later]));
   check_eq (Json.Util.member "manual" (List.hd (Task_reminders.reminders cleared))) (`Bool false);
   let repeating = with_tx db [add 10 (Task_recurrence.repeat_attr "repeated?") (Ds.Bool true)] in
   let repeating = set repeating (Some time) in
@@ -1336,9 +1339,13 @@ let task_calendar_days_preserve_explicit_midnight_and_independent_alarms () =
   check_eq date_only.Ds.schema db.Ds.schema;
   check_eq (field date_only "deadline") (`Int midnight);
   check_eq (field date_only "deadlineDay") (`Int day);
+  let property db = Result_view.property_json db ~owner:"block" ~attr:Task.deadline
+    ~encode_block:(fun _ -> `Null) in
+  check_eq (Json.Util.member "calendarDay" (property date_only)) (`Int day);
   check_eq (projected_date date_only) (`Assoc ["kind", `String "date"; "day", `Int day]);
   let timed = edit date_only "deadline" (`Int midnight) in
   check_eq (field timed "deadlineDay") `Null;
+  check_eq (Json.Util.member "calendarDay" (property timed)) `Null;
   check_eq (projected_date timed) (`Assoc ["kind", `String "datetime"; "timestampMs", `Int midnight]);
   let imported = Apple_reminders.task_edits timed ~uuid:"block" ~now:100
     ~new_uuid:(fun () -> fail "Calendar metadata should not need a journal") ~current:(task timed)

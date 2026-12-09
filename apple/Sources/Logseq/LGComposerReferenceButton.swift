@@ -27,7 +27,7 @@ struct LGComposerReferenceButton: View {
                 "text": .string(insertion.text), "caret-utf16-offset": .int(insertion.caret),
             ])
         } label: {
-            Text(verbatim: "[[]]")
+            Text(verbatim: LGComposerInput.referencePair)
                 .foregroundStyle(.secondary)
                 .frame(width: 32, height: 44)
                 .contentShape(Rectangle())
@@ -45,7 +45,7 @@ struct LGComposerReferenceButton: View {
     static func insert(into editor: UITextView) -> (text: String, caret: Int)? {
         guard editor.isFirstResponder || editor.becomeFirstResponder() else { return nil }
         if editor.markedTextRange != nil { editor.unmarkText() }
-        let brackets = "[[]]"
+        let brackets = LGComposerInput.referencePair
         editor.insertText(brackets)
         let end = editor.selectedRange.location
         let text = editor.text ?? ""
@@ -61,21 +61,16 @@ struct LGComposerReferenceButton: View {
     private static func composerEditor() -> UITextView? {
         guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
             .flatMap(\.windows).first(where: \.isKeyWindow) else { return nil }
-        func collect(_ view: UIView, inComposer: Bool, editors: inout [(UITextView, Bool)]) {
+        func collect(_ view: UIView, editors: inout [LGComposerInput.TextView]) {
             guard !view.isHidden, view.alpha > 0 else { return }
-            let inComposer = inComposer || view.accessibilityIdentifier == "field.composer"
-            if let text = view as? UITextView, text.isEditable {
-                editors.append((text, inComposer))
+            if let text = view as? LGComposerInput.TextView, text.isEditable {
+                editors.append(text)
             }
-            for child in view.subviews { collect(child, inComposer: inComposer, editors: &editors) }
+            for child in view.subviews { collect(child, editors: &editors) }
         }
-        var editors: [(UITextView, Bool)] = []
-        collect(window, inComposer: false, editors: &editors)
-        if let composer = editors.first(where: { $0.1 && $0.0.isFirstResponder }) ?? editors.first(where: { $0.1 }) {
-            return composer.0
-        }
-        // SwiftUI can expose the identifier on the accessibility element instead of its UIView.
-        return editors.count == 1 ? editors.first?.0 : nil
+        var editors: [LGComposerInput.TextView] = []
+        collect(window, editors: &editors)
+        return editors.first(where: \.isFirstResponder) ?? editors.first
     }
 }
 #endif

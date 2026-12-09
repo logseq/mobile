@@ -269,12 +269,21 @@ final class TaskReminderCoordinator {
     private var tail: Task<Void, Never>?
     private var revision = 0
 
+    var permissionChanged: ((Bool) -> Void)?
+
+    func notificationsBlocked() async -> Bool { await center.authorizationStatus() == .denied }
+
     func requestPermission() async throws {
         switch await center.authorizationStatus() {
         case .notDetermined:
-            guard try await center.requestAuthorization() else { throw PermissionError.denied }
-        case .denied: throw PermissionError.denied
-        default: break
+            let granted = try await center.requestAuthorization()
+            permissionChanged?(!granted)
+            guard granted else { throw PermissionError.denied }
+        case .denied:
+            permissionChanged?(true)
+            throw PermissionError.denied
+        default:
+            permissionChanged?(false)
         }
     }
 
