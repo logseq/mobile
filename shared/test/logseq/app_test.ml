@@ -10901,12 +10901,12 @@ let outliner_editor_toolbar_and_autocomplete_use_core_owned_state () =
       (0, "app:toolbar-task");
       (1, "app:calendar");
       (2, "app:deadline");
-      (3, "app:toolbar-outdent");
-      (4, "app:toolbar-indent");
-      (5, "app:toolbar-move-up");
-      (6, "app:toolbar-move-down");
-      (7, "app:toolbar-line-break");
-      (8, "app:toolbar-tag");
+      (3, "app:toolbar-tag");
+      (5, "app:toolbar-outdent");
+      (6, "app:toolbar-indent");
+      (7, "app:toolbar-move-up");
+      (8, "app:toolbar-move-down");
+      (9, "app:toolbar-line-break");
       (10, "app:toolbar-camera");
       (11, "app:toolbar-audio");
     ];
@@ -10914,7 +10914,7 @@ let outliner_editor_toolbar_and_autocomplete_use_core_owned_state () =
     (descendant_with_identifier renderer editor_toolbar
        "button.outliner.editor.attachment")
     (-1);
-  let page_reference_button = List.nth editor_buttons 9 in
+  let page_reference_button = List.nth editor_buttons 4 in
   let hide_keyboard_button = List.nth editor_buttons 12 in
   check_eq ~msg:"page reference retains main's compact symbolic label"
     (property_string renderer page_reference_button Lui_protocol.TextValue)

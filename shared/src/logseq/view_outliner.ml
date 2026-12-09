@@ -1875,16 +1875,6 @@ let outliner_editor_toolbar (context : Lui_ui.ui_context) model_source send
           "button.outliner.editor.task" "task";
         if_toolbar ~test:show_task_dates (ios_date "scheduled" "Scheduled" "calendar");
         if_toolbar ~test:show_task_dates (ios_date "deadline" "Deadline" "deadline");
-        apple_icon_button (`app "toolbar-outdent") "Outdent"
-          "button.outliner.editor.outdent" "outdent";
-        apple_icon_button (`app "toolbar-indent") "Indent"
-          "button.outliner.editor.indent" "indent";
-        apple_icon_button (`app "toolbar-move-up") "Move up"
-          "button.outliner.editor.moveUp" "moveUp";
-        apple_icon_button (`app "toolbar-move-down") "Move down"
-          "button.outliner.editor.moveDown" "moveDown";
-        toolbar_new_block;
-        toolbar_line_break;
         apple_icon_button (`app "toolbar-tag") "Tag"
           "button.outliner.editor.tag" "tag";
         Lui_elements.toolbar_button ~variant:`ghost ~width:38 ~height:42
@@ -1895,6 +1885,16 @@ let outliner_editor_toolbar (context : Lui_ui.ui_context) model_source send
               (send
                  (Model.PerformOutlinerToolbarAction "pageReference")))
           ~text:(View_base.tr (Signal.sample model_source) "[[]]") [];
+        apple_icon_button (`app "toolbar-outdent") "Outdent"
+          "button.outliner.editor.outdent" "outdent";
+        apple_icon_button (`app "toolbar-indent") "Indent"
+          "button.outliner.editor.indent" "indent";
+        apple_icon_button (`app "toolbar-move-up") "Move up"
+          "button.outliner.editor.moveUp" "moveUp";
+        apple_icon_button (`app "toolbar-move-down") "Move down"
+          "button.outliner.editor.moveDown" "moveDown";
+        toolbar_new_block;
+        toolbar_line_break;
         apple_icon_button (`app "toolbar-camera") "Take photo"
           "button.outliner.editor.camera" "camera";
         apple_icon_button (`app "toolbar-audio") "Record audio"
