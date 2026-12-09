@@ -22,8 +22,6 @@ appId: com.logseq.logseq
 - assertVisible:
     id: "toolbar.outliner.editor"
 - tapOn:
-    id: "button.outliner.editor.more"
-- tapOn:
     id: "button.outliner.editor.pageReference"
 - extendedWaitUntil:
     visible:
