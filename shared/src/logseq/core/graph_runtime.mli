@@ -8,19 +8,7 @@ type runtime_options =
   ; auto_create_today : bool
   }
 
-type read_caches =
-  { blocks : (int * int option * int, Cache_model.block list) Hashtbl.t
-  ; journal_selection : ((int * int option * int) * string list) option
-  ; page_blocks : (string, Cache_model.block list) Hashtbl.t
-  ; page_readers : (string, Graph_read.page_reader) Hashtbl.t
-  ; node_blocks : (string, Cache_model.block list) Hashtbl.t
-  ; node_destinations :
-      (string, (Cache_model.entity_summary * bool) option) Hashtbl.t
-  ; node_kind : (string, bool * bool) Hashtbl.t
-  ; journal_page_uuids : (int, string option) Hashtbl.t
-  ; tag_pages : Cache_model.entity_summary list option ref
-  ; journal_page_count : int option ref
-  }
+type read_caches
 
 type search_rebuild = Indexing of Datascript.datom Seq.t | Pruning of string option
 
