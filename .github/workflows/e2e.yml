@@ -498,8 +498,7 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 600
           script: |
-            export LOGSEQ_ANDROID_E2E_SKIP_SEED=1
-            opam exec --switch="$LOGSEQ_OPAM_SWITCH" -- ./scripts/test-android-e2e.sh "$ANDROID_MODULE"
+            LOGSEQ_ANDROID_E2E_SKIP_SEED=1 opam exec --switch="$LOGSEQ_OPAM_SWITCH" -- ./scripts/test-android-e2e.sh "$ANDROID_MODULE"
 
       - name: Upload Android reference recording
         if: always()
