@@ -6894,6 +6894,41 @@ let mobile_page_projection_sends_only_32_contents_and_hydrates_distant_rows () =
   check_eq (List.map (fun value -> member "title" value) (json_items "hydratedBlocks" hydrated))
     [`String "Block 9999"; `String "Block 9998"]
 
+let journal_moves_use_siblings_beyond_the_launch_window () =
+  let page = "journal-page" in
+  let row uuid parent order =
+    { (Model.local_block uuid uuid page (Some parent) 1) with
+      Model.order = Some order; journal = Some ("Oct 22nd, 2026", 20261022) } in
+  let children = Fractional.n_between None None 32 |> Result.get_ok
+    |> List.mapi (fun index order -> row ("child-" ^ string_of_int index) "parent" order) in
+  let rows = row "parent" page "a0" :: children @ [row "next-root" page "a1"] in
+  let check_move uuid action verify =
+    let projected = ref rows in
+    let session = configure_plain_session (Session.create_session {
+      Session.default_options with
+      sync_cursor = Some (fun () -> Some 5);
+      graph_blocks = Some (fun () -> Some (List.take 32 !projected));
+      graph_page_blocks = Some (fun _ -> Some !projected);
+      stage_operation = Some (fun operation ->
+        projected := Rpc.project_outliner_intent !projected operation.Ops.intent; Ok ());
+      prepare_operation = Some prepare_operation;
+    }) in
+    ignore (outliner_block_event session "longPressBlock" uuid);
+    ignore (outliner_event session
+      (Json.to_string (`Assoc ["type", `String "toolbar"; "action", `String action])));
+    let find uuid = List.find (fun (block : Model.block) -> block.uuid = uuid) !projected in
+    verify find in
+  check_move "parent" "moveDown" (fun find ->
+    check ~msg:"Move Down crosses the next root"
+      ((find "parent").Model.order > (find "next-root").order));
+  check_move "child-0" "outdent" (fun find ->
+    let child = find "child-0" in
+    check_eq child.parent_id (Some page);
+    check ~msg:"Outdent inserts before the next root"
+      ((find "parent").order < child.order && child.order < (find "next-root").order);
+    check_eq ~msg:"Outdent adopts trailing siblings past the window"
+      (find "child-31").parent_id (Some child.uuid))
+
 let journal_refresh_keeps_the_edited_page_beyond_the_launch_window () =
   let page : Model.entity_summary = { uuid = "journal-page"; title = "Oct 22nd, 2026" } in
   let orders = Fractional.n_between None None 500 |> Result.get_ok |> Array.of_list in
@@ -7113,6 +7148,7 @@ let cases =
     case "shared sync driver backs off repeated snapshot recovery" shared_sync_driver_repeated_snapshot_recovery_backs_off_until_pull_succeeds;
     case "shared sync driver reports malformed frames and cancels without retry" shared_sync_driver_reports_malformed_frames_and_cancels_without_retry;
  case "mobile 10k page projection bounds content and hydrates distant rows" mobile_page_projection_sends_only_32_contents_and_hydrates_distant_rows;
+ case "journal moves use siblings beyond the launch window" journal_moves_use_siblings_beyond_the_launch_window;
  case "journal refresh keeps the edited page beyond the launch window" journal_refresh_keeps_the_edited_page_beyond_the_launch_window;
  case "mobile reference hydration preserves ancestry" mobile_reference_hydration_preserves_ancestry;
     case "semantic completion preserves error and status precedence"

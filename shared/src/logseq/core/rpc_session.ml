@@ -845,14 +845,38 @@ let outliner_action_context session context message =
     | Set_task_status value -> value.status_uuid :: targets
     | Set_task_priority value -> value.priority_uuid :: targets
     | _ -> targets in
+  let needs_siblings = match message with
+    | Outliner.Toolbar (Indent | Outdent | Move_up | Move_down)
+    | Block_toolbar (_, (Indent | Outdent | Move_up | Move_down))
+    | Drop_blocks _ -> true
+    | _ -> false in
+  let complete_journals =
+    match needs_siblings, (host session).Types.graph_page_blocks with
+    | true, Some load when (state session).selected_sidebar_page = None
+                           && active_node_route session = None ->
+      (* The Journal startup window can end in the middle of a sibling list.
+         Read the affected pages before computing fractional order keys. *)
+      targets
+      |> List.filter_map (fun uuid ->
+           match Outliner.find_block context uuid with
+           | Some block when block.journal <> None -> Some block.page_id
+           | _ -> None)
+      |> List.sort_uniq String.compare
+      |> List.concat_map (fun page -> Option.value ~default:[] (load page))
+    | _ -> [] in
+  let enriched = match complete_journals with
+    | [] -> context
+    | blocks -> So.with_extra_blocks context blocks in
   let missing = List.filter (fun uuid -> Outliner.find_block context uuid = None) targets in
   let reference_target = List.exists (fun (block : Model.block) -> List.mem block.uuid targets)
     (snapshot_related_blocks session @ snapshot_linked_reference_blocks session) in
-  let metadata = reference_target || List.exists (fun uuid ->
+  let metadata = reference_target
+    || List.length enriched.Outliner.blocks <> List.length context.Outliner.blocks
+    || List.exists (fun uuid ->
     not (List.exists (fun (block : Model.block) -> block.uuid = uuid) context.Outliner.blocks)
     && Outliner.find_block context uuid <> None) targets in
   match missing, query_db session with
-  | [], _ | _, None -> context, metadata
+  | [], _ | _, None -> enriched, metadata
   | _, Some db ->
     let pages = Hashtbl.create 4 in
     let extra = List.fold_left (fun blocks uuid ->
@@ -866,7 +890,7 @@ let outliner_action_context session context message =
           | None -> loaded in
         List.rev_append loaded blocks
       | _ -> blocks) [] missing in
-    So.with_extra_blocks context extra, metadata || extra <> []
+    So.with_extra_blocks enriched extra, metadata || extra <> []
 
 let search_result_page_size = 20
 
