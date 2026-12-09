@@ -593,6 +593,7 @@ public struct LogseqRootView : View {
         }
         didFinishLaunchWork = true
         logStartupStage("app.launch_work.done")
+        if pendingTaskReminder != nil { requestTaskReminderRefresh() }
         deliverPendingDiscussionPush()
         await store.runPendingSyncLoop()
     }
@@ -691,10 +692,19 @@ public struct LogseqRootView : View {
     }
 
     private func deliverPendingTaskReminder() async {
-        guard didFinishLaunchWork, let reminder = pendingTaskReminder else { return }
+        guard didFinishLaunchWork, authentication.state != .signedOut,
+              let reminder = pendingTaskReminder else { return }
+        if store.snapshot.selectedGraphId != reminder.graph {
+            pendingTaskReminder = nil
+            guard LogseqGraphLocalStorage.isDownloaded(databasePath: databasePath, graphID: reminder.graph) else { return }
+            let opened = await graphLifecycle.execute(LGEffect(id: 0, kind: "open-graph", text: reminder.graph))
+            guard opened.succeeded, pendingTaskReminder == nil else { return }
+            pendingTaskReminder = reminder
+        }
         guard store.snapshot.selectedGraphId == reminder.graph,
               let projection = await TaskReminderCoordinator.projection(graphID: reminder.graph) else { return }
-        guard pendingTaskReminder?.graph == reminder.graph, pendingTaskReminder?.task == reminder.task else { return }
+        guard store.snapshot.selectedGraphId == reminder.graph,
+              pendingTaskReminder?.graph == reminder.graph, pendingTaskReminder?.task == reminder.task else { return }
         pendingTaskReminder = nil
         guard projection.tasks.contains(where: { $0.uuid == reminder.task }),
               let data = try? JSONEncoder().encode(reminder.task) else { return }

@@ -16,7 +16,9 @@ import org.json.JSONObject
 // android_imported_asset.dart: intents arriving on MainActivity are
 // normalized into entries (deep link, shared text, shared asset) and fed
 // to the core once bootstrap finishes.
-internal enum class AndroidAppEntryKind { OpenCapture, OpenJournal, SharedText, SharedAsset, DeepLink }
+internal enum class AndroidAppEntryKind { OpenCapture, OpenJournal, SharedText, SharedAsset, DeepLink, TaskReminder }
+
+internal data class AndroidTaskReminderTarget(val graphId: String, val taskId: String)
 
 internal data class AndroidImportedAsset(
     val uuid: String,
@@ -91,6 +93,7 @@ internal data class AndroidAppEntry(
     val captureUuid: String = java.util.UUID.randomUUID().toString(),
     val asset: AndroidImportedAsset? = null,
     val initialWidgetBlock: Boolean = false,
+    val taskReminder: AndroidTaskReminderTarget? = null,
 ) {
     fun coreRequest(): String {
         val payload = if (kind == AndroidAppEntryKind.DeepLink) JSONObject(requireNotNull(deepLink))
@@ -113,6 +116,13 @@ internal data class AndroidAppEntry(
                 AndroidAppEntry(kind = AndroidAppEntryKind.SharedText, text = text, title = title)
             }
             "deep-link" -> AndroidAppEntry(kind = AndroidAppEntryKind.DeepLink, deepLink = value)
+            "task-reminder" -> AndroidAppEntry(
+                kind = AndroidAppEntryKind.TaskReminder,
+                taskReminder = AndroidTaskReminderTarget(
+                    java.util.UUID.fromString(value["graphId"] as String).toString(),
+                    java.util.UUID.fromString(value["taskId"] as String).toString(),
+                ),
+            )
             "shared-asset" -> {
                 val asset = value["asset"] as? Map<String, Any?>
                     ?: throw IllegalArgumentException("A shared-asset entry needs an asset")
@@ -236,6 +246,8 @@ private class AndroidAppEntryStore(private val directory: File) {
         saved.asset?.let { asset -> json.put("asset", JSONObject().put("uuid", asset.uuid)
             .put("title", asset.title).put("assetType", asset.assetType).put("size", asset.size)
             .put("checksum", asset.checksum).put("localPath", asset.localPath)) }
+        saved.taskReminder?.let { reminder -> json.put("taskReminder", JSONObject()
+            .put("graphId", reminder.graphId).put("taskId", reminder.taskId)) }
         val temporary = File(folder, "entry.tmp")
         java.io.FileOutputStream(temporary).use { output ->
             output.write(json.toString().toByteArray(Charsets.UTF_8)); output.fd.sync()
@@ -272,6 +284,9 @@ private class AndroidAppEntryStore(private val directory: File) {
             initialWidgetBlock = json.optBoolean("initialWidgetBlock"),
             captureUuid = java.util.UUID.fromString(json.getString("captureUuid")).toString(),
             asset = json.optJSONObject("asset")?.let { AndroidImportedAsset.fromMap(map(it)) },
+            taskReminder = json.optJSONObject("taskReminder")?.let {
+                AndroidTaskReminderTarget(it.getString("graphId"), it.getString("taskId"))
+            },
         )
     }
 }

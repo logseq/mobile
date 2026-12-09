@@ -142,7 +142,16 @@ class MainActivity : ComponentActivity() {
         if (intent == null) return
         if (intent.action == TaskReminderAlarms.OPEN) {
             val path = intent.data?.pathSegments
-            if (path?.size == 2) runtime.openTaskReminder(path[0], path[1])
+            if (path?.size == 2) {
+                val graphId = runCatching { java.util.UUID.fromString(path[0]) }.getOrNull()
+                val taskId = runCatching { java.util.UUID.fromString(path[1]) }.getOrNull()
+                if (graphId != null && taskId != null) {
+                    runtime.publishAppEntry(mapOf(
+                        "kind" to "task-reminder", "graphId" to graphId.toString(),
+                        "taskId" to taskId.toString(), "captureUuid" to entryId(token, "task-reminder"),
+                    ))
+                }
+            }
             intent.action = Intent.ACTION_MAIN
             intent.data = null
             return

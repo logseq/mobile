@@ -57,7 +57,7 @@ internal class LogseqRuntime(
     private var widgetRefreshPending = false
     private var clipboardImageJob: Job? = null
     private var taskReminderJob: Job? = null
-    private var pendingTaskReminder: Pair<String, String>? = null
+    private var pendingTaskReminder: AndroidTaskReminderTarget? = null
 
     val platformServices = AndroidPlatformServices(activity)
     val authentication = CognitoAuthProvider(activity.applicationContext)
@@ -514,11 +514,6 @@ internal class LogseqRuntime(
         }
     }
 
-    fun openTaskReminder(graph: String, task: String) {
-        pendingTaskReminder = graph to task
-        requestTaskReminderRefresh()
-    }
-
     private fun requestTaskReminderRefresh() {
         scope.launch(Dispatchers.Main) {
             taskReminderJob?.cancel()
@@ -535,10 +530,10 @@ internal class LogseqRuntime(
                 val tasks = result.getJSONArray("tasks")
                 TaskReminderAlarms.reconcile(activity, graph, tasks, automaticTaskReminders)
                 val pending = pendingTaskReminder ?: return@launch
-                if (pending.first == graph) {
+                if (pending.graphId == graph) {
                     pendingTaskReminder = null
-                    if ((0 until tasks.length()).any { tasks.getJSONObject(it).optString("uuid") == pending.second }) {
-                        hostUpdate("open-node", JSONObject.quote(pending.second))
+                    if ((0 until tasks.length()).any { tasks.getJSONObject(it).optString("uuid") == pending.taskId }) {
+                        hostUpdate("open-node", JSONObject.quote(pending.taskId))
                     }
                 }
             }
@@ -1082,6 +1077,19 @@ internal class LogseqRuntime(
                     .toString()
             )
             AndroidAppEntryKind.SharedText, AndroidAppEntryKind.DeepLink -> applyAppEntryCoreRequest(entry.coreRequest())
+            AndroidAppEntryKind.TaskReminder -> {
+                val reminder = requireNotNull(entry.taskReminder)
+                if (!hasAuthenticatedSession) return
+                if (!hasOpenGraph || selectedGraphId != reminder.graphId) {
+                    val local = withContext(Dispatchers.IO) { platformEffects.loadStorageState().localGraphIds }
+                    if (reminder.graphId !in local) return
+                    val opened = executeEffect(NativeEffect(id = 0, kind = "open-graph", text = reminder.graphId))
+                    if (!opened.succeeded) return
+                    if (opened is NativeEffectResolution.CoreResponse) applyCoreResponse(opened.response)
+                }
+                pendingTaskReminder = reminder
+                requestTaskReminderRefresh()
+            }
             AndroidAppEntryKind.SharedAsset -> {
                 check(hasOpenGraph) { "Open a graph before adding a shared attachment" }
                 addImportedAsset(requireNotNull(entry.asset), targetBlockId = null)
