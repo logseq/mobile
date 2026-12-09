@@ -15,15 +15,21 @@ let set_reminder uuid value =
   let value = Some (Option.value ~default:(Ops.String_value "") value) in
   Ops.Set_key_value {key = reminder_key uuid; value; expected = None}
 
-let occurrence db eid =
+let occurrence ?scheduled db eid =
   if Read.value db eid (Task_recurrence.repeat_attr "repeated?") <> Some (Ds.Bool true) then []
   else List.map (fun (_, attr) ->
-    match Task_recurrence.date db eid attr with
+    let time = match scheduled with
+      | Some time when attr = Task_recurrence.scheduled -> Some time
+      | _ -> Task_recurrence.date db eid attr in
+    match time with
     | Some time -> Ds.Int64 (Int64.of_int time)
     | None -> Ds.Nil) Task_recurrence.fields
 
 let manual_time db eid uuid =
   match kv db (reminder_key uuid) with
+  | Some (Ds.Vector (Ds.Bool true :: dates)) when dates = occurrence db eid ->
+    Task_recurrence.date db eid Task_recurrence.scheduled
+  (* Existing manual reminders retained their own time. Keep honoring them until edited. *)
   | Some (Ds.Vector (Ds.Int64 time :: dates)) when dates = occurrence db eid -> Some (Int64.to_int time)
   | _ -> None
 
@@ -170,10 +176,22 @@ let reminders db =
 let set_manual db ~uuid ~now time =
   match Ds.entid db "block/uuid" (Ds.Uuid uuid), apple_state db uuid with
   | Some eid, (`Unlinked | `Removed) when open_task db eid ->
-    if Option.fold ~none:true ~some:(fun time -> time > now && Task_recurrence.valid_date time) time then
-      let dates = List.map (function Ds.Int64 value -> Ops.Int_value (Int64.to_int value)
-        | _ -> Ops.Nil_value) (occurrence db eid) in
-      Ok (set_reminder uuid (Option.map (fun time -> Ops.Vector_value (Ops.Int_value time :: dates)) time))
-    else Error "Choose a future date and time"
+    (match time with
+     | None -> Ok (set_reminder uuid None)
+     | Some time when time > now && Task_recurrence.valid_date time ->
+       let dates = List.map (function Ds.Int64 value -> Ops.Int_value (Int64.to_int value)
+         | _ -> Ops.Nil_value) (occurrence ~scheduled:time db eid) in
+       let reminder = set_reminder uuid (Some (Ops.Vector_value (Ops.Bool_value true :: dates))) in
+       let attr = Task_recurrence.scheduled in
+       let current = Task_recurrence.date db eid attr in
+       if current = Some time then Ok reminder
+       else
+         let expected = match Read.value db eid attr with
+           | Some (Ds.Instant timestamp) -> Some (Ops.Instant_value (Int64.to_int timestamp))
+           | _ -> Option.map (fun value -> Ops.Int_value value) current in
+         let changes = [{Ops.attr; expected; value = Some (Ops.Int_value time)}] in
+         let scheduled = Ops.Set_properties {uuid; updated_at = Some now; changes} in
+         Ok (Ops.Atomic [scheduled; reminder])
+     | Some _ -> Error "Choose a future date and time")
   | _, `Linked _ -> Error "This task is reminded by Apple"
   | _ -> Error "The task is no longer available"

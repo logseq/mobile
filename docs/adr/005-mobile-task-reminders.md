@@ -19,8 +19,9 @@ user.
 ### Choose how Logseq reminds you
 
 - Keep **Remind me** in each task's menu in Tasks. Offer **In 20 minutes**, **In 1 hour**,
-  **In 3 hours**, **Tomorrow**, **Next week**, and **Custom…**. Show the resolved date and time
-  and let users change or clear the reminder. Custom accepts a date and time.
+  **In 3 hours**, **Tomorrow**, **Next week**, and **Custom…**. Save the selected date and time
+  to Scheduled and enable a manual alert for that occurrence. Clearing the manual alert keeps
+  the Scheduled date. Custom accepts a date and time.
 - Scheduled and Deadline changes are silent by default. A default-off setting on iOS and Android lets users
   enable automatic Logseq alerts for eligible dated, nonrecurring tasks. Use Scheduled when set
   and Deadline otherwise. Date-only values use 09:00 local time, and timed values retain their instant.

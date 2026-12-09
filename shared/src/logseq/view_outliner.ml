@@ -50,7 +50,7 @@ let task_date_sheet ?repeat (context : Lui_ui.ui_context) parent ~model_source ~
   let apply value =
     if Signal.sample ready && not (Signal.sample waiting) then begin
       Signal.set invalid false;
-      if Signal.sample saved_dates = [value] then close () else submit value
+      if not is_reminder && Signal.sample saved_dates = [value] then close () else submit value
     end in
   Lui_ui.on_event context node (function
     | ExtensionEvent (_, _, "dismiss", _) -> close ()

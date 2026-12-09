@@ -2,6 +2,9 @@ import Foundation
 import LUIAppleBackend
 import Observation
 import LogseqModel
+#if os(iOS)
+import UIKit
+#endif
 
 private enum LGEffectEncodingError: Error {
     case invalidUTF8
@@ -425,6 +428,7 @@ private struct LGCoreEffectResponse: Decodable {
 public final class LGCoreEffectExecutor: LGEffectExecuting {
     private struct ReminderChange: Decodable {
         let action: String
+        let graphId: String
         let timestampMs: Int?
     }
 
@@ -432,6 +436,7 @@ public final class LGCoreEffectExecutor: LGEffectExecuting {
     private let deleteLocalGraph: (@MainActor (String) async -> String)?
     private let platformEffect: (@MainActor (LGEffect) async -> LGEffectResolution)?
     private let authorizeReminder: (@MainActor () async throws -> Void)?
+    private let refreshReminder: (@MainActor (String) async -> Void)?
 
     public init(
         callCore: @escaping @MainActor (LogseqRPCRequest) async -> String = { request in
@@ -439,12 +444,14 @@ public final class LGCoreEffectExecutor: LGEffectExecuting {
         },
         deleteLocalGraph: (@MainActor (String) async -> String)? = nil,
         platformEffect: (@MainActor (LGEffect) async -> LGEffectResolution)? = nil,
-        authorizeReminder: (@MainActor () async throws -> Void)? = nil
+        authorizeReminder: (@MainActor () async throws -> Void)? = nil,
+        refreshReminder: (@MainActor (String) async -> Void)? = nil
     ) {
         self.deleteLocalGraph = deleteLocalGraph
         self.platformEffect = platformEffect
         self.callCore = callCore
         self.authorizeReminder = authorizeReminder
+        self.refreshReminder = refreshReminder
     }
 
     public func execute(_ effect: LGEffect) async -> LGEffectResolution {
@@ -469,19 +476,36 @@ public final class LGCoreEffectExecutor: LGEffectExecuting {
             break
         }
         do {
-            if effect.kind == "node-property", let authorizeReminder,
-               let reminder = try? JSONDecoder().decode(ReminderChange.self, from: Data(effect.text.utf8)),
-               reminder.action == "setTaskReminder", reminder.timestampMs != nil {
-                try await authorizeReminder()
-            }
             if effect.kind == "refresh-graphs" {
                 return await Self.resolution(from: try await refreshGraphCatalog())
             }
+            let reminder: ReminderChange? = if effect.kind == "node-property",
+               let change = try? JSONDecoder().decode(ReminderChange.self, from: Data(effect.text.utf8)),
+               change.action == "setTaskReminder" { change } else { nil }
+            if reminder?.timestampMs != nil { try await authorizeReminder?() }
+
+            #if os(iOS)
+            var backgroundTask = UIBackgroundTaskIdentifier.invalid
+            func finishReminderSave() {
+                guard backgroundTask != .invalid else { return }
+                UIApplication.shared.endBackgroundTask(backgroundTask)
+                backgroundTask = .invalid
+            }
+            if reminder != nil, refreshReminder != nil {
+                backgroundTask = UIApplication.shared.beginBackgroundTask(
+                    withName: "Save task reminder", expirationHandler: finishReminderSave
+                )
+            }
+            defer { finishReminderSave() }
+            #endif
             let payload = String(decoding: try JSONEncoder().encode(effect), as: UTF8.self)
             let request = LogseqRPCRequest(method: "dispatch", params: LogseqRPCParams(
                 action: "executeEffect", payload: payload
             ))
             let resolution = await Self.resolution(from: await callCore(request))
+            if resolution.succeeded, let reminder {
+                await refreshReminder?(reminder.graphId)
+            }
             if effect.kind == "maintain-search-index", resolution.succeeded {
                 return LGEffectResolution(succeeded: true, message: resolution.message, output: .discard)
             }

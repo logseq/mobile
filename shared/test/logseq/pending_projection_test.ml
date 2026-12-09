@@ -1218,6 +1218,43 @@ let built_in_tag_db () =
         add 105 "block/uuid" (Ds.Uuid "done");
         add 105 "block/title" (Ds.String "Done")])
 
+let manual_reminders_use_scheduled () =
+  let scheduled = Task_recurrence.scheduled in
+  let deadline = Task_recurrence.deadline in
+  let time = 1_797_000_000_000 in
+  let later = time + 3_600_000 in
+  let stamp time = Ds.Int64 (Int64.of_int time) in
+  let db = with_tx (built_in_tag_db ())
+    [add 10 "logseq.property/status" (Ds.Ref 104);
+     add 110 "db/ident" (Ds.Keyword scheduled);
+     add 110 "logseq.property/type" (Ds.Keyword "datetime");
+     add 10 deadline (stamp later)] in
+  let set db time = match Task_reminders.set_manual db ~uuid:"block" ~now:100 time with
+    | Ok intent -> apply_intent db intent
+    | Error message -> fail message in
+  let manual_time db = Task_reminders.manual_time_for_uuid db "block" in
+  let saved = set db (Some time) in
+  check_eq (value saved "block" scheduled) (Some (stamp time));
+  check_eq (value saved "block" deadline) (Some (stamp later));
+  check_eq (manual_time saved) (Some time);
+  let projection = List.hd (Task_reminders.reminders saved) in
+  check_eq (Json.Util.member "manual" projection) (`Bool true);
+  check_eq (Json.Util.member "timestampMs" (Json.Util.member "temporal" projection)) (`Int time);
+  let moved = with_tx saved [add 10 scheduled (stamp later)] in
+  check_eq (manual_time moved) (Some later);
+  let cleared = set moved None in
+  check_eq (value cleared "block" scheduled) (Some (stamp later));
+  check_eq (manual_time cleared) None;
+  check_eq (Json.Util.member "manual" (List.hd (Task_reminders.reminders cleared))) (`Bool false);
+  let repeating = with_tx db [add 10 (Task_recurrence.repeat_attr "repeated?") (Ds.Bool true)] in
+  let repeating = set repeating (Some time) in
+  check_eq (manual_time repeating) (Some time);
+  check_eq (manual_time (with_tx repeating [add 10 scheduled (stamp later)])) None;
+  let legacy = with_tx db [add 120 "db/ident" (Ds.Keyword "logseq.kv/task-reminder.block");
+                            add 120 "kv/value" (Ds.Vector [stamp time])] in
+  check_eq (manual_time legacy) (Some time);
+  check_eq (value (set legacy (Some time)) "block" scheduled) (Some (stamp time))
+
 let task_properties_follow_master_tag_and_clear_semantics () =
   let status = "logseq.property/status" in
   let db = with_tx (built_in_tag_db ())
@@ -1492,6 +1529,7 @@ let cases =
       discussion_writes_reuse_the_thread_and_preserve_reaction_ownership;
     case "task properties follow master tag and clear semantics"
       task_properties_follow_master_tag_and_clear_semantics;
+    case "manual reminders use the scheduled date" manual_reminders_use_scheduled;
     case "built-in tags initialize behavior and render through cache"
       built_in_tags_initialize_behavior_and_render_through_cache;
     case "inline built-in tags initialize behavior" inline_built_in_tags_initialize_behavior;

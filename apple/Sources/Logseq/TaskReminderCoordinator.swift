@@ -274,16 +274,16 @@ final class TaskReminderCoordinator {
     }
 
     @discardableResult
-    func refresh(graphID: String, automatic: Bool) -> Task<Void, Never> {
+    func refresh(graphID: String, automatic: Bool, coalescing: Bool = true) -> Task<Void, Never> {
         revision += 1
-        let requested = revision
+        let requested = coalescing ? revision : nil
         let previous = tail
         let task = Task {
             await previous?.value
-            guard revision == requested,
+            guard isCurrent(requested),
                   let projection = await Self.projection(graphID: graphID),
                   projection.ready && projection.complete,
-                  revision == requested else { return }
+                  isCurrent(requested) else { return }
             let plan = TaskReminderPlan.make(from: projection, automatic: automatic)
             await reconcile(plan, graphID: graphID, requested: requested)
         }
@@ -332,10 +332,14 @@ final class TaskReminderCoordinator {
         notification.identifier.hasPrefix(TaskReminderPlan.managedPrefix)
     }
 
-    private func reconcile(_ plan: TaskReminderPlan, graphID: String, requested: Int) async {
+    private func isCurrent(_ requested: Int?) -> Bool {
+        requested == nil || requested == revision
+    }
+
+    private func reconcile(_ plan: TaskReminderPlan, graphID: String, requested: Int?) async {
         let pending = await center.pending()
         let delivered = await center.delivered()
-        guard revision == requested else { return }
+        guard isCurrent(requested) else { return }
         let managed = pending.filter { Self.managed($0) && $0.graphId == graphID }
         let scopeDelivered = delivered.filter { Self.managed($0) && $0.graphId == graphID }
         let capacity = max(0, TaskReminderPlan.maximumPendingCount - (pending.count - managed.count))
@@ -348,7 +352,7 @@ final class TaskReminderCoordinator {
         }.map(\.identifier))
         let existing = Dictionary(uniqueKeysWithValues: managed.map { ($0.identifier, $0) })
         for item in desired {
-            guard revision == requested else { return }
+            guard isCurrent(requested) else { return }
             if let request = existing[item.identifier],
                request.pageId == item.pageId,
                request.manual == item.manual,

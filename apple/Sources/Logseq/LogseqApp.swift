@@ -426,7 +426,14 @@ public struct LogseqRootView : View {
         )
         let effectExecutor = LGCoreEffectExecutor(
             platformEffect: { effect in await platformHandler.execute(effect) },
-            authorizeReminder: { try await taskReminders.requestPermission() }
+            authorizeReminder: { try await taskReminders.requestPermission() },
+            refreshReminder: { graph in
+                await taskReminders.refresh(
+                    graphID: graph,
+                    automatic: UserDefaults.standard.bool(forKey: TaskReminderCoordinator.automaticSetting),
+                    coalescing: false
+                ).value
+            }
         )
         self.store = store
         self.authentication = authentication
