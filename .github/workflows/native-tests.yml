@@ -192,14 +192,23 @@ jobs:
         if: ${{ !matrix.duo && !cancelled() && steps.boot-ready.outcome == 'success' }}
         run: python3 apple/Tests/UI/run-simulator-runtime-check.py apple/Tests/UI/outliner-editor-focus.swift OutlinerEditorFocusCheck
       - name: Check journal editing and keyboard layout
+        id: journal-keyboard
         if: ${{ !matrix.duo && !cancelled() && steps.boot-ready.outcome == 'success' }}
         env:
           LOGSEQ_RUNTIME_CHECK_TIMEOUT: "200"
+          LOGSEQ_RUNTIME_CHECK_ARTIFACTS: ${{ runner.temp }}/journal-keyboard-check
         run: |
           runner=apple/Tests/UI/run-simulator-runtime-check.py
           python3 "$runner" apple/Tests/UI/journal-task-insertion.swift JournalTaskInsertionCheck
           python3 "$runner" apple/Tests/UI/journal-keyboard-layout.swift JournalKeyboardCheck
           python3 "$runner" apple/Tests/UI/journal-keyboard-stress.swift JournalKeyboardStressCheck
+      - name: Upload journal keyboard diagnostics
+        if: ${{ failure() && steps.journal-keyboard.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: journal-keyboard-diagnostics
+          path: ${{ runner.temp }}/journal-keyboard-check/interaction-debug*.log
+          if-no-files-found: ignore
       - name: Check PDF resize on a regular-width iPhone Duo
         if: matrix.duo
         env:
