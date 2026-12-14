@@ -1001,7 +1001,13 @@ let numbered_list_shortcut_and_live_renumbering () = R.with_runtime (fun session
     (List.map (marker restored) [Q.alpha; second_id; empty; third_id; suffix])
     (List.map (marker runtime) [Q.alpha; second_id; empty; third_id; suffix]);
   check_ok (Graph_runtime.prepare_sync runtime (List.hd (Graph_runtime.pending_operations runtime)));
-  check_eq (marker runtime suffix) (Some (4, "4.")))
+  check_eq (marker runtime suffix) (Some (4, "4."));
+  tap second_id;
+  let grandchild_split = press second_id "Second" 6 in
+  let grandchild = editing grandchild_split in
+  tap grandchild;
+  let grandchild_indent = event session "toolbar" ["action", `String "indent"] in
+  assert_marker grandchild_indent grandchild (`String "I."))
 
 let numbered_split_normalizes_new_hashtags () =
   R.with_runtime ~normalize_titles:true (fun session runtime _ ->

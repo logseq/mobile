@@ -114,8 +114,8 @@ let numbered_list_markers db =
     ignore (List.fold_left (fun remaining (value, numeral) ->
       for _ = 1 to remaining / value do Buffer.add_string result numeral done;
       remaining mod value) n
-      [1000, "m"; 900, "cm"; 500, "d"; 400, "cd"; 100, "c"; 90, "xc"; 50, "l";
-       40, "xl"; 10, "x"; 9, "ix"; 5, "v"; 4, "iv"; 1, "i"]);
+      [1000, "M"; 900, "CM"; 500, "D"; 400, "CD"; 100, "C"; 90, "XC"; 50, "L";
+       40, "XL"; 10, "X"; 9, "IX"; 5, "V"; 4, "IV"; 1, "I"]);
     Buffer.contents result in
   let table parent =
     match Hashtbl.find_opt numbers parent with
@@ -132,7 +132,7 @@ let numbered_list_markers db =
       ignore (List.fold_left (fun count (_, eid) ->
         if numbered eid then begin
           let marker = match style with
-            | 1 -> alphabetic count | 2 when count < 4000 -> roman count | _ -> string_of_int count in
+            | 1 -> alphabetic count | 2 -> roman count | _ -> string_of_int count in
           Hashtbl.add table eid (count, marker ^ ".");
           count + 1
         end else 1) 1 siblings);
