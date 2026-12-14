@@ -69,11 +69,12 @@ class AndroidEditorKeyboardTest {
         } catch (timeout: ComposeTimeoutException) {
             val focus = runCatching {
                 val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
-                val descriptor = automation.executeShellCommand("dumpsys -t 3 window windows")
+                val descriptor = automation.executeShellCommand("dumpsys -t 3 window displays")
                 ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use { reader ->
                     reader.lineSequence().map(String::trim)
                         .filter { it.startsWith("mCurrentFocus=") || it.startsWith("mFocusedApp=") }
                         .joinToString(", ")
+                        .ifEmpty { "WindowManager reported no focused window" }
                 }
             }.getOrDefault("WindowManager focus snapshot unavailable")
             throw AssertionError("Editor window lacked focus before $action ($focus)", timeout)
