@@ -126,9 +126,9 @@ public final class LGPlatformPresentationCoordinator {
     }
 
     @discardableResult
-    public func presentFile(_ url: URL) -> Bool {
+    public func presentFile(_ url: URL, onDismiss: (() -> Void)? = nil) -> Bool {
         guard FileManager.default.fileExists(atPath: url.path) else { return false }
-        return presentShareSheet([url])
+        return presentShareSheet([url], onDismiss: onDismiss)
     }
 
     static func playVideo(_ url: URL) -> Bool {
@@ -175,12 +175,15 @@ public final class LGPlatformPresentationCoordinator {
     /// Presents the activity sheet on the topmost presented controller so it
     /// can appear above an already-presented LUI sheet (e.g. Settings); a
     /// root-level `.sheet` would queue behind it with no visible feedback.
-    private func presentShareSheet(_ items: [Any]) -> Bool {
+    private func presentShareSheet(_ items: [Any], onDismiss: (() -> Void)? = nil) -> Bool {
         guard let presenter = Self.topmostPresenter() else { return false }
         let controller = UIActivityViewController(
             activityItems: items,
             applicationActivities: nil
         )
+        if let onDismiss {
+            controller.completionWithItemsHandler = { _, _, _, _ in onDismiss() }
+        }
         if let popover = controller.popoverPresentationController {
             popover.sourceView = presenter.view
             popover.sourceRect = CGRect(

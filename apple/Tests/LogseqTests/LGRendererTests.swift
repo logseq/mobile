@@ -818,6 +818,7 @@ struct LGRendererTests {
     func platformSettingsHandlerPreservesValuesAndLogs() async throws {
         var saved: LGSettingsPayload?
         var exportedFile: URL?
+        var finishSharing: (() -> Void)?
         var signedOut = false
         let log = LogseqRuntimeLog(capacity: 10)
         log.append(
@@ -830,8 +831,9 @@ struct LGRendererTests {
         let handler = LGPlatformEffectHandler(
             saveSettings: { saved = $0 },
             runtimeLog: log,
-            presentFile: { file in
+            presentFile: { file, onDismiss in
                 exportedFile = file
+                finishSharing = onDismiss
                 return true
             },
             signOut: { signedOut = true }
@@ -871,6 +873,9 @@ struct LGRendererTests {
         #expect(exportedText.contains("ERROR ui 第一行\nsecond line"))
         #expect(exportedText.contains("INFO core core"))
         #expect(share.succeeded)
+        let dismissShareSheet = try #require(finishSharing)
+        dismissShareSheet()
+        #expect(!FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path))
         #expect(signedOut)
         #expect(signOut.succeeded)
     }
