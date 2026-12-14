@@ -1,5 +1,6 @@
 package com.logseq.logseq
 
+import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
@@ -61,10 +62,14 @@ class AndroidEditorKeyboardTest {
         return ui.onNodeWithTag("field.outliner.block.keyboard-block").assertIsFocused()
     }
 
-    private fun waitForClipboardWindowFocus(action: String) {
+    private fun waitForClipboardImage(file: File) {
+        val clipboard = ui.activity.getSystemService(ClipboardManager::class.java)
         try {
-            ui.waitUntil("editor window focus before $action", 5_000) {
-                ui.runOnUiThread { ui.activity.hasWindowFocus() }
+            ui.waitUntil("the copied image to be readable from the clipboard", 5_000) {
+                ui.runOnUiThread {
+                    val clip = clipboard.primaryClip
+                    clip != null && clip.itemCount == 1 && clip.getItemAt(0).uri?.lastPathSegment == file.name
+                }
             }
         } catch (timeout: ComposeTimeoutException) {
             val focus = runCatching {
@@ -77,7 +82,7 @@ class AndroidEditorKeyboardTest {
                         .ifEmpty { "WindowManager reported no focused window" }
                 }
             }.getOrDefault("WindowManager focus snapshot unavailable")
-            throw AssertionError("Editor window lacked focus before $action ($focus)", timeout)
+            throw AssertionError("The copied image was unavailable from the clipboard ($focus)", timeout)
         }
     }
 
@@ -92,13 +97,11 @@ class AndroidEditorKeyboardTest {
                 assertArrayEquals(file.readBytes(), bytes)
                 JSONObject().put("localPath", file.path).put("assetType", "png")
             }
-            // Android gates clipboard reads on window focus, separate from Compose focus.
-            waitForClipboardWindowFocus("copying")
             ui.runOnIdle {
                 val platform = AndroidPlatformServices(ui.activity)
                 platform.copyImages(listOf(file.path), replacing = platform.clipboardTimestamp())
             }
-            waitForClipboardWindowFocus("pasting")
+            waitForClipboardImage(file)
             editor.performKeyInput {
                 keyDown(Key.CtrlLeft)
                 pressKey(Key.V)
