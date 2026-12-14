@@ -84,6 +84,7 @@ internal class CoreEffectExecutor(
             "open-external-url",
             "refresh-runtime-log",
             "copy-runtime-log",
+            "share-runtime-log",
             "sign-in",
             "sign-out",
         )

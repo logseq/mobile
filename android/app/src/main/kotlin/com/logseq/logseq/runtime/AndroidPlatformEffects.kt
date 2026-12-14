@@ -229,6 +229,9 @@ internal class AndroidPlatformEffects(
                 platform.copyText(runtimeLogText(effect.text))
                 NativeEffectResolution.Discard()
             }
+            "share-runtime-log" -> NativeEffectResolution.Discard(
+                succeeded = platform.shareRuntimeLog(),
+            )
             "refresh-runtime-log" -> {
                 val records = platform.refreshRuntimeLog(
                     source = effect.text,
