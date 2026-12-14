@@ -1261,6 +1261,19 @@ let manual_reminders_use_scheduled () =
   check_eq (manual_time legacy) (Some time);
   check_eq (value (set legacy (Some time)) "block" scheduled) (Some (stamp time))
 
+let apple_reminder_import_creates_a_todo () =
+  let db = built_in_tag_db () in
+  let uuid = "imported" in
+  let capture = insert uuid "Buy milk" "page" "a1" in
+  let captured = apply_intent db capture in
+  let current = Apple_reminders.snapshot_task captured uuid in
+  check_eq current `Null;
+  let edits = Apple_reminders.task_edits captured ~uuid ~now:100
+    ~new_uuid:(fun () -> fail "Unexpected journal") ~current ["completed", `Bool false] in
+  let imported = apply_intent db (Ops.Atomic (capture :: edits)) in
+  check_eq (title imported uuid) "Buy milk";
+  check_eq (value imported uuid Task_recurrence.status_attr) (Some (Ds.Ref 104))
+
 let apple_reminder_edits_sync_schedule_deadline_and_priority () =
   let priority = "logseq.property/priority" in
   let scheduled = Task_recurrence.scheduled in
@@ -1641,6 +1654,7 @@ let cases =
     case "task properties follow master tag and clear semantics"
       task_properties_follow_master_tag_and_clear_semantics;
     case "manual reminders use the scheduled date" manual_reminders_use_scheduled;
+    case "Apple reminder import creates a Todo from a new block" apple_reminder_import_creates_a_todo;
     case "Apple reminder edits sync schedule, deadline, and priority" apple_reminder_edits_sync_schedule_deadline_and_priority;
     case "canceled tasks stop local reminders without becoming Done" canceled_tasks_stop_local_reminders_without_becoming_done;
     case "task calendar days preserve midnight and independent alarms" task_calendar_days_preserve_explicit_midnight_and_independent_alarms;

@@ -133,6 +133,8 @@ let snapshot ~graph ~device ~include_disconnected ?uuid db authoritative =
 
 let task_edits db ~uuid ~now ~new_uuid ~current changes =
   let eid = Option.get (live db uuid) in
+  (* An imported reminder starts as a plain block until its first status edit. *)
+  let current = match current with `Null -> `Assoc [] | task -> task in
   let member = Json.Util.member in
   let title = match List.assoc_opt "title" changes with
     | None -> []
