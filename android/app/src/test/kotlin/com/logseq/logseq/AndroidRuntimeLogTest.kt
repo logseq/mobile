@@ -52,6 +52,26 @@ class AndroidRuntimeLogTest {
     }
 
     @Test
+    fun `background history view limits each source after filtering`() {
+        val directory = Files.createTempDirectory("background-sync-source-test").toFile()
+        try {
+            val file = directory.resolve("background-sync.jsonl")
+            val log = AndroidRuntimeLog(backgroundSyncFile = file)
+            log.append(AndroidRuntimeLogLevel.INFO, AndroidRuntimeLogSource.CORE, "Replay finished",
+                persistForBackgroundSync = true)
+            repeat(500) {
+                log.append(AndroidRuntimeLogLevel.INFO, AndroidRuntimeLogSource.UI, "Scheduled refresh",
+                    persistForBackgroundSync = true)
+            }
+
+            val reopened = AndroidRuntimeLog(backgroundSyncFile = file)
+            assertEquals(listOf("Replay finished"), reopened.records(AndroidRuntimeLogSource.CORE).map { it.message })
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `last error survives filtering and ring buffer eviction`() {
         val log = AndroidRuntimeLog(capacity = 1)
         log.append(AndroidRuntimeLogLevel.ERROR, AndroidRuntimeLogSource.UI, "Latest error")

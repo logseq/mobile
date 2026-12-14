@@ -154,13 +154,12 @@ public final class LogseqRuntimeLog: @unchecked Sendable {
         errorsOnly: Bool = false,
         newestFirst: Bool = false
     ) -> [LogseqRuntimeLogRecord] {
-        lock.lock()
-        let snapshot = storage + backgroundSyncHistory.suffix(500)
-        lock.unlock()
-        let filtered = snapshot.filter { record in
+        let (ordinary, backgroundSync) = lock.withLock { (storage, backgroundSyncHistory) }
+        func matches(_ record: LogseqRuntimeLogRecord) -> Bool {
             (source == nil || record.source == source)
                 && (!errorsOnly || record.level == .error)
         }
+        let filtered = ordinary.filter(matches) + backgroundSync.filter(matches).suffix(500)
         return filtered.sorted { newestFirst ? $0.id > $1.id : $0.id < $1.id }
     }
 

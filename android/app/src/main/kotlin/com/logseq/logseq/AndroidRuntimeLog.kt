@@ -158,10 +158,10 @@ class AndroidRuntimeLog(
         errorsOnly: Boolean = false,
         newestFirst: Boolean = false,
     ): List<AndroidRuntimeLogRecord> {
-        val filtered = (storage + backgroundSyncHistory.takeLast(500)).filter { record ->
+        fun matches(record: AndroidRuntimeLogRecord): Boolean =
             (source == null || record.source == source) &&
                 (!errorsOnly || record.level == AndroidRuntimeLogLevel.ERROR)
-        }
+        val filtered = storage.filter(::matches) + backgroundSyncHistory.filter(::matches).takeLast(500)
         return if (newestFirst) filtered.sortedByDescending { it.id } else filtered.sortedBy { it.id }
     }
 

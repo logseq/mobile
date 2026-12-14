@@ -1537,6 +1537,20 @@ struct TestData : Codable, Hashable {
         #expect(reopened.records().map(\.message) == ["3 \(payload)", "4 \(payload)"])
     }
 
+    @Test func backgroundHistoryViewLimitsEachSourceAfterFiltering() {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("background-sync.jsonl")
+        let log = LogseqRuntimeLog(backgroundSyncURL: url)
+        log.append(level: .info, source: .core, message: "Replay finished", persistForBackgroundSync: true)
+        for _ in 0..<500 {
+            log.append(level: .info, source: .ui, message: "Scheduled refresh", persistForBackgroundSync: true)
+        }
+
+        let reopened = LogseqRuntimeLog(backgroundSyncURL: url)
+        #expect(reopened.records(source: .core).map(\.message) == ["Replay finished"])
+    }
+
     @Test func boundsFiltersAndOrdersRuntimeRecords() {
         let log = LogseqRuntimeLog(capacity: 2)
         log.append(level: .info, source: .ui, message: "first", timestampMilliseconds: 1)
