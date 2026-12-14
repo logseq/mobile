@@ -6,11 +6,11 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.text.SimpleDateFormat
+import java.time.Instant
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
 
@@ -39,7 +39,7 @@ class AndroidRuntimeLog(
     private val onError: ((String) -> Unit)? = null,
 ) {
     private companion object {
-        const val backgroundSyncCapacity = 200
+        const val backgroundSyncByteLimit = 1_048_576
     }
 
     private val maximumCapacity = capacity.coerceAtLeast(1)
@@ -65,10 +65,8 @@ class AndroidRuntimeLog(
             source = source,
             message = message,
         )
-        if (persistForBackgroundSync) {
+        if (persistForBackgroundSync && saveBackgroundSyncRecord(record)) {
             backgroundSyncHistory += record
-            if (backgroundSyncHistory.size > backgroundSyncCapacity) backgroundSyncHistory.removeAt(0)
-            saveBackgroundSyncHistory()
         } else {
             storage += record
             if (storage.size > maximumCapacity) storage.removeAt(0)
@@ -79,43 +77,78 @@ class AndroidRuntimeLog(
         }
     }
 
+    private fun decodeBackgroundSyncRecord(line: String): AndroidRuntimeLogRecord? {
+        return try {
+            val record = JSONObject(line)
+            AndroidRuntimeLogRecord(
+                id = record.getLong("id"),
+                timestampMilliseconds = record.getLong("timestampMilliseconds"),
+                level = AndroidRuntimeLogLevel.valueOf(record.getString("level")),
+                source = AndroidRuntimeLogSource.valueOf(record.getString("source")),
+                message = record.getString("message"),
+            )
+        } catch (_: JSONException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
     private fun loadBackgroundSyncHistory(): List<AndroidRuntimeLogRecord> {
         val file = backgroundSyncFile?.takeIf(File::isFile) ?: return emptyList()
         return try {
-            val records = JSONArray(file.readText())
-            (maxOf(0, records.length() - backgroundSyncCapacity) until records.length()).map { index ->
-                val record = records.getJSONObject(index)
-                AndroidRuntimeLogRecord(
-                    record.getLong("id"), record.getLong("timestampMilliseconds"),
-                    AndroidRuntimeLogLevel.valueOf(record.getString("level")),
-                    AndroidRuntimeLogSource.valueOf(record.getString("source")), record.getString("message"),
-                )
-            }
-        } catch (error: Exception) {
+            file.useLines { lines -> lines.filter(String::isNotEmpty).mapNotNull(::decodeBackgroundSyncRecord).toList() }
+        } catch (error: IOException) {
             Log.w("BackgroundSync", "Could not read background sync history: ${error.javaClass.simpleName}")
             emptyList()
         }
     }
 
-    private fun saveBackgroundSyncHistory() {
-        val file = backgroundSyncFile ?: return
-        val pending = File(file.parentFile, "${file.name}.tmp")
-        val records = JSONArray()
-        try {
-            for (record in backgroundSyncHistory) {
-                records.put(JSONObject()
-                    .put("id", record.id)
-                    .put("timestampMilliseconds", record.timestampMilliseconds)
-                    .put("level", record.level.name)
-                    .put("source", record.source.name)
-                    .put("message", record.message))
+    private fun saveBackgroundSyncRecord(record: AndroidRuntimeLogRecord): Boolean {
+        val file = backgroundSyncFile ?: return false
+        return try {
+            val json = JSONObject()
+                .put("id", record.id)
+                .put("timestampMilliseconds", record.timestampMilliseconds)
+                .put("level", record.level.name)
+                .put("source", record.source.name)
+                .put("message", record.message)
+            // Start with a separator so an interrupted append cannot hide the next entry.
+            val line = "\n$json".toByteArray()
+            if (line.size > backgroundSyncByteLimit) return false
+            if (file.length() + line.size <= backgroundSyncByteLimit) {
+                file.appendBytes(line)
+            } else {
+                val data = file.readBytes()
+                val tail = minOf(backgroundSyncByteLimit / 2, backgroundSyncByteLimit - line.size)
+                val start = (maxOf(0, data.size - tail) until data.size).firstOrNull { data[it] == '\n'.code.toByte() }
+                val retained = if (start == null) ByteArray(0) else data.copyOfRange(start, data.size)
+                val pending = File(file.parentFile, "${file.name}.tmp")
+                pending.writeBytes(retained + line)
+                Files.move(pending.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+                backgroundSyncHistory.clear()
+                retained.decodeToString().lineSequence().filter(String::isNotEmpty)
+                    .mapNotNull(::decodeBackgroundSyncRecord).toCollection(backgroundSyncHistory)
             }
-            pending.writeText(records.toString())
-            Files.move(pending.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            true
         } catch (error: IOException) {
             Log.w("BackgroundSync", "Could not save background sync history: ${error.javaClass.simpleName}")
+            false
         } catch (error: JSONException) {
             Log.w("BackgroundSync", "Could not encode background sync history: ${error.javaClass.simpleName}")
+            false
+        }
+    }
+
+    fun exportText(): String {
+        val snapshot = synchronized(this) {
+            val records = storage + backgroundSyncHistory
+            val error = lastError
+            if (error != null && records.none { it.id == error.id }) records + error else records
+        }
+        return snapshot.sortedBy { it.id }.joinToString("\n") { record ->
+            "${Instant.ofEpochMilli(record.timestampMilliseconds)} ${record.level.wireValue} " +
+                "${record.source.wireValue} ${record.message}"
         }
     }
 
@@ -125,7 +158,7 @@ class AndroidRuntimeLog(
         errorsOnly: Boolean = false,
         newestFirst: Boolean = false,
     ): List<AndroidRuntimeLogRecord> {
-        val filtered = (storage + backgroundSyncHistory).filter { record ->
+        val filtered = (storage + backgroundSyncHistory.takeLast(500)).filter { record ->
             (source == null || record.source == source) &&
                 (!errorsOnly || record.level == AndroidRuntimeLogLevel.ERROR)
         }
@@ -188,7 +221,7 @@ object AndroidRuntimeLogs {
         private set
 
     fun initialize(filesDirectory: File) {
-        shared = AndroidRuntimeLog(backgroundSyncFile = File(filesDirectory, "background-sync.json"),
+        shared = AndroidRuntimeLog(backgroundSyncFile = File(filesDirectory, "background-sync.jsonl"),
             onError = { errorEvents.tryEmit(it) })
     }
 }

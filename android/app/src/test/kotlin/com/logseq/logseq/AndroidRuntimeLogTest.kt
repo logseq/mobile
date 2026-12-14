@@ -32,6 +32,26 @@ class AndroidRuntimeLogTest {
     }
 
     @Test
+    fun `background sync history trims by file size`() {
+        val directory = Files.createTempDirectory("background-sync-size-test").toFile()
+        try {
+            val file = directory.resolve("background-sync.jsonl")
+            val log = AndroidRuntimeLog(backgroundSyncFile = file)
+            val payload = "日".repeat(90_000)
+            for (number in 1..4) {
+                log.append(AndroidRuntimeLogLevel.INFO, AndroidRuntimeLogSource.CORE, "$number $payload",
+                    persistForBackgroundSync = true)
+            }
+
+            assertTrue(file.length() <= 1_048_576)
+            val reopened = AndroidRuntimeLog(backgroundSyncFile = file)
+            assertEquals(listOf("3 $payload", "4 $payload"), reopened.records().map { it.message })
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun `last error survives filtering and ring buffer eviction`() {
         val log = AndroidRuntimeLog(capacity = 1)
         log.append(AndroidRuntimeLogLevel.ERROR, AndroidRuntimeLogSource.UI, "Latest error")
