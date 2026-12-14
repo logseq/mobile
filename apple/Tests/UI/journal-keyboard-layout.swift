@@ -7,13 +7,18 @@ import UIKit
 @MainActor private final class JournalRowTrace: NSObject {
     private let readY: () -> CGFloat?
     private var link: CADisplayLink?
+    private var keyboardDidShowSampleCount: Int?
     private(set) var samples: [CGFloat] = []
 
     init(readY: @escaping () -> CGFloat?) {
         self.readY = readY
     }
 
-    func start() {
+    func start(waitForKeyboard: Bool) {
+        if waitForKeyboard {
+            NotificationCenter.default.addObserver(self, selector: #selector(keyboardDidShow),
+                name: UIResponder.keyboardDidShowNotification, object: nil)
+        }
         let link = CADisplayLink(target: self, selector: #selector(sample))
         self.link = link
         link.add(to: .main, forMode: .common)
@@ -21,9 +26,17 @@ import UIKit
     }
 
     func stop() {
+        NotificationCenter.default.removeObserver(self)
         link?.invalidate()
         link = nil
     }
+
+    var sampledAfterKeyboardPresentation: Bool {
+        guard let keyboardDidShowSampleCount else { return false }
+        return samples.count >= keyboardDidShowSampleCount + 2
+    }
+
+    @objc private func keyboardDidShow() { keyboardDidShowSampleCount = samples.count }
 
     @objc private func sample() {
         if let y = readY() { samples.append(y) }
@@ -161,14 +174,23 @@ import UIKit
         func end(_ scroll: UIScrollView) -> CGFloat {
             scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
         }
-        func trace(_ id: String, action: () throws -> Void) async throws -> [CGFloat] {
+        func trace(_ id: String, waitForKeyboard: Bool = false, action: () throws -> Void) async throws -> [CGFloat] {
             let trace = JournalRowTrace {
                 (editor() ?? label(id)).map { frame($0).minY }
             }
-            trace.start()
+            trace.start(waitForKeyboard: waitForKeyboard)
             defer { trace.stop() }
             try action()
             try await wait(950)
+            if waitForKeyboard {
+                let deadline = ContinuousClock.now + .seconds(4)
+                while !trace.sampledAfterKeyboardPresentation {
+                    guard ContinuousClock.now < deadline else {
+                        throw failure("The software keyboard did not finish opening for \(id)")
+                    }
+                    try await wait(16)
+                }
+            }
             return trace.samples
         }
         var lastEditedBlock: String?
@@ -197,7 +219,7 @@ import UIKit
             var ancestor = target.superview
             while ancestor != nil && !(ancestor is OutlinerTextRowView) { ancestor = ancestor?.superview }
             guard let row = ancestor as? OutlinerTextRowView else { throw failure("Missing native row") }
-            let opening = try await trace(targetID) {
+            let opening = try await trace(targetID, waitForKeyboard: true) {
                 row.activateTitle(at: CGPoint(x: 20, y: target.bounds.midY))
             }
             guard let field = editor(), let selection = field.selectedTextRange,
