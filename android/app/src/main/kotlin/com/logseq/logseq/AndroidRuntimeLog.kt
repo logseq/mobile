@@ -1,10 +1,18 @@
 package com.logseq.logseq
 
+import android.util.Log
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
 
 enum class AndroidRuntimeLogLevel(val wireValue: String) {
     DEBUG("DEBUG"),
@@ -25,12 +33,21 @@ data class AndroidRuntimeLogRecord(
     val message: String,
 )
 
-class AndroidRuntimeLog(private val capacity: Int = 500, private val onError: ((String) -> Unit)? = null) {
+class AndroidRuntimeLog(
+    capacity: Int = 500,
+    private val backgroundSyncFile: File? = null,
+    private val onError: ((String) -> Unit)? = null,
+) {
+    private companion object {
+        const val backgroundSyncCapacity = 200
+    }
+
     private val maximumCapacity = capacity.coerceAtLeast(1)
     var lastError: AndroidRuntimeLogRecord? = null
         private set
-    private var nextId = 0L
     private val storage = mutableListOf<AndroidRuntimeLogRecord>()
+    private val backgroundSyncHistory = loadBackgroundSyncHistory().toMutableList()
+    private var nextId = backgroundSyncHistory.lastOrNull()?.id ?: 0L
 
     @Synchronized
     fun append(
@@ -38,20 +55,67 @@ class AndroidRuntimeLog(private val capacity: Int = 500, private val onError: ((
         source: AndroidRuntimeLogSource,
         message: String,
         timestampMilliseconds: Long = System.currentTimeMillis(),
+        persistForBackgroundSync: Boolean = false,
     ) {
         nextId += 1
-        storage += AndroidRuntimeLogRecord(
+        val record = AndroidRuntimeLogRecord(
             id = nextId,
             timestampMilliseconds = timestampMilliseconds,
             level = level,
             source = source,
             message = message,
         )
-        val overflow = storage.size - maximumCapacity
-        if (overflow > 0) storage.subList(0, overflow).clear()
+        if (persistForBackgroundSync) {
+            backgroundSyncHistory += record
+            if (backgroundSyncHistory.size > backgroundSyncCapacity) backgroundSyncHistory.removeAt(0)
+            saveBackgroundSyncHistory()
+        } else {
+            storage += record
+            if (storage.size > maximumCapacity) storage.removeAt(0)
+        }
         if (level == AndroidRuntimeLogLevel.ERROR) {
-            lastError = storage.last()
+            lastError = record
             onError?.invoke(message)
+        }
+    }
+
+    private fun loadBackgroundSyncHistory(): List<AndroidRuntimeLogRecord> {
+        val file = backgroundSyncFile?.takeIf(File::isFile) ?: return emptyList()
+        return try {
+            val records = JSONArray(file.readText())
+            (maxOf(0, records.length() - backgroundSyncCapacity) until records.length()).map { index ->
+                val record = records.getJSONObject(index)
+                AndroidRuntimeLogRecord(
+                    record.getLong("id"), record.getLong("timestampMilliseconds"),
+                    AndroidRuntimeLogLevel.valueOf(record.getString("level")),
+                    AndroidRuntimeLogSource.valueOf(record.getString("source")), record.getString("message"),
+                )
+            }
+        } catch (error: Exception) {
+            Log.w("BackgroundSync", "Could not read background sync history: ${error.javaClass.simpleName}")
+            emptyList()
+        }
+    }
+
+    private fun saveBackgroundSyncHistory() {
+        val file = backgroundSyncFile ?: return
+        val pending = File(file.parentFile, "${file.name}.tmp")
+        val records = JSONArray()
+        try {
+            for (record in backgroundSyncHistory) {
+                records.put(JSONObject()
+                    .put("id", record.id)
+                    .put("timestampMilliseconds", record.timestampMilliseconds)
+                    .put("level", record.level.name)
+                    .put("source", record.source.name)
+                    .put("message", record.message))
+            }
+            pending.writeText(records.toString())
+            Files.move(pending.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        } catch (error: IOException) {
+            Log.w("BackgroundSync", "Could not save background sync history: ${error.javaClass.simpleName}")
+        } catch (error: JSONException) {
+            Log.w("BackgroundSync", "Could not encode background sync history: ${error.javaClass.simpleName}")
         }
     }
 
@@ -61,11 +125,11 @@ class AndroidRuntimeLog(private val capacity: Int = 500, private val onError: ((
         errorsOnly: Boolean = false,
         newestFirst: Boolean = false,
     ): List<AndroidRuntimeLogRecord> {
-        val filtered = storage.filter { record ->
+        val filtered = (storage + backgroundSyncHistory).filter { record ->
             (source == null || record.source == source) &&
                 (!errorsOnly || record.level == AndroidRuntimeLogLevel.ERROR)
         }
-        return if (newestFirst) filtered.asReversed() else filtered
+        return if (newestFirst) filtered.sortedByDescending { it.id } else filtered.sortedBy { it.id }
     }
 
     fun encodedRecords(
@@ -120,5 +184,11 @@ class AndroidRuntimeLog(private val capacity: Int = 500, private val onError: ((
 object AndroidRuntimeLogs {
     private val errorEvents = MutableSharedFlow<String>(extraBufferCapacity = 64)
     val errors = errorEvents.asSharedFlow()
-    val shared = AndroidRuntimeLog(onError = { errorEvents.tryEmit(it) })
+    lateinit var shared: AndroidRuntimeLog
+        private set
+
+    fun initialize(filesDirectory: File) {
+        shared = AndroidRuntimeLog(backgroundSyncFile = File(filesDirectory, "background-sync.json"),
+            onError = { errorEvents.tryEmit(it) })
+    }
 }

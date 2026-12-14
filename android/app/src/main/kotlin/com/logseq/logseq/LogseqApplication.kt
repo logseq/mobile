@@ -8,6 +8,7 @@ class LogseqApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         if (getProcessName() != packageName) return
+        AndroidRuntimeLogs.initialize(filesDir)
         if (!BuildConfig.DEBUG || BuildConfig.SENTRY_DEBUG) {
             SentryAndroid.init(this) { options ->
                 options.dsn = "https://0f55ac2d59aece205141edb2d24ceb16@o416451.ingest.us.sentry.io/4512448513179648"

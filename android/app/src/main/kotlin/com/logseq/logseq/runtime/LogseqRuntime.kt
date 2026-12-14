@@ -358,8 +358,7 @@ internal class LogseqRuntime(
                 val state = snapshot.optJSONObject("result")
                 val accepted = snapshot.optBoolean("ok")
                 val pendingWriteError = state?.isNull("pendingSyncError") == false
-                Log.i(
-                    AndroidBackgroundSync.logTag,
+                AndroidBackgroundSync.log(
                     "Background sync pending writes snapshotOk=$accepted " +
                         "pendingWrites=${state?.optBoolean("hasPendingSemanticOperations")} pendingWriteError=$pendingWriteError",
                 )

@@ -11,6 +11,11 @@ import UIKit
 struct LogseqAppLogger {
     private let systemLogger = os.Logger(subsystem: "com.logseq.logseq", category: "Logseq")
 
+    func backgroundSync(_ message: String, level: LogseqRuntimeLogLevel = .info) {
+        LogseqRuntimeLog.shared.append(level: level, source: .ui, message: message, persistForBackgroundSync: true)
+        systemLogger.log(level: level == .error ? .error : .info, "\(message, privacy: .public)")
+    }
+
     func debug(_ message: String) {
         systemLogger.debug("\(message, privacy: .public)")
     }
@@ -1171,18 +1176,18 @@ public struct LogseqRootView : View {
         let defaults = UserDefaults.standard
         let baseURL = LogseqSettingsPolicy.storedBaseURL(in: defaults)
         guard let graphID = defaults.string(forKey: "logseq.selectedGraphId"), !graphID.isEmpty else {
-            logger.info("Background sync skipped reason=no-selected-graph")
+            logger.backgroundSync("Background sync skipped reason=no-selected-graph")
             return false
         }
         let token: String
         do {
             token = try await authentication.apiToken()
         } catch LogseqAuthenticationError.notSignedIn {
-            logger.info("Background sync skipped reason=no-access-token")
+            logger.backgroundSync("Background sync skipped reason=no-access-token")
             return false
         } catch {
             if !Task.isCancelled {
-                logger.info("Background sync failed stage=refresh-access-token code=\((error as NSError).code)")
+                logger.backgroundSync("Background sync failed stage=refresh-access-token code=\((error as NSError).code)")
             }
             return false
         }
@@ -1193,12 +1198,12 @@ public struct LogseqRootView : View {
             refreshGraphCatalog: false
         )
         guard store.lastError == nil else {
-            logger.info("Background sync failed stage=configure-graph")
+            logger.backgroundSync("Background sync failed stage=configure-graph")
             return false
         }
         let isEncrypted = store.snapshot.graphs?.first(where: { $0.id == graphID })?.isEncrypted ?? false
         if isEncrypted && store.snapshot.isGraphUnlocked != true {
-            logger.info("Background sync skipped reason=graph-locked")
+            logger.backgroundSync("Background sync skipped reason=graph-locked")
             return false
         }
         guard await store.bootstrapSelectedGraph(
@@ -1208,7 +1213,7 @@ public struct LogseqRootView : View {
             allowSnapshotDownload: false,
             isEncrypted: isEncrypted
         ) else {
-            logger.info("Background sync failed stage=open-local-graph")
+            logger.backgroundSync("Background sync failed stage=open-local-graph")
             return false
         }
         _ = await store.runGraphEventsOnce(
@@ -1394,7 +1399,7 @@ public enum LogseqBackgroundRefresh {
         let registered = BGTaskScheduler.shared.register(forTaskWithIdentifier: identifier, using: nil) { task in
             handle(task)
         }
-        logger.info("Background sync registration trigger=scheduled-refresh accepted=\(registered)")
+        logger.backgroundSync("Background sync registration trigger=scheduled-refresh accepted=\(registered)")
         #endif
     }
 
@@ -1404,24 +1409,24 @@ public enum LogseqBackgroundRefresh {
         request.earliestBeginDate = Date(timeIntervalSinceNow: seconds)
         do {
             try BGTaskScheduler.shared.submit(request)
-            logger.info("Background sync scheduled trigger=scheduled-refresh earliestDelaySeconds=\(seconds)")
+            logger.backgroundSync("Background sync scheduled trigger=scheduled-refresh earliestDelaySeconds=\(seconds)")
         } catch let error as BGTaskScheduler.Error where error.code == .unavailable {
-            logger.info("Background sync scheduling unavailable trigger=scheduled-refresh")
+            logger.backgroundSync("Background sync scheduling unavailable trigger=scheduled-refresh")
         } catch {
-            logger.error("Background sync scheduling failed trigger=scheduled-refresh code=\((error as NSError).code)")
+            logger.backgroundSync("Background sync scheduling failed trigger=scheduled-refresh code=\((error as NSError).code)", level: .error)
         }
         #endif
     }
 
     #if os(iOS)
     private static func handle(_ task: BGTask) {
-        logger.info("Background sync started trigger=scheduled-refresh")
+        logger.backgroundSync("Background sync started trigger=scheduled-refresh")
         schedule()
         let completion = BackgroundTaskCompletion()
         let refreshTask = Task {
             let success = await runOnce()
             await completion.finish(success: success) { result in
-                logger.info("Background sync finished trigger=scheduled-refresh reportedSuccess=\(result)")
+                logger.backgroundSync("Background sync finished trigger=scheduled-refresh reportedSuccess=\(result)")
                 task.setTaskCompleted(success: result)
             }
         }
@@ -1429,7 +1434,7 @@ public enum LogseqBackgroundRefresh {
             Task { @MainActor in
                 refreshTask.cancel()
                 completion.finish(success: false) { result in
-                    logger.info("Background sync expired trigger=scheduled-refresh")
+                    logger.backgroundSync("Background sync expired trigger=scheduled-refresh")
                     task.setTaskCompleted(success: result)
                 }
                 await LogseqLogseqRuntime.shared.cancelBackgroundSync()
@@ -1453,18 +1458,18 @@ public enum LogseqBackgroundRefresh {
         identifier = UIApplication.shared.beginBackgroundTask(withName: "Logseq graph sync") { [weak self] in
             self?.expire()
         }
-        logger.info("Background sync started trigger=\(trigger.rawValue) assertionGranted=\(identifier != .invalid)")
+        logger.backgroundSync("Background sync started trigger=\(trigger.rawValue) assertionGranted=\(identifier != .invalid)")
         syncTask = Task { [self] in
             let success = await LogseqLogseqRuntime.shared.runExclusiveBackgroundSync()
             if !Task.isCancelled {
-                logger.info("Background sync finished trigger=\(trigger.rawValue) reportedSuccess=\(success)")
+                logger.backgroundSync("Background sync finished trigger=\(trigger.rawValue) reportedSuccess=\(success)")
             }
             finish()
         }
     }
 
     private func expire() {
-        logger.info("Background sync expired trigger=\(trigger.rawValue)")
+        logger.backgroundSync("Background sync expired trigger=\(trigger.rawValue)")
         syncTask?.cancel()
         // Relinquish the iOS assertion before awaiting potentially slow network cleanup.
         finish()

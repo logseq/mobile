@@ -10,8 +10,12 @@ private struct LogseqModelLogger {
     private let logger = Logger(subsystem: "logseq.app.model", category: "LogseqModel")
     #endif
 
-    func info(_ message: String) {
-        LogseqRuntimeLog.shared.append(level: .info, source: .core, message: message)
+    func backgroundSync(_ message: String) {
+        info(message, persistForBackgroundSync: true)
+    }
+
+    func info(_ message: String, persistForBackgroundSync: Bool = false) {
+        LogseqRuntimeLog.shared.append(level: .info, source: .core, message: message, persistForBackgroundSync: persistForBackgroundSync)
         #if os(Android)
         print(message)
         #else
@@ -800,7 +804,7 @@ private struct CreateSyncGraphPayload: Encodable {
         syncTransport = nil
         await dispatchRawAndWait("beginSyncTransport", payload: "{}")
         guard let initial = syncTransport, initial.graphId == graphID else {
-            if stopAfterFirstFrame { logger.info("Background sync replay failed reason=no-transport") }
+            if stopAfterFirstFrame { logger.backgroundSync("Background sync replay failed reason=no-transport") }
             syncError = lastError ?? LogseqCoreError(
                 code: "websocket_connection_failed", message: "The core did not start the sync transport"
             )
@@ -895,13 +899,13 @@ private struct CreateSyncGraphPayload: Encodable {
                         socket = nil
                     case "retry":
                         graphEventsRetryDelayMilliseconds = command.delayMs ?? 0
-                        if stopAfterFirstFrame { logger.info("Background sync replay ended reason=retry-requested") }
+                        if stopAfterFirstFrame { logger.backgroundSync("Background sync replay ended reason=retry-requested") }
                         if let message = syncTransport?.error {
                             syncError = LogseqCoreError(code: "websocket_connection_failed", message: message)
                         }
                         return false
                     case "snapshot":
-                        if stopAfterFirstFrame { logger.info("Background sync replay ended reason=snapshot-required") }
+                        if stopAfterFirstFrame { logger.backgroundSync("Background sync replay ended reason=snapshot-required") }
                         syncError = nil
                         return true
                     case "sync-pending":
@@ -913,7 +917,7 @@ private struct CreateSyncGraphPayload: Encodable {
                             if !Task.isCancelled {
                                 let from = initialCursor.map(String.init) ?? "none"
                                 let to = snapshot.appliedServerT.map(String.init) ?? "none"
-                                logger.info(
+                                logger.backgroundSync(
                                     "Background sync replay received cursorBefore=\(from) cursorAfter=\(to) "
                                     + "pendingWrites=\(snapshot.hasPendingSemanticOperations) syncError=\(syncError != nil || lastError != nil)"
                                 )
@@ -926,7 +930,7 @@ private struct CreateSyncGraphPayload: Encodable {
                 }
                 _ = await event("cancelled")
                 if stopAfterFirstFrame && !Task.isCancelled {
-                    logger.info("Background sync replay ended reason=incomplete-pull")
+                    logger.backgroundSync("Background sync replay ended reason=incomplete-pull")
                 }
                 return false
             } onCancel: {
@@ -939,7 +943,7 @@ private struct CreateSyncGraphPayload: Encodable {
             // A cancelled URLSession transport still needs recovery while its owning task is active.
             let cancelled = Task.isCancelled
             if stopAfterFirstFrame && !cancelled {
-                logger.info("Background sync replay failed domain=\(transportError.domain) code=\(transportError.code)")
+                logger.backgroundSync("Background sync replay failed domain=\(transportError.domain) code=\(transportError.code)")
             }
             let commands = await event(cancelled ? "cancelled" : "failed",
                 message: cancelled ? nil : LogseqGraphWebSocketFailurePolicy.syncDriverMessage(error))

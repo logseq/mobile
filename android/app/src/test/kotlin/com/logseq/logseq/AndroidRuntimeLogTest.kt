@@ -3,12 +3,34 @@ package com.logseq.logseq
 import com.logseq.logseq.AndroidRuntimeLog
 import com.logseq.logseq.AndroidRuntimeLogLevel
 import com.logseq.logseq.AndroidRuntimeLogSource
+import java.nio.file.Files
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.json.JSONObject
 
 class AndroidRuntimeLogTest {
+    @Test
+    fun `background sync history survives eviction and restart`() {
+        val directory = Files.createTempDirectory("background-sync-test").toFile()
+        try {
+            val file = directory.resolve("background-sync.json")
+            val log = AndroidRuntimeLog(capacity = 1, backgroundSyncFile = file)
+            val anHourAgo = System.currentTimeMillis() - 3_600_000L
+            log.append(AndroidRuntimeLogLevel.INFO, AndroidRuntimeLogSource.CORE, "Background sync started",
+                anHourAgo, persistForBackgroundSync = true)
+            log.append(AndroidRuntimeLogLevel.INFO, AndroidRuntimeLogSource.UI, "Opened graph")
+            log.append(AndroidRuntimeLogLevel.INFO, AndroidRuntimeLogSource.UI, "Opened settings")
+
+            assertEquals(listOf("Background sync started", "Opened settings"), log.records().map { it.message })
+            val reopened = AndroidRuntimeLog(capacity = 1, backgroundSyncFile = file)
+            assertEquals(listOf("Background sync started"), reopened.records().map { it.message })
+            assertEquals(anHourAgo, reopened.records().single().timestampMilliseconds)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     @Test
     fun `last error survives filtering and ring buffer eviction`() {
         val log = AndroidRuntimeLog(capacity = 1)
