@@ -416,6 +416,7 @@ type logseq_effect =
   | OpenExternalURLEffect of int * string
   | RefreshRuntimeLogEffect of int * string * bool * bool
   | CopyRuntimeLogEffect of int * runtime_log_record list
+  | ShareRuntimeLogEffect of int
   | ReportErrorEffect of int * string
   | SignInEffect of int * string
   | SignOutEffect of int
@@ -771,6 +772,7 @@ type logseq_action =
   | ApplyRuntimeLog of runtime_log_record list * runtime_log_record option
   | RefreshRuntimeLog
   | CopyRuntimeLog
+  | ShareRuntimeLog
   | OpenAccountProfile
   | OpenAppleReminders of (string * string) option
   | RequestSignOut
@@ -1117,6 +1119,7 @@ let effect_id eff =
   | OpenExternalURLEffect (id, _) -> id
   | RefreshRuntimeLogEffect (id, _, _, _) -> id
   | CopyRuntimeLogEffect (id, _) -> id
+  | ShareRuntimeLogEffect id -> id
   | ReportErrorEffect (id, _) -> id
   | SignInEffect (id, _) -> id
   | SignOutEffect id -> id
@@ -3917,6 +3920,8 @@ let rec update (current : logseq_model) action =
         | Some error when not (List.exists (fun (record : runtime_log_record) -> record.id = error.id && record.source = error.source) current.runtime_log_records) ->
           error :: current.runtime_log_records
         | _ -> current.runtime_log_records))
+  | ShareRuntimeLog ->
+    enqueue_effect current (ShareRuntimeLogEffect current.next_effect_id)
   | OpenAccountProfile ->
     enqueue_effect {current with settings_open = false} (PresentAccountProfileEffect current.next_effect_id)
   | OpenAppleReminders task ->

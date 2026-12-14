@@ -231,16 +231,28 @@ class AndroidPlatformServices(private val context: Context) {
         if (!file.isFile) return false
         val name = title.trim().replace('/', '-').replace('\\', '-').ifBlank { file.name }
         val filename = if (name.endsWith(".pdf", ignoreCase = true)) name else "$name.pdf"
+        return shareFile(file, filename, "application/pdf", "Share PDF")
+    }
+
+    internal fun shareRuntimeLog(): Boolean {
+        val file = File.createTempFile("logseq-runtime-", ".txt", context.cacheDir)
+        file.writeText(AndroidRuntimeLogs.shared.exportText())
+        val shared = shareFile(file, "logseq-runtime.txt", "text/plain", null)
+        if (!shared) file.delete()
+        return shared
+    }
+
+    private fun shareFile(file: File, filename: String, contentType: String, chooserTitle: String?): Boolean {
         val uri = runCatching {
             FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file, filename)
         }.getOrNull() ?: return false
         val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "application/pdf"
+            type = contentType
             putExtra(Intent.EXTRA_STREAM, uri)
             clipData = ClipData.newUri(context.contentResolver, filename, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        val chooser = Intent.createChooser(intent, "Share PDF").apply {
+        val chooser = Intent.createChooser(intent, chooserTitle).apply {
             putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(context, MainActivity::class.java)))
         }
         return start(chooser)

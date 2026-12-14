@@ -594,6 +594,9 @@ let encode_effect ?(model : Model.logseq_model option) (eff : Model.logseq_effec
     "{\"id\":" ^ string_of_int id
     ^ ",\"kind\":\"copy-runtime-log\",\"text\":"
     ^ Lui_wire.quoted (encode_runtime_log_records records) ^ "}"
+  | ShareRuntimeLogEffect id ->
+    "{\"id\":" ^ string_of_int id
+    ^ ",\"kind\":\"share-runtime-log\",\"text\":\"\"}"
   | ReportErrorEffect (id, message) ->
     "{\"id\":" ^ string_of_int id ^ ",\"kind\":\"report-error\",\"text\":" ^ Lui_wire.quoted message ^ "}"
   | SignInEffect (id, payload) ->

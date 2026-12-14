@@ -115,6 +115,7 @@ public final class LGPlatformEffectHandler: LGEffectExecuting {
     private let persistComposerDraft: @MainActor (String) -> Void
     private let runtimeLog: LogseqRuntimeLog
     private let copyText: @MainActor (String) -> Void
+    private let presentFile: (@MainActor (URL) -> Bool)?
     private let signIn: (@MainActor (String) async throws -> String)?
     private let signOut: @MainActor () async -> Void
     private let pushPreference: (@MainActor (LGDiscussionPushPreferences) async throws -> Void)?
@@ -134,6 +135,7 @@ public final class LGPlatformEffectHandler: LGEffectExecuting {
         persistComposerDraft: @escaping @MainActor (String) -> Void = { _ in },
         runtimeLog: LogseqRuntimeLog,
         copyText: @escaping @MainActor (String) -> Void,
+        presentFile: (@MainActor (URL) -> Bool)? = nil,
         signIn: (@MainActor (String) async throws -> String)? = nil,
         signOut: @escaping @MainActor () async -> Void,
         pushPreference: (@MainActor (LGDiscussionPushPreferences) async throws -> Void)? = nil,
@@ -152,6 +154,7 @@ public final class LGPlatformEffectHandler: LGEffectExecuting {
         self.persistComposerDraft = persistComposerDraft
         self.runtimeLog = runtimeLog
         self.copyText = copyText
+        self.presentFile = presentFile
         self.signIn = signIn
         self.signOut = signOut
         self.pushPreference = pushPreference
@@ -237,6 +240,18 @@ public final class LGPlatformEffectHandler: LGEffectExecuting {
                     message: "",
                     output: .discard
                 )
+            case "share-runtime-log":
+                guard let presentFile else {
+                    return LGEffectResolution(succeeded: false, message: "Log sharing is unavailable", output: .discard)
+                }
+                let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                let file = directory.appendingPathComponent("logseq-runtime.txt")
+                try Data(runtimeLog.exportText().utf8).write(to: file)
+                let succeeded = presentFile(file)
+                if !succeeded { try? FileManager.default.removeItem(at: directory) }
+                return LGEffectResolution(succeeded: succeeded,
+                    message: succeeded ? "" : "Log sharing is unavailable", output: .discard)
             case "sign-in":
                 guard let signIn else {
                     return LGEffectResolution(
@@ -457,7 +472,7 @@ public final class LGCoreEffectExecutor: LGEffectExecuting {
     public func execute(_ effect: LGEffect) async -> LGEffectResolution {
         switch effect.kind {
         case "report-error", "persist-ui-session", "persist-composer-draft", "sign-in", "save-settings", "refresh-runtime-log",
-             "copy-runtime-log", "sign-out", "present-account-profile", "push-preference", "export-graph-database", "open-external-url",
+             "copy-runtime-log", "share-runtime-log", "sign-out", "present-account-profile", "push-preference", "export-graph-database", "open-external-url",
              "present-attachment", "present-journal-calendar", "present-apple-reminders", "present-asset", "present-page-share",
              "sync-now", "sync-pending":
             guard let platformEffect else {

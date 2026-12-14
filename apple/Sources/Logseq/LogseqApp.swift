@@ -339,6 +339,13 @@ public struct LogseqRootView : View {
             },
             runtimeLog: .shared,
             copyText: { text in Self.copyText(text) },
+            presentFile: { url in
+                #if os(iOS)
+                return presentationCoordinator.presentFile(url)
+                #else
+                return false
+                #endif
+            },
             signIn: { request in try await authentication.authenticate(request) },
             signOut: {
                 await syncCoordinator.cancelBackground()
