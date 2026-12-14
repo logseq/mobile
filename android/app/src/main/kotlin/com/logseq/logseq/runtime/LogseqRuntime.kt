@@ -355,7 +355,15 @@ internal class LogseqRuntime(
             if (!graphSyncEligibility.canSync(hasAuthenticatedSession, hasOpenGraph)) BackgroundSyncResult.Skipped
             else {
                 val snapshot = JSONObject(bridge.callCore("""{"apiVersion":1,"method":"snapshot","params":{}}"""))
-                if (snapshot.optBoolean("ok") && snapshot.optJSONObject("result")?.isNull("pendingSyncError") == true)
+                val state = snapshot.optJSONObject("result")
+                val accepted = snapshot.optBoolean("ok")
+                val pendingWriteError = state?.isNull("pendingSyncError") == false
+                Log.i(
+                    AndroidBackgroundSync.logTag,
+                    "Background sync pending writes snapshotOk=$accepted " +
+                        "pendingWrites=${state?.optBoolean("hasPendingSemanticOperations")} pendingWriteError=$pendingWriteError",
+                )
+                if (accepted && state != null && !pendingWriteError)
                     BackgroundSyncResult.Success else BackgroundSyncResult.Retry
             }
         }

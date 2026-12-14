@@ -42,19 +42,27 @@ internal data class WidgetTaskStatusChange(
 }
 
 internal object AndroidBackgroundSync {
+    const val logTag = "BackgroundSync"
     const val jobId = 0x1001
     private const val widgetSyncJobId = 0x1002
 
     fun schedule(context: Context) {
         val scheduler = context.getSystemService(JobScheduler::class.java)
-        if (scheduler.getPendingJob(jobId) != null) return
+        if (scheduler.getPendingJob(jobId) != null) {
+            Log.i(logTag, "Background sync already scheduled trigger=periodic jobId=$jobId")
+            return
+        }
         val job = JobInfo.Builder(jobId, ComponentName(context, AndroidSyncJobService::class.java))
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
             .setPeriodic(15 * 60 * 1000L, 5 * 60 * 1000L)
             .setPersisted(true)
             .setBackoffCriteria(30_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
             .build()
-        if (scheduler.schedule(job) != JobScheduler.RESULT_SUCCESS) Log.w("BackgroundSync", "Could not schedule background sync")
+        if (scheduler.schedule(job) == JobScheduler.RESULT_SUCCESS) {
+            Log.i(logTag, "Background sync scheduled trigger=periodic jobId=$jobId")
+        } else {
+            Log.w(logTag, "Background sync scheduling failed trigger=periodic jobId=$jobId")
+        }
     }
 
     suspend fun updateWidgetTaskStatus(context: Context, change: WidgetTaskStatusChange): Boolean {
@@ -139,57 +147,91 @@ internal object AndroidBackgroundSync {
             .setPersisted(true)
             .setBackoffCriteria(30_000, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
             .build()
-        if (scheduler.schedule(job) != JobScheduler.RESULT_SUCCESS) {
-            Log.w("BackgroundSync", "Could not schedule widget sync")
+        if (scheduler.schedule(job) == JobScheduler.RESULT_SUCCESS) {
+            Log.i(logTag, "Background sync scheduled trigger=widget jobId=$widgetSyncJobId")
+        } else {
+            Log.w(logTag, "Background sync scheduling failed trigger=widget jobId=$widgetSyncJobId")
         }
     }
 
     suspend fun run(context: Context): BackgroundSyncResult = try {
         withTimeout(90_000) {
-            NativeCoreSession.syncActive?.let { return@withTimeout it() }
+            NativeCoreSession.syncActive?.let {
+                Log.i(logTag, "Background sync running mode=active-pending-writes")
+                return@withTimeout it()
+            }
             val owner = Any()
-            if (!NativeCoreSession.gate.tryLock(owner)) return@withTimeout BackgroundSyncResult.Retry
+            if (!NativeCoreSession.gate.tryLock(owner)) {
+                Log.i(logTag, "Background sync retry reason=core-busy")
+                return@withTimeout BackgroundSyncResult.Retry
+            }
+            Log.i(logTag, "Background sync running mode=stored-graph")
             try { withContext(Dispatchers.IO) { syncStoredGraph(context) } }
             finally { NativeCoreSession.gate.unlock(owner) }
         }
     } catch (timeout: TimeoutCancellationException) {
         currentCoroutineContext().ensureActive()
+        Log.w(logTag, "Background sync retry reason=timeout")
         BackgroundSyncResult.Retry
     } catch (cancelled: CancellationException) {
         currentCoroutineContext().ensureActive()
+        Log.i(logTag, "Background sync retry reason=operation-cancelled")
         BackgroundSyncResult.Retry
     } catch (error: Exception) {
-        Log.w("BackgroundSync", "Background sync failed", error)
+        Log.w(logTag, "Background sync failed exception=${error.javaClass.simpleName}")
         BackgroundSyncResult.Retry
     }
 
     private suspend fun syncStoredGraph(context: Context): BackgroundSyncResult {
         val authentication = CognitoAuthProvider(context)
-        if (!authentication.hasStoredSession()) return BackgroundSyncResult.Skipped
+        if (!authentication.hasStoredSession()) {
+            Log.i(logTag, "Background sync skipped reason=no-stored-session")
+            return BackgroundSyncResult.Skipped
+        }
         val storage = AndroidStorageState.fromPlatformMap(AndroidPlatformServices(context).loadStorageState())
-        if (storage.selectedGraphId.isEmpty() || storage.selectedGraphId !in storage.localGraphIds) return BackgroundSyncResult.Skipped
-        val token = authentication.apiToken()?.takeIf { it.isNotBlank() } ?: return BackgroundSyncResult.Skipped
+        if (storage.selectedGraphId.isEmpty() || storage.selectedGraphId !in storage.localGraphIds) {
+            Log.i(logTag, "Background sync skipped reason=no-local-selected-graph")
+            return BackgroundSyncResult.Skipped
+        }
+        val token = authentication.apiToken()?.takeIf { it.isNotBlank() }
+        if (token == null) {
+            Log.i(logTag, "Background sync skipped reason=no-access-token")
+            return BackgroundSyncResult.Skipped
+        }
         AndroidE2EECrypto.initialize(context.applicationContext)
         AndroidHttpTransport.initialize(context.applicationContext)
         val bridge = LogseqNativeBridge()
         val restored = CoreBootstrap(bridge::callCore).restore(CoreStartupState(
             storage.databasePath, storage.graphsDirectory, storage.baseUrl,
             storage.selectedGraphId, storage.localGraphIds, token))
-        if (restored.graphResponse == null) return BackgroundSyncResult.Skipped
+        if (restored.graphResponse == null) {
+            Log.i(logTag, "Background sync skipped reason=graph-locked")
+            return BackgroundSyncResult.Skipped
+        }
         var lastResponse = JSONObject(restored.graphResponse)
+        val cursorBefore = lastResponse.optJSONObject("result")?.opt("appliedServerT") as? Number
         val job = currentCoroutineContext().job
         lateinit var pull: AndroidGraphEventsSync
         val pump = AndroidPendingSyncPump(bridge::callCore, { response ->
             lastResponse = JSONObject(response)
             check(lastResponse.optBoolean("ok")) { "The native core rejected background sync" }
         }, { !job.isActive }, sendWebSocket = { pull.sendPending(it) })
-        fun pendingFailed() = lastResponse.optJSONObject("result")?.let { !it.isNull("pendingSyncError") } == true
         pull = AndroidGraphEventsSync(bridge::callCore, { response ->
             lastResponse = JSONObject(response)
         }, { pump.run() }, { !job.isActive }, stopAfterFirstPull = true)
         val result = pull.runSession(AndroidGraphEventsSync.Connection(storage.selectedGraphId, storage.baseUrl, token))
+        val state = lastResponse.optJSONObject("result")
+        val cursorAfter = state?.opt("appliedServerT") as? Number
+        val pendingFailed = state?.isNull("pendingSyncError") == false
+        val replay = when (result) {
+            AndroidGraphEventsSync.SessionOutcome.Completed -> "completed"
+            AndroidGraphEventsSync.SessionOutcome.SnapshotRequired -> "snapshot-required"
+            is AndroidGraphEventsSync.SessionOutcome.Retry -> "retry-requested"
+            AndroidGraphEventsSync.SessionOutcome.Stopped -> "stopped"
+        }
+        Log.i(logTag, "Background sync replay result=$replay cursorBefore=$cursorBefore cursorAfter=$cursorAfter pendingWriteError=$pendingFailed")
         AndroidWidgetContent.refresh(context, bridge::callCore)
-        return if (result == AndroidGraphEventsSync.SessionOutcome.Completed && !pendingFailed())
+        return if (result == AndroidGraphEventsSync.SessionOutcome.Completed && !pendingFailed)
             BackgroundSyncResult.Success else BackgroundSyncResult.Retry
     }
 }
