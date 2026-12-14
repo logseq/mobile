@@ -3,6 +3,7 @@ package com.logseq.logseq
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.view.KeyEvent as AndroidKeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -17,6 +18,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.text.TextRange
+import androidx.test.platform.app.InstrumentationRegistry
 import com.logseq.logseq.ui.extensions.logseqExtensionRegistry
 import dev.lui.LuiBackend
 import dev.lui.LuiEvent
@@ -59,6 +61,25 @@ class AndroidEditorKeyboardTest {
         return ui.onNodeWithTag("field.outliner.block.keyboard-block").assertIsFocused()
     }
 
+    private fun waitForClipboardWindowFocus(action: String) {
+        try {
+            ui.waitUntil("editor window focus before $action", 5_000) {
+                ui.runOnUiThread { ui.activity.hasWindowFocus() }
+            }
+        } catch (timeout: ComposeTimeoutException) {
+            val focus = runCatching {
+                val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+                val descriptor = automation.executeShellCommand("dumpsys -t 3 window windows")
+                ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use { reader ->
+                    reader.lineSequence().map(String::trim)
+                        .filter { it.startsWith("mCurrentFocus=") || it.startsWith("mFocusedApp=") }
+                        .joinToString(", ")
+                }
+            }.getOrDefault("WindowManager focus snapshot unavailable")
+            throw AssertionError("Editor window lacked focus before $action ($focus)", timeout)
+        }
+    }
+
     @Test fun pasteFromImageClipboardHandsTheEditorAnAsset() {
         val file = File.createTempFile("image-paste", ".png", ui.activity.cacheDir)
         val image = Bitmap.createBitmap(2, 3, Bitmap.Config.ARGB_8888)
@@ -71,13 +92,12 @@ class AndroidEditorKeyboardTest {
                 JSONObject().put("localPath", file.path).put("assetType", "png")
             }
             // Android gates clipboard reads on window focus, separate from Compose focus.
-            val hasWindowFocus = { ui.runOnUiThread { ui.activity.hasWindowFocus() } }
-            ui.waitUntil("editor window focus before copying", 5_000, hasWindowFocus)
+            waitForClipboardWindowFocus("copying")
             ui.runOnIdle {
                 val platform = AndroidPlatformServices(ui.activity)
                 platform.copyImages(listOf(file.path), replacing = platform.clipboardTimestamp())
             }
-            ui.waitUntil("editor window focus before pasting", 5_000, hasWindowFocus)
+            waitForClipboardWindowFocus("pasting")
             editor.performKeyInput {
                 keyDown(Key.CtrlLeft)
                 pressKey(Key.V)
