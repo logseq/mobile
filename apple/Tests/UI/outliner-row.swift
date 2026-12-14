@@ -125,7 +125,12 @@ import UIKit
         compactPayload["depth"] = 0
         compactPayload["hasChildren"] = false
         let leaf = try JSONDecoder().decode(OutlinerRowPayload.self, from: JSONSerialization.data(withJSONObject: compactPayload))
+        let fresh = OutlinerTextRowView()
+        fresh.update(leaf, emit: { _, _, _ in })
+        precondition(!fresh.subviews.contains { $0.accessibilityIdentifier == "button.outliner.collapse.row" },
+                     "A leaf must not build a disclosure button")
         native.update(leaf, emit: { _, _, _ in })
+        precondition(disclosure.isHidden, "A reused leaf must stop intercepting disclosure taps")
         let leafHeight = native.sizeThatFits(CGSize(width: 390, height: CGFloat.greatestFiniteMagnitude)).height
         compactPayload["hasChildren"] = true
         let parent = try JSONDecoder().decode(OutlinerRowPayload.self, from: JSONSerialization.data(withJSONObject: compactPayload))
@@ -143,6 +148,21 @@ import UIKit
         let compactEdge = disclosure.convert(CGPoint(x: 2, y: 42), to: native)
         precondition(native.hitTest(compactEdge, with: nil) === disclosure,
                      "A compact parent must retain the full disclosure touch target")
+        compactPayload["trailingInset"] = 12
+        compactPayload["collapsed"] = true
+        compactPayload["uuid"] = "other"
+        let nested = try JSONDecoder().decode(OutlinerRowPayload.self, from: JSONSerialization.data(withJSONObject: compactPayload))
+        var tapped = false
+        native.update(nested, emit: { action, _, _ in tapped = action == "collapse" })
+        native.layoutIfNeeded()
+        let nestedArrow = arrow.convert(arrow.bounds, to: native)
+        precondition(abs(native.bounds.maxX - nestedArrow.maxX - 12 - OutlinerLayoutMetrics.disclosureGlyphInset) <= 1,
+                     "The extra gutter extends the hit target past the arrow")
+        precondition(native.hitTest(CGPoint(x: native.bounds.maxX - 1, y: nestedArrow.midY), with: nil) === disclosure)
+        precondition(disclosure.accessibilityIdentifier == "button.outliner.collapse.other")
+        precondition(disclosure.accessibilityLabel == nested.collapseAccessibilityLabel)
+        disclosure.sendActions(for: .touchUpInside)
+        precondition(tapped, "Reused disclosure must invoke the current row's action")
         print("PASS: visible bullets, all task glyphs, continuous ancestor guides, compact tags, and row reuse")
     }
 }

@@ -81,6 +81,16 @@ struct OutlinerTextRow: UIViewRepresentable {
     }
 }
 
+private final class OutlinerDisclosureButton: UIButton {
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let imageView else { return }
+        // The gutter extends the tap target to the right without moving the glyph.
+        imageView.frame.origin.x = OutlinerLayoutMetrics.disclosureHitSize
+            - OutlinerLayoutMetrics.disclosureGlyphInset - imageView.bounds.width
+    }
+}
+
 @MainActor final class OutlinerTextRowView: UIView {
     // URL activation is handled here; UILabel's standard link attribute forces system blue.
     private static let linkAttribute = NSAttributedString.Key("LogseqURL")
@@ -90,7 +100,7 @@ struct OutlinerTextRow: UIViewRepresentable {
     private var numberLabel: UILabel?
     private let priority = UIButton(type: .custom)
     private let status = UIButton(type: .custom)
-    private let disclosure = UIButton(type: .custom)
+    private var disclosure: OutlinerDisclosureButton?
     private let failure = UILabel()
     private var tags: [UIButton] = []
     private var row: OutlinerRowPayload?
@@ -120,11 +130,9 @@ struct OutlinerTextRow: UIViewRepresentable {
         status.showsMenuAsPrimaryAction = true
         status.preferredMenuElementOrder = .fixed
         status.accessibilityIdentifier = "button.block-task-status"
-        disclosure.contentHorizontalAlignment = .right
-        disclosure.addTarget(self, action: #selector(collapse), for: .touchUpInside)
         failure.text = String(localized: "Sync failed")
         failure.textColor = .systemRed
-        for child in [guides, title, bullet, status, priority, disclosure, failure] { addSubview(child) }
+        for child in [guides, title, bullet, status, priority, failure] { addSubview(child) }
         layer.cornerRadius = 10
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: OutlinerTextRowView, _: UITraitCollection) in
             view.updateFonts()
@@ -255,19 +263,16 @@ struct OutlinerTextRow: UIViewRepresentable {
                 })
             }])
         }
-        disclosure.isHidden = !row.hasChildren
-        let glyphInset = OutlinerLayoutMetrics.disclosureGlyphInset + row.disclosureGutter
-        if disclosure.configuration?.contentInsets.trailing != glyphInset {
-            var configuration = UIButton.Configuration.plain()
-            configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 0, trailing: glyphInset)
-            configuration.baseForegroundColor = .secondaryLabel
-            disclosure.configuration = configuration
+        if row.hasChildren {
+            let button = disclosure ?? makeDisclosure()
+            button.isHidden = false
+            button.setImage(UIImage(systemName: row.collapsed ? "arrowtriangle.right.fill" : "arrowtriangle.down.fill",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 10)), for: .normal)
+            button.accessibilityIdentifier = "button.outliner.collapse." + row.uuid
+            button.accessibilityLabel = row.collapseAccessibilityLabel
+        } else {
+            disclosure?.isHidden = true
         }
-        disclosure.setImage(UIImage(systemName: row.collapsed ? "arrowtriangle.right.fill" : "arrowtriangle.down.fill",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 10)), for: .normal)
-        disclosure.tintColor = .secondaryLabel
-        disclosure.accessibilityIdentifier = "button.outliner.collapse." + row.uuid
-        disclosure.accessibilityLabel = row.collapseAccessibilityLabel
         failure.isHidden = !row.syncFailed
         failure.accessibilityIdentifier = "outliner.sync-failed." + row.uuid
         while tags.count > row.tags.count { tags.removeLast().removeFromSuperview() }
@@ -292,6 +297,15 @@ struct OutlinerTextRow: UIViewRepresentable {
         }
         invalidateIntrinsicContentSize()
         setNeedsLayout()
+    }
+
+    private func makeDisclosure() -> OutlinerDisclosureButton {
+        let button = OutlinerDisclosureButton(type: .custom)
+        button.tintColor = .secondaryLabel
+        button.addTarget(self, action: #selector(collapse), for: .touchUpInside)
+        addSubview(button)
+        disclosure = button
+        return button
     }
 
     private func updateFonts() {
@@ -345,7 +359,7 @@ struct OutlinerTextRow: UIViewRepresentable {
             priority.frame = CGRect(x: inset + iconLeading + statusWidth, y: padding, width: 20, height: 24)
             title.frame = CGRect(x: leading, y: padding, width: bodyWidth, height: titleHeight)
             let disclosureTop = padding + (OutlinerLayoutMetrics.titleLineHeight - disclosureSize) / 2
-            disclosure.frame = CGRect(x: width - trailing, y: disclosureTop, width: trailing, height: disclosureSize)
+            disclosure?.frame = CGRect(x: width - trailing, y: disclosureTop, width: trailing, height: disclosureSize)
         }
         if !tags.isEmpty {
             height += 2
@@ -370,8 +384,9 @@ struct OutlinerTextRow: UIViewRepresentable {
         return height + padding
     }
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        super.point(inside: point, with: event)
-            || (!disclosure.isHidden && disclosure.frame.contains(point))
+        if super.point(inside: point, with: event) { return true }
+        guard let disclosure, !disclosure.isHidden else { return false }
+        return disclosure.frame.contains(point)
     }
     override func sizeThatFits(_ size: CGSize) -> CGSize { CGSize(width: size.width, height: layout(width: size.width, apply: false)) }
     override var intrinsicContentSize: CGSize {
