@@ -1007,7 +1007,9 @@ let numbered_list_shortcut_and_live_renumbering () = R.with_runtime (fun session
   let grandchild = editing grandchild_split in
   tap grandchild;
   let grandchild_indent = event session "toolbar" ["action", `String "indent"] in
-  assert_marker grandchild_indent grandchild (`String "I."))
+  assert_marker grandchild_indent grandchild (`String "I.");
+  let second_roman = press grandchild "First roman" 11 in
+  assert_marker second_roman (editing second_roman) (`String "II."))
 
 let numbered_split_normalizes_new_hashtags () =
   R.with_runtime ~normalize_titles:true (fun session runtime _ ->
