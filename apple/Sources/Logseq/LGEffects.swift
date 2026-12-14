@@ -114,7 +114,6 @@ public final class LGPlatformEffectHandler: LGEffectExecuting {
     private let saveSettings: @MainActor (LGSettingsPayload) async throws -> Void
     private let persistComposerDraft: @MainActor (String) -> Void
     private let runtimeLog: LogseqRuntimeLog
-    private let copyText: @MainActor (String) -> Void
     private let presentFile: (@MainActor (URL) -> Bool)?
     private let signIn: (@MainActor (String) async throws -> String)?
     private let signOut: @MainActor () async -> Void
@@ -134,7 +133,6 @@ public final class LGPlatformEffectHandler: LGEffectExecuting {
         saveSettings: @escaping @MainActor (LGSettingsPayload) async throws -> Void,
         persistComposerDraft: @escaping @MainActor (String) -> Void = { _ in },
         runtimeLog: LogseqRuntimeLog,
-        copyText: @escaping @MainActor (String) -> Void,
         presentFile: (@MainActor (URL) -> Bool)? = nil,
         signIn: (@MainActor (String) async throws -> String)? = nil,
         signOut: @escaping @MainActor () async -> Void,
@@ -153,7 +151,6 @@ public final class LGPlatformEffectHandler: LGEffectExecuting {
         self.saveSettings = saveSettings
         self.persistComposerDraft = persistComposerDraft
         self.runtimeLog = runtimeLog
-        self.copyText = copyText
         self.presentFile = presentFile
         self.signIn = signIn
         self.signOut = signOut
@@ -226,19 +223,6 @@ public final class LGPlatformEffectHandler: LGEffectExecuting {
                     succeeded: true,
                     message: payload,
                     output: .hostUpdate("runtime-log")
-                )
-            case "copy-runtime-log":
-                let records = try JSONDecoder().decode(
-                    [LGRuntimeLogPayload].self,
-                    from: Data(effect.text.utf8)
-                )
-                copyText(records.map { record in
-                    "\(record.timestamp) \(record.level) \(record.source) \(record.message)"
-                }.joined(separator: "\n"))
-                return LGEffectResolution(
-                    succeeded: true,
-                    message: "",
-                    output: .discard
                 )
             case "share-runtime-log":
                 guard let presentFile else {
@@ -472,7 +456,7 @@ public final class LGCoreEffectExecutor: LGEffectExecuting {
     public func execute(_ effect: LGEffect) async -> LGEffectResolution {
         switch effect.kind {
         case "report-error", "persist-ui-session", "persist-composer-draft", "sign-in", "save-settings", "refresh-runtime-log",
-             "copy-runtime-log", "share-runtime-log", "sign-out", "present-account-profile", "push-preference", "export-graph-database", "open-external-url",
+             "share-runtime-log", "sign-out", "present-account-profile", "push-preference", "export-graph-database", "open-external-url",
              "present-attachment", "present-journal-calendar", "present-apple-reminders", "present-asset", "present-page-share",
              "sync-now", "sync-pending":
             guard let platformEffect else {

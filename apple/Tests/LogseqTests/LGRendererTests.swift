@@ -519,7 +519,7 @@ struct LGRendererTests {
             LGEffect(id: 31, kind: "sign-in", text: ""),
             LGEffect(id: 32, kind: "save-settings", text: "{}"),
             LGEffect(id: 33, kind: "refresh-runtime-log", text: "ui", value: 3),
-            LGEffect(id: 34, kind: "copy-runtime-log", text: "[]"),
+            LGEffect(id: 34, kind: "share-runtime-log", text: ""),
             LGEffect(id: 35, kind: "sign-out", text: ""),
             LGEffect(id: 36, kind: "open-graph", text: "graph-a"),
             LGEffect(id: 37, kind: "unlock-graph", text: "secret"),
@@ -547,7 +547,6 @@ struct LGRendererTests {
         let handler = LGPlatformEffectHandler(
             saveSettings: { _ in },
             runtimeLog: LogseqRuntimeLog(capacity: 1),
-            copyText: { _ in },
             signIn: { _ in
                 signInCount += 1
                 return "{\"signedIn\":true}"
@@ -560,7 +559,6 @@ struct LGRendererTests {
         let failingHandler = LGPlatformEffectHandler(
             saveSettings: { _ in },
             runtimeLog: LogseqRuntimeLog(capacity: 1),
-            copyText: { _ in },
             signIn: { _ in throw URLError(.notConnectedToInternet) },
             signOut: {}
         )
@@ -581,7 +579,6 @@ struct LGRendererTests {
         let handler = LGPlatformEffectHandler(
             saveSettings: { _ in },
             runtimeLog: LogseqRuntimeLog(capacity: 1),
-            copyText: { _ in },
             signOut: {},
             presentAttachment: { kind in
                 selectedKind = kind
@@ -603,7 +600,6 @@ struct LGRendererTests {
         let handler = LGPlatformEffectHandler(
             saveSettings: { _ in },
             runtimeLog: LogseqRuntimeLog(capacity: 1),
-            copyText: { _ in },
             signOut: {},
             presentAsset: { asset in
                 presented = asset
@@ -635,7 +631,6 @@ struct LGRendererTests {
         let handler = LGPlatformEffectHandler(
             saveSettings: { _ in },
             runtimeLog: LogseqRuntimeLog(capacity: 1),
-            copyText: { _ in },
             signOut: {},
             presentPageShare: { payload in
                 presented = payload
@@ -664,7 +659,6 @@ struct LGRendererTests {
         let handler = LGPlatformEffectHandler(
             saveSettings: { _ in },
             runtimeLog: LogseqRuntimeLog(capacity: 1),
-            copyText: { _ in },
             signOut: {},
             exportGraphDatabase: {
                 presented = true
@@ -689,7 +683,6 @@ struct LGRendererTests {
         let handler = LGPlatformEffectHandler(
             saveSettings: { _ in },
             runtimeLog: LogseqRuntimeLog(capacity: 1),
-            copyText: { _ in },
             signOut: {},
             openExternalURL: { url in
                 openedURL = url
@@ -714,7 +707,6 @@ struct LGRendererTests {
         let handler = LGPlatformEffectHandler(
             saveSettings: { _ in },
             runtimeLog: LogseqRuntimeLog(capacity: 1),
-            copyText: { _ in },
             signOut: {},
             openExternalURL: { _ in
                 presentationCount += 1
@@ -739,7 +731,6 @@ struct LGRendererTests {
         let handler = LGPlatformEffectHandler(
             saveSettings: { _ in },
             runtimeLog: LogseqRuntimeLog(capacity: 1),
-            copyText: { _ in },
             signOut: {},
             syncNow: { syncCount += 1 }
         )
@@ -782,7 +773,7 @@ struct LGRendererTests {
         var reconnects = 0
         let handler = LGPlatformEffectHandler(
             saveSettings: { _ in }, runtimeLog: LogseqRuntimeLog(capacity: 1),
-            copyText: { _ in }, signOut: {},
+            signOut: {},
             syncPending: { uploads += 1 }, syncNow: { reconnects += 1 }
         )
         for _ in 0..<10 {
@@ -794,7 +785,7 @@ struct LGRendererTests {
         #expect(uploads == 10 && reconnects == 1)
         let unavailable = LGPlatformEffectHandler(
             saveSettings: { _ in }, runtimeLog: LogseqRuntimeLog(capacity: 1),
-            copyText: { _ in }, signOut: {}, syncNow: { reconnects += 1 }
+            signOut: {}, syncNow: { reconnects += 1 }
         )
         let result = await unavailable.execute(LGEffect(id: 3, kind: "sync-pending", text: ""))
         #expect(!result.succeeded && reconnects == 1)
@@ -807,7 +798,6 @@ struct LGRendererTests {
             saveSettings: { _ in },
             persistComposerDraft: { persistedDrafts.append($0) },
             runtimeLog: LogseqRuntimeLog(capacity: 1),
-            copyText: { _ in },
             signOut: {}
         )
 
@@ -827,7 +817,7 @@ struct LGRendererTests {
     @Test("platform settings handler preserves persisted values and multiline logs")
     func platformSettingsHandlerPreservesValuesAndLogs() async throws {
         var saved: LGSettingsPayload?
-        var copied = ""
+        var exportedFile: URL?
         var signedOut = false
         let log = LogseqRuntimeLog(capacity: 10)
         log.append(
@@ -840,7 +830,10 @@ struct LGRendererTests {
         let handler = LGPlatformEffectHandler(
             saveSettings: { saved = $0 },
             runtimeLog: log,
-            copyText: { copied = $0 },
+            presentFile: { file in
+                exportedFile = file
+                return true
+            },
             signOut: { signedOut = true }
         )
 
@@ -859,11 +852,10 @@ struct LGRendererTests {
             let records: [LGRuntimeLogPayload]
         }
         let records = try JSONDecoder().decode(LogSnapshot.self, from: Data(refresh.message.utf8)).records
-        let copy = await handler.execute(LGEffect(
-            id: 42,
-            kind: "copy-runtime-log",
-            text: String(decoding: try JSONEncoder().encode(records), as: UTF8.self)
-        ))
+        let share = await handler.execute(LGEffect(id: 42, kind: "share-runtime-log", text: ""))
+        let file = try #require(exportedFile)
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let exportedText = try String(contentsOf: file, encoding: .utf8)
         let signOut = await handler.execute(
             LGEffect(id: 43, kind: "sign-out", text: "")
         )
@@ -875,8 +867,10 @@ struct LGRendererTests {
         #expect(refresh.output == LGEffectOutput.hostUpdate("runtime-log"))
         #expect(records.map(\.message) == ["第一行\nsecond line"])
         #expect(records.first?.timestamp != "1000")
-        #expect(copied.contains("第一行\nsecond line"))
-        #expect(copy.succeeded)
+        #expect(file.lastPathComponent == "logseq-runtime.txt")
+        #expect(exportedText.contains("ERROR ui 第一行\nsecond line"))
+        #expect(exportedText.contains("INFO core core"))
+        #expect(share.succeeded)
         #expect(signedOut)
         #expect(signOut.succeeded)
     }
@@ -887,7 +881,6 @@ struct LGRendererTests {
         let handler = LGPlatformEffectHandler(
             saveSettings: { _ in },
             runtimeLog: LogseqRuntimeLog(capacity: 1),
-            copyText: { _ in },
             signOut: {},
             graphEffect: { effect in
                 graphKinds.append(effect.kind)

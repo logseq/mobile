@@ -8,7 +8,7 @@ import LogseqModel
     @MainActor static func main() async throws {
         let snapshot = #"{"apiVersion":1,"ok":true,"result":{"revision":1,"blocks":[],"graphName":"Work","selectedGraphId":"work","outlinerRows":[],"outlinerState":{"selectedBlockIds":[]}}}"#
         let platform = LGPlatformEffectHandler(saveSettings: { _ in },
-            runtimeLog: LogseqRuntimeLog(capacity: 1), copyText: { _ in }, signOut: {})
+            runtimeLog: LogseqRuntimeLog(capacity: 1), signOut: {})
         let executor = LGCoreEffectExecutor(callCore: { _ in snapshot },
             platformEffect: { await platform.execute($0) })
         let runtime = LGRuntime(native: LGCoreNativeCaller(), effectExecutor: executor)

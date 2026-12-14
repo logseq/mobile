@@ -332,17 +332,6 @@ let encode_settings (settings : Model.settings_projection) =
   ^ ",\"sidebarTabs\":" ^ encode_string_vector settings.sidebar_tabs
   ^ ",\"baseURL\":" ^ Lui_wire.quoted settings.base_url ^ "}"
 
-let encode_runtime_log_record (record : Model.runtime_log_record) =
-  "{\"id\":" ^ Lui_wire.quoted record.id ^ ",\"level\":"
-  ^ Lui_wire.quoted record.level ^ ",\"source\":"
-  ^ Lui_wire.quoted record.source ^ ",\"timestamp\":"
-  ^ Lui_wire.quoted record.timestamp ^ ",\"message\":"
-  ^ Lui_wire.quoted record.message ^ "}"
-
-let encode_runtime_log_records records =
-  "[" ^ String.concat "," (List.map encode_runtime_log_record records)
-  ^ "]"
-
 let encode_effect ?(model : Model.logseq_model option) (eff : Model.logseq_effect) =
   match eff with
   | SendAssetEffect (id, asset, _, _) ->
@@ -590,10 +579,6 @@ let encode_effect ?(model : Model.logseq_model option) (eff : Model.logseq_effec
     ^ string_of_int
         ((if errors_only then 1 else 0) + if newest_first then 2 else 0)
     ^ "}"
-  | CopyRuntimeLogEffect (id, records) ->
-    "{\"id\":" ^ string_of_int id
-    ^ ",\"kind\":\"copy-runtime-log\",\"text\":"
-    ^ Lui_wire.quoted (encode_runtime_log_records records) ^ "}"
   | ShareRuntimeLogEffect id ->
     "{\"id\":" ^ string_of_int id
     ^ ",\"kind\":\"share-runtime-log\",\"text\":\"\"}"

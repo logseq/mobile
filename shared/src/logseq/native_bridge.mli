@@ -35,10 +35,6 @@ val encode_asset_presentation : string -> string -> string -> string
 
 val encode_settings : Model.settings_projection -> string
 
-val encode_runtime_log_record : Model.runtime_log_record -> string
-
-val encode_runtime_log_records : Model.runtime_log_record list -> string
-
 val encode_effect : ?model:Model.logseq_model -> Model.logseq_effect -> string
 
 val encode_effect_dispatch : ?model:Model.logseq_model -> Model.logseq_effect -> string -> string

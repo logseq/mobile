@@ -13,7 +13,7 @@ import LogseqModel
         }
         let handler = LGPlatformEffectHandler(
             saveSettings: { _ in }, runtimeLog: LogseqRuntimeLog(capacity: 1),
-            copyText: { _ in }, signOut: {},
+            signOut: {},
             syncPending: { pendingRequests += 1 },
             syncNow: { Task { await coordinator.kickForeground() } }
         )

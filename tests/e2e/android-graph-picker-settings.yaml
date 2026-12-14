@@ -33,7 +33,7 @@ appId: com.logseq.logseq
       id: "screen.runtime-log"
     timeout: 5000
 - assertVisible:
-    id: "button.log-copy"
+    id: "button.log-share"
 - tapOn: "Done"
 - assertVisible:
     id: "screen.settings"
