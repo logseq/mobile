@@ -1503,6 +1503,23 @@ struct TestData : Codable, Hashable {
 }
 
 @Suite(.serialized) struct LogseqRuntimeLogTests {
+    @Test func backgroundSyncHistorySurvivesEvictionAndRestart() {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("background-sync.json")
+        let log = LogseqRuntimeLog(capacity: 1, backgroundSyncURL: url)
+        let anHourAgo = Int(Date().timeIntervalSince1970 * 1000) - 3_600_000
+        log.append(level: .info, source: .core, message: "Background sync started",
+                   timestampMilliseconds: anHourAgo, persistForBackgroundSync: true)
+        log.append(level: .info, source: .ui, message: "Opened graph")
+        log.append(level: .info, source: .ui, message: "Opened settings")
+
+        #expect(log.records().map(\.message) == ["Background sync started", "Opened settings"])
+        let reopened = LogseqRuntimeLog(capacity: 1, backgroundSyncURL: url)
+        #expect(reopened.records().map(\.message) == ["Background sync started"])
+        #expect(reopened.records().first?.timestampMilliseconds == anHourAgo)
+    }
+
     @Test func boundsFiltersAndOrdersRuntimeRecords() {
         let log = LogseqRuntimeLog(capacity: 2)
         log.append(level: .info, source: .ui, message: "first", timestampMilliseconds: 1)
