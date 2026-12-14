@@ -114,7 +114,7 @@ public final class LGPlatformEffectHandler: LGEffectExecuting {
     private let saveSettings: @MainActor (LGSettingsPayload) async throws -> Void
     private let persistComposerDraft: @MainActor (String) -> Void
     private let runtimeLog: LogseqRuntimeLog
-    private let presentFile: (@MainActor (URL) -> Bool)?
+    private let presentFile: (@MainActor (URL, @escaping () -> Void) -> Bool)?
     private let signIn: (@MainActor (String) async throws -> String)?
     private let signOut: @MainActor () async -> Void
     private let pushPreference: (@MainActor (LGDiscussionPushPreferences) async throws -> Void)?
@@ -133,7 +133,7 @@ public final class LGPlatformEffectHandler: LGEffectExecuting {
         saveSettings: @escaping @MainActor (LGSettingsPayload) async throws -> Void,
         persistComposerDraft: @escaping @MainActor (String) -> Void = { _ in },
         runtimeLog: LogseqRuntimeLog,
-        presentFile: (@MainActor (URL) -> Bool)? = nil,
+        presentFile: (@MainActor (URL, @escaping () -> Void) -> Bool)? = nil,
         signIn: (@MainActor (String) async throws -> String)? = nil,
         signOut: @escaping @MainActor () async -> Void,
         pushPreference: (@MainActor (LGDiscussionPushPreferences) async throws -> Void)? = nil,
@@ -229,13 +229,15 @@ public final class LGPlatformEffectHandler: LGEffectExecuting {
                     return LGEffectResolution(succeeded: false, message: "Log sharing is unavailable", output: .discard)
                 }
                 let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+                let removeExport: () -> Void = { try? FileManager.default.removeItem(at: directory) }
+                var presented = false
+                defer { if !presented { removeExport() } }
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 let file = directory.appendingPathComponent("logseq-runtime.txt")
                 try Data(runtimeLog.exportText().utf8).write(to: file)
-                let succeeded = presentFile(file)
-                if !succeeded { try? FileManager.default.removeItem(at: directory) }
-                return LGEffectResolution(succeeded: succeeded,
-                    message: succeeded ? "" : "Log sharing is unavailable", output: .discard)
+                presented = presentFile(file, removeExport)
+                return LGEffectResolution(succeeded: presented,
+                    message: presented ? "" : "Log sharing is unavailable", output: .discard)
             case "sign-in":
                 guard let signIn else {
                     return LGEffectResolution(

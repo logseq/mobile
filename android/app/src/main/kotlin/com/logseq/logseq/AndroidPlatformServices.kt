@@ -21,6 +21,7 @@ import com.logseq.logseq.resolveAndroidFile
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 internal const val DEFAULT_BASE_URL = "https://api.logseq.io"
 
@@ -235,11 +236,24 @@ class AndroidPlatformServices(private val context: Context) {
     }
 
     internal fun shareRuntimeLog(): Boolean {
-        val file = File.createTempFile("logseq-runtime-", ".txt", context.cacheDir)
-        file.writeText(AndroidRuntimeLogs.shared.exportText())
-        val shared = shareFile(file, "logseq-runtime.txt", "text/plain", null)
-        if (!shared) file.delete()
-        return shared
+        val cache = context.cacheDir
+        val prefix = "logseq-runtime-"
+        // The chooser does not report when a recipient has read the file.
+        val cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1)
+        cache.listFiles { file ->
+            file.isFile && file.name.startsWith(prefix) && file.extension == "txt" &&
+                file.lastModified() < cutoff
+        }?.forEach { it.delete() }
+
+        val file = File.createTempFile(prefix, ".txt", cache)
+        var presented = false
+        try {
+            file.writeText(AndroidRuntimeLogs.shared.exportText())
+            presented = shareFile(file, "logseq-runtime.txt", "text/plain", null)
+            return presented
+        } finally {
+            if (!presented) file.delete()
+        }
     }
 
     private fun shareFile(file: File, filename: String, contentType: String, chooserTitle: String?): Boolean {
