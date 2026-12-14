@@ -142,6 +142,7 @@ enum LGIconPolicy {
             "toolbar-move-down": .systemName("arrow.down"),
             "toolbar-move-up": .systemName("arrow.up"),
             "toolbar-outdent": .assetName("toolbar_outdent"),
+            "toolbar-page-reference": .assetName("toolbar_page_reference"),
             "toolbar-tag": .assetName("toolbar_tag"),
             "toolbar-task": .assetName("task_done"),
             "toolbar-unselect": .systemName("xmark"),

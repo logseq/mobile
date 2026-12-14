@@ -10947,6 +10947,7 @@ let outliner_editor_toolbar_and_autocomplete_use_core_owned_state () =
       (1, "app:calendar");
       (2, "app:deadline");
       (3, "app:toolbar-tag");
+      (4, "app:toolbar-page-reference");
       (5, "app:toolbar-outdent");
       (6, "app:toolbar-indent");
       (7, "app:toolbar-move-up");
@@ -10959,18 +10960,7 @@ let outliner_editor_toolbar_and_autocomplete_use_core_owned_state () =
     (descendant_with_identifier renderer editor_toolbar
        "button.outliner.editor.attachment")
     (-1);
-  let page_reference_button = List.nth editor_buttons 4 in
   let hide_keyboard_button = List.nth editor_buttons 12 in
-  check_eq ~msg:"page reference retains main's compact symbolic label"
-    (property_string renderer page_reference_button Lui_protocol.TextValue)
-    "[[]]";
-  check_eq ~msg:"page reference does not replace its main-branch symbol"
-    (property_string renderer page_reference_button
-       Lui_protocol.InlineIconName)
-    "<missing>";
-  check_eq ~msg:"page reference retains main's toolbar item width"
-    (property_int renderer page_reference_button Lui_protocol.WidthValue)
-    38;
   check_eq ~msg:"hide keyboard stays pinned as the trailing editor action"
     (property_string renderer hide_keyboard_button
        Lui_protocol.InlineIconName)
