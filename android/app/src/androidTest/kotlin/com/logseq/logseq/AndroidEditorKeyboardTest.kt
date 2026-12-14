@@ -70,10 +70,14 @@ class AndroidEditorKeyboardTest {
                 assertArrayEquals(file.readBytes(), bytes)
                 JSONObject().put("localPath", file.path).put("assetType", "png")
             }
+            // Android gates clipboard reads on window focus, separate from Compose focus.
+            val hasWindowFocus = { ui.runOnUiThread { ui.activity.hasWindowFocus() } }
+            ui.waitUntil("editor window focus before copying", 5_000, hasWindowFocus)
             ui.runOnIdle {
                 val platform = AndroidPlatformServices(ui.activity)
                 platform.copyImages(listOf(file.path), replacing = platform.clipboardTimestamp())
             }
+            ui.waitUntil("editor window focus before pasting", 5_000, hasWindowFocus)
             editor.performKeyInput {
                 keyDown(Key.CtrlLeft)
                 pressKey(Key.V)

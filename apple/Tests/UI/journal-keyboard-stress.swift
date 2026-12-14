@@ -354,7 +354,10 @@ private struct StressBlock {
         let untested = BlockKind.allCases.filter { $0 != .image && covered[$0, default: 0] == 0 }
         if !untested.isEmpty { failures.append("Untested editable block kinds: \(untested)") }
         for issue in failures { print("STRESS FAIL \(issue)") }
-        if !failures.isEmpty { throw failure("\(failures.count) issues across \(attempts) attempted interactions") }
+        if !failures.isEmpty {
+            let details = failures.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: " | ")
+            throw failure("\(failures.count) issues across \(attempts) attempted interactions: \(details)")
+        }
         print("PASS: mixed long journals preserve caret visibility and block position")
     }
 
