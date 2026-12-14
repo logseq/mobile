@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- AndroidX PdfViewer resolves its API 31+ selection handles through
+         colorPrimaryFixedDim, which this native theme does not provide. -->
+    <color name="selection_handle_color">@color/widget_primary</color>
+</resources>
