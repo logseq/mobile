@@ -964,6 +964,7 @@ private final class FocusRetainingTextView: OutlinerLayoutTextView {
     var anchorID: String?
     private var focusPending = false
     private var caretRevealScheduled = false
+    private var scrollSafeAreaObservation: NSKeyValueObservation?
     private var isDismissingKeyboard = false
     private var previousCaretLayout: CGRect?
     private var previousEditorSize: CGSize?
@@ -1118,6 +1119,7 @@ private final class FocusRetainingTextView: OutlinerLayoutTextView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if window == nil { scrollSafeAreaObservation = nil }
         OutlinerEditorViewport.editors.add(self)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
@@ -1139,6 +1141,13 @@ private final class FocusRetainingTextView: OutlinerLayoutTextView {
         LGInteractionDiagnostics.event("editor.becomeFirstResponder", "view=\(ObjectIdentifier(self)) result=\(result) attached=\(window != nil)")
         if result {
             isDismissingKeyboard = false
+            if scrollSafeAreaObservation == nil {
+                // SwiftUI can update the scroll view's safe area after the keyboard notification.
+                scrollSafeAreaObservation = outlinerScrollView?.observe(\.safeAreaInsets, options: [.old, .new]) { [weak self] _, change in
+                    guard change.oldValue != change.newValue else { return }
+                    MainActor.assumeIsolated { self?.revealCaretAfterLayout() }
+                }
+            }
             revealCaretAfterLayout()
         }
         return result
@@ -1157,6 +1166,7 @@ private final class FocusRetainingTextView: OutlinerLayoutTextView {
 
     override func resignFirstResponder() -> Bool {
         let result = super.resignFirstResponder()
+        if result { scrollSafeAreaObservation = nil }
         LGInteractionDiagnostics.event("editor.resignFirstResponder", "view=\(ObjectIdentifier(self)) result=\(result) attached=\(window != nil)")
         return result
     }

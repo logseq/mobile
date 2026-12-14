@@ -201,6 +201,7 @@ jobs:
           runner=apple/Tests/UI/run-simulator-runtime-check.py
           python3 "$runner" apple/Tests/UI/journal-task-insertion.swift JournalTaskInsertionCheck
           python3 "$runner" apple/Tests/UI/journal-keyboard-layout.swift JournalKeyboardCheck
+          SIMCTL_CHILD_LOGSEQ_TEST_LATE_JOURNAL_VIEWPORT=1 python3 "$runner" apple/Tests/UI/journal-keyboard-layout.swift JournalKeyboardCheck
           python3 "$runner" apple/Tests/UI/journal-keyboard-stress.swift JournalKeyboardStressCheck
       - name: Upload journal keyboard diagnostics
         if: ${{ failure() && steps.journal-keyboard.outcome == 'failure' }}
