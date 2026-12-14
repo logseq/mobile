@@ -96,7 +96,7 @@ import OSLog
             $0.state == .linked || $0.state == .deleting || $0.state == .exporting
         }
         if !links.isEmpty {
-            let items = try await fetch(list)
+            let items = try await Self.fetch(list, from: store)
             for link in links where link.state != .exporting {
                 let matches = items.filter { item in
                     (link.identifier != nil && item.calendarItemIdentifier == link.identifier)
@@ -186,7 +186,7 @@ import OSLog
             status = .paused(.list)
             return
         }
-        let items = try await fetch(list)
+        let items = try await Self.fetch(list, from: store)
         guard scope?.graphID == graph.graphID else { return }
         listName = list.title
         status = .active
@@ -665,17 +665,18 @@ import OSLog
         return true
     }
 
-    private func fetch(_ list: EKCalendar) async throws -> [EKReminder] {
+    static func fetch(_ list: EKCalendar, from store: EKEventStore) async throws -> [EKReminder] {
         let predicate = store.predicateForReminders(in: [list])
-        let ids: [String] = try await withCheckedThrowingContinuation { continuation in
-            _ = store.fetchReminders(matching: predicate) { items in
+        let reminders: [EKReminder] = try await withCheckedThrowingContinuation { continuation in
+            _ = store.fetchReminders(matching: predicate) { @Sendable items in
                 guard let items else { continuation.resume(throwing: Graph.Unavailable()); return }
-                continuation.resume(returning: items.map(\.calendarItemIdentifier))
+                // EventKit reminders are non-Sendable. Only the main actor accesses them after this one-way handoff.
+                nonisolated(unsafe) let batch = items
+                continuation.resume(returning: batch)
             }
         }
-        let reminders = ids.compactMap { store.calendarItem(withIdentifier: $0) as? EKReminder }
-        guard reminders.count == ids.count,
-              reminders.allSatisfy({ $0.calendar.calendarIdentifier == list.calendarIdentifier }) else {
+        let listID = list.calendarIdentifier
+        guard reminders.allSatisfy({ $0.calendar?.calendarIdentifier == listID }) else {
             throw Graph.Unavailable()
         }
         return reminders
