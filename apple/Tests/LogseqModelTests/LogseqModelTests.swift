@@ -1520,6 +1520,23 @@ struct TestData : Codable, Hashable {
         #expect(reopened.records().first?.timestampMilliseconds == anHourAgo)
     }
 
+    @Test func backgroundSyncHistoryTrimsByFileSize() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("background-sync.jsonl")
+        let log = LogseqRuntimeLog(backgroundSyncURL: url)
+        let payload = String(repeating: "日", count: 90_000)
+        for number in 1...4 {
+            log.append(level: .info, source: .core, message: "\(number) \(payload)",
+                       persistForBackgroundSync: true)
+        }
+
+        let data = try Data(contentsOf: url)
+        #expect(data.count <= 1_048_576)
+        let reopened = LogseqRuntimeLog(backgroundSyncURL: url)
+        #expect(reopened.records().map(\.message) == ["3 \(payload)", "4 \(payload)"])
+    }
+
     @Test func boundsFiltersAndOrdersRuntimeRecords() {
         let log = LogseqRuntimeLog(capacity: 2)
         log.append(level: .info, source: .ui, message: "first", timestampMilliseconds: 1)
