@@ -1950,14 +1950,8 @@ let outliner_editor_toolbar (context : Lui_ui.ui_context) model_source send
         if_toolbar ~test:show_task_dates (ios_date "deadline" "Deadline" "deadline");
         apple_icon_button (`app "toolbar-tag") "Tag"
           "button.outliner.editor.tag" "tag";
-        Lui_elements.toolbar_button ~variant:`ghost ~width:38 ~height:42
-          ~label:(View_base.tr (Signal.sample model_source) "Page reference")
-          ~accessibility_identifier:"button.outliner.editor.pageReference"
-          ~on_press:(fun _ ->
-            ignore
-              (send
-                 (Model.PerformOutlinerToolbarAction "pageReference")))
-          ~text:(View_base.tr (Signal.sample model_source) "[[]]") [];
+        apple_icon_button (`app "toolbar-page-reference") "Page reference"
+          "button.outliner.editor.pageReference" "pageReference";
         apple_icon_button (`app "toolbar-outdent") "Outdent"
           "button.outliner.editor.outdent" "outdent";
         apple_icon_button (`app "toolbar-indent") "Indent"
