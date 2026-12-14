@@ -34,7 +34,7 @@ appId: com.logseq.logseq
     timeout: 5000
 - assertVisible:
     id: "button.log-share"
-- tapOn: "Done"
+- pressKey: BACK
 - assertVisible:
     id: "screen.settings"
 - tapOn:

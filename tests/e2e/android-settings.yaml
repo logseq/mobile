@@ -104,7 +104,7 @@ appId: com.logseq.logseq
     timeout: 10000
 - tapOn:
     id: "button.log-order"
-- tapOn: "Done"
+- pressKey: BACK
 - assertVisible:
     id: "screen.settings"
 - scrollUntilVisible:

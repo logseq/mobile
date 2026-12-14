@@ -1379,8 +1379,9 @@ let settings_render_the_main_branch_navigation_contract () =
     (descendant_with_identifier renderer root "screen.runtime-log" <> -1);
   check ~msg:"runtime diagnostics offer file sharing"
     (descendant_with_identifier renderer root "button.log-share" <> -1);
-  check ~msg:"sharing replaces the Copy button"
-    (descendant_with_identifier renderer root "button.log-copy" = -1)
+  check ~msg:"runtime diagnostics omit the Copy and Done buttons"
+    (descendant_with_identifier renderer root "button.log-copy" = -1
+    && descendant_with_identifier renderer root "button.log.done" = -1)
 
 let kotlin_settings_sheet_uses_one_bounded_scroll_layout () =
   let application = App.create (kotlin_backend ()) in
@@ -1447,8 +1448,8 @@ let kotlin_runtime_log_actions_fit_phone_width () =
   let refresh =
     descendant_with_identifier renderer root "button.log-refresh"
   in
-  let done_button =
-    descendant_with_identifier renderer root "button.log.done"
+  let share_button =
+    descendant_with_identifier renderer actions "button.log-share"
   in
   check_eq ~msg:"Kotlin gives the Runtime log sheet one bounded child"
     (List.length (children renderer sheet))
@@ -1471,22 +1472,27 @@ let kotlin_runtime_log_actions_fit_phone_width () =
   check_eq ~msg:"Refresh is the secondary Runtime log action"
     (property_string renderer refresh Lui_protocol.VariantValue)
     "secondary";
-  check_eq ~msg:"Done is the primary Runtime log action"
-    (property_string renderer done_button Lui_protocol.VariantValue)
+  check_eq ~msg:"Share is the primary Runtime log action"
+    (property_string renderer share_button Lui_protocol.VariantValue)
     "primary";
   check_eq ~msg:"Refresh shares the phone width"
     (property_float renderer refresh Lui_protocol.GrowValue)
     1.0;
-  check_eq ~msg:"Done shares the phone width"
-    (property_float renderer done_button Lui_protocol.GrowValue)
+  check_eq ~msg:"Share shares the phone width"
+    (property_float renderer share_button Lui_protocol.GrowValue)
     1.0;
-  check ~msg:"Kotlin groups the first two log actions into a bounded row"
+  check ~msg:"Kotlin groups the first two log filters into a bounded row"
     (descendant_with_identifier renderer root "toolbar.log-filters.primary"
     <> -1);
-  check ~msg:"Kotlin groups the remaining log actions into a bounded row"
+  check ~msg:"Kotlin places the source filter into a bounded row"
     (descendant_with_identifier renderer root
        "toolbar.log-filters.secondary"
-    <> -1)
+    <> -1);
+  dispatch application (Lui_protocol.Dismiss sheet);
+  flush application;
+  check ~msg:"native sheet dismissal returns to Settings"
+    (descendant_with_identifier renderer root "screen.settings" <> -1
+    && descendant_with_identifier renderer root "screen.runtime-log" = -1)
 
 let kotlin_settings_use_full_width_material_controls () =
   let application = App.create (kotlin_backend ()) in

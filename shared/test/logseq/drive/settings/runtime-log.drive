@@ -15,5 +15,5 @@ expect prop:accessibility-identifier=button.log-refresh
 expect prop:accessibility-identifier=button.log-share
 press prop:accessibility-identifier=button.log-refresh
 wait text:"drive test log line"
-press prop:accessibility-identifier=button.log.done
+dismiss prop:accessibility-identifier=sheet.settings.log
 expect-absent prop:accessibility-identifier=screen.runtime-log
