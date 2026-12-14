@@ -60,12 +60,7 @@ let last_error_stays_visible_outside_log_filters () =
     App_test.send app (M.ApplyRuntimeLog ([], Some error));
     App_test.flush app;
     check_eq (App_test.property_string renderer
-      (App_test.descendant_with_identifier renderer root "log.last-error.message") Lui_protocol.TextValue) error.message;
-    App_test.send app M.CopyRuntimeLog;
-    App_test.flush app;
-    check ~msg:"copy includes the visible last error even when the filtered list is empty"
-      (List.exists (function M.CopyRuntimeLogEffect (_, records) -> List.mem error records | _ -> false)
-        (App.model app).pending_effects)) [App_test.ios_backend (); App_test.kotlin_backend ()]
+      (App_test.descendant_with_identifier renderer root "log.last-error.message") Lui_protocol.TextValue) error.message) [App_test.ios_backend (); App_test.kotlin_backend ()]
 
 let host_log_payload_carries_the_last_error () =
   ignore (Native_bridge.initialize 2 2 3);

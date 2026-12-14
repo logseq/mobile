@@ -11,7 +11,6 @@ import com.logseq.logseq.DiscussionPushPreferences
 import com.logseq.logseq.E2EE_AUTHENTICATION_FAILURE
 import com.logseq.logseq.NETWORK_UNAVAILABLE
 import com.logseq.logseq.normalizedDarkTheme
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 
@@ -225,10 +224,6 @@ internal class AndroidPlatformEffects(
             "open-external-url" -> NativeEffectResolution.Discard(
                 succeeded = platform.openExternalUrl(effect.text),
             )
-            "copy-runtime-log" -> {
-                platform.copyText(runtimeLogText(effect.text))
-                NativeEffectResolution.Discard()
-            }
             "share-runtime-log" -> NativeEffectResolution.Discard(
                 succeeded = platform.shareRuntimeLog(),
             )
@@ -314,16 +309,5 @@ internal class AndroidPlatformEffects(
     fun resolveAssetPath(path: String): String = platform.resolveAssetPath(path)
     fun appendRuntimeLog(level: String, source: String, message: String) {
         platform.appendRuntimeLog(level, source, message)
-    }
-
-    private fun runtimeLogText(encoded: String): String {
-        val decoded = JSONArray(encoded)
-        return (0 until decoded.length()).joinToString("\n") { index ->
-            val entry = decoded.getJSONObject(index)
-            listOf("timestamp", "level", "source", "message")
-                .map { entry.optString(it) }
-                .filter(String::isNotEmpty)
-                .joinToString(" ")
-        }
     }
 }

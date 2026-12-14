@@ -26,7 +26,7 @@ import LogseqModel
         let snapshot = #"{"ok":true,"result":{"graphName":"Duo layout check","selectedGraphId":"duo-demo","outlinerRows":[{"depth":0,"hasChildren":false,"isCollapsed":false,"block":{"uuid":"duo-note","title":"Fold, unfold, and rotate without leaving this journal.","pageId":"journal"}}]}}"#
         var attachmentRequests: [String] = []
         let platform = LGPlatformEffectHandler(saveSettings: { _ in },
-            runtimeLog: LogseqRuntimeLog(capacity: 1), copyText: { _ in }, signOut: {},
+            runtimeLog: LogseqRuntimeLog(capacity: 1), signOut: {},
             presentAttachment: { service in attachmentRequests.append(service); return true })
         let runtime = LGRuntime(native: LGCoreNativeCaller(), effectExecutor: LGCoreEffectExecutor(
             callCore: { _ in snapshot }, platformEffect: { await platform.execute($0) }))

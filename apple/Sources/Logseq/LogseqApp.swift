@@ -338,7 +338,6 @@ public struct LogseqRootView : View {
                 UserDefaults.standard.set(draft, forKey: "logseq.composerDraft")
             },
             runtimeLog: .shared,
-            copyText: { text in Self.copyText(text) },
             presentFile: { url in
                 #if os(iOS)
                 return presentationCoordinator.presentFile(url)

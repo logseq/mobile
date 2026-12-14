@@ -37,7 +37,7 @@ import SwiftUI
         do {
             record("READY")
             let snapshot = #"{"ok":true,"result":{"revision":1,"graphName":"Work","selectedGraphId":"work","graphs":[{"id":"work","name":"Work","isReady":true,"isEncrypted":false},{"id":"other","name":"Other","isReady":true,"isEncrypted":false}],"blocks":[],"outlinerRows":[],"outlinerState":{"selectedBlockIds":[]}}}"#
-            let platform = LGPlatformEffectHandler(saveSettings: { _ in }, runtimeLog: .shared, copyText: { _ in }, signOut: {}, presentAttachment: { [self] kind in
+            let platform = LGPlatformEffectHandler(saveSettings: { _ in }, runtimeLog: .shared, signOut: {}, presentAttachment: { [self] kind in
                 record("REQUEST " + kind)
                 return coordinator.presentAttachment(kind)
             })

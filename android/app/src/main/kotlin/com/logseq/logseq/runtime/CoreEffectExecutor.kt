@@ -83,7 +83,6 @@ internal class CoreEffectExecutor(
             "export-graph-database",
             "open-external-url",
             "refresh-runtime-log",
-            "copy-runtime-log",
             "share-runtime-log",
             "sign-in",
             "sign-out",

@@ -18,7 +18,7 @@ appId: com.logseq.logseq
 - assertVisible:
     id: "button.log-source"
 - assertVisible:
-    id: "button.log-copy"
+    id: "button.log-share"
 - extendedWaitUntil:
     visible: "INFO"
     timeout: 10000
@@ -29,5 +29,3 @@ appId: com.logseq.logseq
     id: "button.log-errors"
 - tapOn:
     id: "button.log-order"
-- tapOn:
-    id: "button.log-copy"

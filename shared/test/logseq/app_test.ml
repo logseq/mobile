@@ -1377,8 +1377,10 @@ let settings_render_the_main_branch_navigation_contract () =
   flush application;
   check ~msg:"runtime log retains its baseline screen identifier"
     (descendant_with_identifier renderer root "screen.runtime-log" <> -1);
-  check ~msg:"runtime diagnostics retain their actions"
-    (descendant_with_identifier renderer root "button.log-copy" <> -1)
+  check ~msg:"runtime diagnostics offer file sharing"
+    (descendant_with_identifier renderer root "button.log-share" <> -1);
+  check ~msg:"sharing replaces the Copy button"
+    (descendant_with_identifier renderer root "button.log-copy" = -1)
 
 let kotlin_settings_sheet_uses_one_bounded_scroll_layout () =
   let application = App.create (kotlin_backend ()) in

@@ -253,12 +253,6 @@ let runtime_log_toolbar (context : Lui_ui.ui_context) model_source send : t
          ~on_press:(press send action)
          []
   in
-  let copy_button =
-    Lui_elements.toolbar_button ~variant:`secondary
-      ~accessibility_identifier:"button.log-copy"
-      ~on_press:(press send Model.CopyRuntimeLog)
-      ~text:(View_base.tr (Signal.sample model_source) "Copy") []
-  in
   let share_button =
     Lui_elements.toolbar_button ~variant:`secondary
       ~accessibility_identifier:"button.log-share"
@@ -289,32 +283,27 @@ let runtime_log_toolbar (context : Lui_ui.ui_context) model_source send : t
               View_base.runtime_log_source_label
               "Toggle log source" "button.log-source"
               Model.ToggleRuntimeLogSource;
-            copy_button;
             share_button;
           ];
       ]
   else
-    column ~gap:8 ~cross:`stretch [
-      toolbar ~orientation:`horizontal ~style_class:"scroll" ~toolbar_gap:8
-        ~label:(View_base.tr (Signal.sample model_source) "Log filters")
-        [
-          log_button
-            View_base.runtime_log_errors_label
-            "Toggle error filtering" "button.log-errors"
-            Model.ToggleRuntimeLogErrors;
-          log_button
-            View_base.runtime_log_order_label
-            "Toggle log ordering" "button.log-order"
-            Model.ToggleRuntimeLogOrder;
-          log_button
-            View_base.runtime_log_source_label
-            "Toggle log source" "button.log-source"
-            Model.ToggleRuntimeLogSource;
-        ];
-      toolbar ~orientation:`horizontal ~toolbar_gap:8
-        ~label:(View_base.tr (Signal.sample model_source) "Log actions")
-        [copy_button; share_button];
-    ]
+    toolbar ~orientation:`horizontal ~style_class:"scroll" ~toolbar_gap:8
+      ~label:(View_base.tr (Signal.sample model_source) "Log filters")
+      [
+        log_button
+          View_base.runtime_log_errors_label
+          "Toggle error filtering" "button.log-errors"
+          Model.ToggleRuntimeLogErrors;
+        log_button
+          View_base.runtime_log_order_label
+          "Toggle log ordering" "button.log-order"
+          Model.ToggleRuntimeLogOrder;
+        log_button
+          View_base.runtime_log_source_label
+          "Toggle log source" "button.log-source"
+          Model.ToggleRuntimeLogSource;
+        share_button;
+      ]
 
 let runtime_last_error model_source : t =
   keyed ~source:(Signal.map (fun (model : Model.logseq_model) ->

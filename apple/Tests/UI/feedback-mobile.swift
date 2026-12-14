@@ -112,7 +112,7 @@ import LogseqModel
         selectedSnapshot = response
         router = LGPlatformCommandRouter(setClipboardText: { _ in }, performHaptic: { _ in }, present: { _ in })
         let pushEffects = LGPlatformEffectHandler(saveSettings: { _ in },
-            runtimeLog: LogseqRuntimeLog(capacity: 1), copyText: { _ in }, signOut: {},
+            runtimeLog: LogseqRuntimeLog(capacity: 1), signOut: {},
             pushPreference: { value in
                 try await LGDiscussionPush.shared.setPreferences(value, sessionToken: nil)
             })

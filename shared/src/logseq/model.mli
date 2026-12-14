@@ -400,7 +400,6 @@ type logseq_effect =
   | ExportGraphDatabaseEffect of int
   | OpenExternalURLEffect of int * string
   | RefreshRuntimeLogEffect of int * string * bool * bool
-  | CopyRuntimeLogEffect of int * runtime_log_record list
   | ShareRuntimeLogEffect of int
   | ReportErrorEffect of int * string
   | SignInEffect of int * string
@@ -756,7 +755,6 @@ type logseq_action =
   | ToggleRuntimeLogSource
   | ApplyRuntimeLog of runtime_log_record list * runtime_log_record option
   | RefreshRuntimeLog
-  | CopyRuntimeLog
   | ShareRuntimeLog
   | OpenAccountProfile
   | OpenAppleReminders of (string * string) option

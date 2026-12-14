@@ -7,7 +7,7 @@ import Testing
     @Test @MainActor func reportAndRefreshKeepLastErrorOutsideTheSourceFilter() async throws {
         let log = LogseqRuntimeLog()
         let handler = LGPlatformEffectHandler(saveSettings: { _ in }, persistComposerDraft: { _ in },
-            runtimeLog: log, copyText: { _ in }, signOut: {})
+            runtimeLog: log, signOut: {})
         let reported = await handler.execute(LGEffect(id: 1, kind: "report-error", text: "Hosted authentication failed"))
         #expect(reported.succeeded)
         #expect(reported.output == .discard)

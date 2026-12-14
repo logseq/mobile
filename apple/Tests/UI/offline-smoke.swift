@@ -33,7 +33,7 @@ import LogseqModel
         }
         let opened = try await openGraph()
         let platform = LGPlatformEffectHandler(saveSettings: { _ in },
-            runtimeLog: LogseqRuntimeLog(capacity: 20), copyText: { _ in }, signOut: {}, syncPending: {})
+            runtimeLog: LogseqRuntimeLog(capacity: 20), signOut: {}, syncPending: {})
         let runtime = LGRuntime(native: LGCoreNativeCaller(), effectExecutor: LGCoreEffectExecutor(
             callCore: { await LogseqCore.callAsync($0) },
             platformEffect: { await platform.execute($0) }
