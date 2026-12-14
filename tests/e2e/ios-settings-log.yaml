@@ -29,3 +29,11 @@ appId: com.logseq.logseq
     id: "button.log-errors"
 - tapOn:
     id: "button.log-order"
+- swipe:
+    start: "50%,12%"
+    end: "50%,75%"
+    duration: 400
+- assertVisible:
+    id: "screen.settings"
+- assertNotVisible:
+    id: "screen.runtime-log"

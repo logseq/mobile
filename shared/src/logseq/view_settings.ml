@@ -253,12 +253,6 @@ let runtime_log_toolbar (context : Lui_ui.ui_context) model_source send : t
          ~on_press:(press send action)
          []
   in
-  let share_button =
-    Lui_elements.toolbar_button ~variant:`secondary
-      ~accessibility_identifier:"button.log-share"
-      ~on_press:(press send Model.ShareRuntimeLog)
-      ~text:(View_base.tr (Signal.sample model_source) "Share") []
-  in
   if Lui_ui.host context = KotlinHost then
     column ~gap:8 ~cross:`stretch
       [
@@ -276,38 +270,31 @@ let runtime_log_toolbar (context : Lui_ui.ui_context) model_source send : t
               Model.ToggleRuntimeLogOrder;
           ];
         toolbar ~orientation:`horizontal ~toolbar_gap:8
-          ~label:(View_base.tr (Signal.sample model_source) "Log actions")
+          ~label:(View_base.tr (Signal.sample model_source) "Log filters")
           ~accessibility_identifier:"toolbar.log-filters.secondary"
           [
             log_button
               View_base.runtime_log_source_label
               "Toggle log source" "button.log-source"
               Model.ToggleRuntimeLogSource;
-            share_button;
           ];
       ]
   else
-    column ~gap:8 ~cross:`stretch
+    toolbar ~orientation:`horizontal ~style_class:"scroll" ~toolbar_gap:8
+      ~label:(View_base.tr (Signal.sample model_source) "Log filters")
       [
-        toolbar ~orientation:`horizontal ~style_class:"scroll" ~toolbar_gap:8
-          ~label:(View_base.tr (Signal.sample model_source) "Log filters")
-          [
-            log_button
-              View_base.runtime_log_errors_label
-              "Toggle error filtering" "button.log-errors"
-              Model.ToggleRuntimeLogErrors;
-            log_button
-              View_base.runtime_log_order_label
-              "Toggle log ordering" "button.log-order"
-              Model.ToggleRuntimeLogOrder;
-            log_button
-              View_base.runtime_log_source_label
-              "Toggle log source" "button.log-source"
-              Model.ToggleRuntimeLogSource;
-          ];
-        toolbar ~orientation:`horizontal
-          ~label:(View_base.tr (Signal.sample model_source) "Log actions")
-          [share_button];
+        log_button
+          View_base.runtime_log_errors_label
+          "Toggle error filtering" "button.log-errors"
+          Model.ToggleRuntimeLogErrors;
+        log_button
+          View_base.runtime_log_order_label
+          "Toggle log ordering" "button.log-order"
+          Model.ToggleRuntimeLogOrder;
+        log_button
+          View_base.runtime_log_source_label
+          "Toggle log source" "button.log-source"
+          Model.ToggleRuntimeLogSource;
       ]
 
 let runtime_last_error model_source : t =
@@ -798,9 +785,9 @@ let runtime_log_actions model_source (context : Lui_ui.ui_context) send : t =
           ~on_press:(press send Model.RefreshRuntimeLog)
           ~text:(View_base.tr (Signal.sample model_source) "Refresh") [];
         button ~variant:`primary ~grow:1.0
-          ~accessibility_identifier:"button.log.done"
-          ~on_press:(press send Model.DismissRuntimeLog)
-          ~text:(View_base.tr (Signal.sample model_source) "Done") [];
+          ~accessibility_identifier:"button.log-share"
+          ~on_press:(press send Model.ShareRuntimeLog)
+          ~text:(View_base.tr (Signal.sample model_source) "Share") [];
       ]
   else
     toolbar ~orientation:`horizontal ~label:(View_base.tr (Signal.sample model_source) "Log actions")
@@ -812,9 +799,9 @@ let runtime_log_actions model_source (context : Lui_ui.ui_context) send : t =
           ~on_press:(press send Model.RefreshRuntimeLog)
           ~text:(View_base.tr (Signal.sample model_source) "Refresh") [];
         Lui_elements.toolbar_button ~style_class:"confirmation-action" ~foreground:"foreground"
-          ~accessibility_identifier:"button.log.done"
-          ~on_press:(press send Model.DismissRuntimeLog)
-          ~text:(View_base.tr (Signal.sample model_source) "Done") [];
+          ~accessibility_identifier:"button.log-share"
+          ~on_press:(press send Model.ShareRuntimeLog)
+          ~text:(View_base.tr (Signal.sample model_source) "Share") [];
       ]
 
 let runtime_log_sheet (context : Lui_ui.ui_context) model_source send : t =
