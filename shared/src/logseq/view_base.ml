@@ -733,6 +733,17 @@ let outliner_journal_button_identifier current row =
 let node_screen_visible_ (current : Model.logseq_model) =
   node_navigation_active_ current
 
+let local_only_mode_ (current : Model.logseq_model) =
+  current.authentication_state = "localOnly"
+
+let selected_graph_local_only_ (current : Model.logseq_model) =
+  match current.selected_graph_id with
+  | Some id ->
+    (match Model.graph_by_id current.graphs id with
+     | Some graph -> graph.is_local_only
+     | None -> false)
+  | None -> false
+
 let authentication_required_ (current : Model.logseq_model) =
   current.authentication_state = "signedOut"
   || current.authentication_state = "signingIn"
@@ -1190,23 +1201,24 @@ let graph_shared_ (graph : Model.graph) =
 
 let local_graphs (current : Model.logseq_model) =
   List.filter (fun (graph : Model.graph) ->
-    (* Signed-out views hide the shared section, so downloaded shared
-       graphs must surface under Local to stay openable/removable. *)
-    (current.authentication_state = "signedOut" || not (graph_shared_ graph))
+    (* Signed-out and local-only views hide the shared section, so downloaded
+       shared graphs must surface under Local to stay openable/removable. *)
+    (current.authentication_state = "signedOut" || local_only_mode_ current
+     || not (graph_shared_ graph))
     && Model.graph_local_ current graph.id)
     (model_graphs current)
 
 let remote_graphs (current : Model.logseq_model) =
-  (* Remote and shared entries are unreachable while signed out; listing
-     them only leads to unauthenticated open attempts. *)
-  if current.authentication_state = "signedOut" then []
+  (* Remote and shared entries are unreachable while signed out or local-only;
+     listing them only leads to unauthenticated open attempts. *)
+  if current.authentication_state = "signedOut" || local_only_mode_ current then []
   else
     List.filter (fun (graph : Model.graph) ->
       not (graph_shared_ graph) && not (Model.graph_local_ current graph.id))
       (model_graphs current)
 
 let shared_graphs (current : Model.logseq_model) =
-  if current.authentication_state = "signedOut" then []
+  if current.authentication_state = "signedOut" || local_only_mode_ current then []
   else List.filter graph_shared_ (model_graphs current)
 
 let utf8_length (value : string) =
@@ -1240,7 +1252,7 @@ let ellipsize_middle (title : string) (max_chars : int) =
 
 let picker_graphs (current : Model.logseq_model) =
   List.filter (fun (graph : Model.graph) ->
-    current.authentication_state <> "signedOut"
+    (current.authentication_state <> "signedOut" && not (local_only_mode_ current))
     || Model.graph_local_ current graph.id)
     (model_graphs current)
 
@@ -1249,8 +1261,10 @@ let shared_graphs_present_ current = shared_graphs current <> []
 let local_graphs_empty_ (current : Model.logseq_model) =
   local_graphs current = []
 
-let graphs_empty_ (current : Model.logseq_model) = current.graphs = []
-let graphs_present_ (current : Model.logseq_model) = current.graphs <> []
+let graphs_empty_ (current : Model.logseq_model) =
+  if local_only_mode_ current then picker_graphs current = []
+  else current.graphs = []
+let graphs_present_ (current : Model.logseq_model) = not (graphs_empty_ current)
 
 let remote_graphs_present_ (current : Model.logseq_model) =
   remote_graphs current <> []
@@ -1260,7 +1274,7 @@ let new_graph_name_empty_ (current : Model.logseq_model) =
 
 let graph_create_disabled_ (current : Model.logseq_model) =
   new_graph_name_empty_ current || Model.graph_create_active_ current
-  || Model.graph_creation_password_invalid_ current
+  || (not (local_only_mode_ current) && Model.graph_creation_password_invalid_ current)
 
 let empty_graphs_loading_ (current : Model.logseq_model) =
   graphs_empty_ current && Model.graph_refresh_active_ current

@@ -152,11 +152,23 @@ let graph_creation_progress model_source : t =
         text ~value:(View_base.tr (Signal.sample model_source) "Creating graph…") ~foreground:"muted-foreground" [] ])
 
 let graph_create_sheet (context : Lui_ui.ui_context) model_source send : t =
+  let cloud_enabled =
+    Signal.map (fun current -> not (View_base.local_only_mode_ current)) model_source
+  in
+  let title_for current =
+    View_base.tr current
+      (if View_base.local_only_mode_ current then "Add graph" else "Add sync graph")
+  in
   if Lui_ui.host context = KotlinHost then
     View_base.with_int_prop_signal HeightValue
       (Signal.map (fun (current : Model.logseq_model) ->
-        if current.new_graph_encrypted && current.new_graph_password_required then 640 else 480) model_source)
-    (View_base.sheet ~model_source ~title:(View_base.tr (Signal.sample model_source) "Add sync graph") ~height:480
+        if View_base.local_only_mode_ current then 320
+        else if current.new_graph_encrypted && current.new_graph_password_required then 640
+        else 480) model_source)
+    (View_base.sheet ~model_source
+      ~title:(title_for (Signal.sample model_source))
+      ~title_signal:(Signal.map title_for model_source)
+      ~height:480
       ~accessibility_identifier:"sheet.graph-create"
       ~on_dismiss:(press send Model.DismissCreateGraph)
       [
@@ -182,25 +194,28 @@ let graph_create_sheet (context : Lui_ui.ui_context) model_source send : t =
                            Model.ChangeNewGraphName text))
                     []);
                 if_ ~test:(Signal.map (fun (current : Model.logseq_model) ->
-                  not (Model.graph_create_active_ current)) model_source)
+                  not (View_base.local_only_mode_ current)
+                  && not (Model.graph_create_active_ current)) model_source)
                   (graph_encryption_setup_fields model_source send);
                 graph_creation_progress model_source;
-                switch_
-                  ~checked_signal:
-                    (Signal.map View_base.model_new_graph_encrypted_
-                       model_source)
-                  ~label:(View_base.tr (Signal.sample model_source) "End-to-end encryption")
-                  ~accessibility_identifier:"toggle.graph-encryption"
-                  ~on_toggle:(fun enabled ->
-                      ignore
-                        (send (Model.ToggleNewGraphEncrypted enabled))
-                    )
-                  ~text:(View_base.tr (Signal.sample model_source) "End-to-end encryption") [];
-                text ~style_class:"footnote" ~foreground:"muted-foreground"
-                  ~value:
-                    (View_base.tr (Signal.sample model_source)
-                       "Encryption cannot be changed after the sync graph is created.")
-                  [];
+                if_ ~test:cloud_enabled
+                  (switch_
+                     ~checked_signal:
+                       (Signal.map View_base.model_new_graph_encrypted_
+                          model_source)
+                     ~label:(View_base.tr (Signal.sample model_source) "End-to-end encryption")
+                     ~accessibility_identifier:"toggle.graph-encryption"
+                     ~on_toggle:(fun enabled ->
+                         ignore
+                           (send (Model.ToggleNewGraphEncrypted enabled))
+                       )
+                     ~text:(View_base.tr (Signal.sample model_source) "End-to-end encryption") []);
+                if_ ~test:cloud_enabled
+                  (text ~style_class:"footnote" ~foreground:"muted-foreground"
+                     ~value:
+                       (View_base.tr (Signal.sample model_source)
+                          "Encryption cannot be changed after the sync graph is created.")
+                     []);
 
               ] ];
             row ~main:`end_ ~cross:`center ~padding_horizontal:24 ~padding_vertical:16
@@ -226,7 +241,10 @@ let graph_create_sheet (context : Lui_ui.ui_context) model_source send : t =
           ];
       ])
   else
-    View_base.sheet ~model_source ~title:(View_base.tr (Signal.sample model_source) "Add sync graph") ~style_class:"navigation-form"
+    View_base.sheet ~model_source
+      ~title:(title_for (Signal.sample model_source))
+      ~title_signal:(Signal.map title_for model_source)
+      ~style_class:"navigation-form"
       ~accessibility_identifier:"sheet.graph-create"
       ~on_dismiss:(press send Model.DismissCreateGraph)
       [
@@ -241,36 +259,38 @@ let graph_create_sheet (context : Lui_ui.ui_context) model_source send : t =
               ~on_input:
                 (on_input send (fun text -> Model.ChangeNewGraphName text))
               [];
-            graph_encryption_setup_fields model_source send;
-            list_item ~padding:0
-              ~accessibility_identifier:"row.graph-encryption"
-              ~on_press:(fun _ ->
-                ignore
-                  (send
-                     (Model.ToggleNewGraphEncrypted
-                        (not
-                           (Signal.sample
-                              (Signal.map
-                                 View_base.model_new_graph_encrypted_
-                                 model_source))))))
-              [
-                toggle
-                  ~checked_signal:
-                    (Signal.map View_base.model_new_graph_encrypted_
-                       model_source)
-                  ~label:(View_base.tr (Signal.sample model_source) "End-to-end encryption")
-                  ~accessibility_identifier:"toggle.graph-encryption"
-                  ~on_toggle:(fun enabled ->
-                      ignore
-                        (send (Model.ToggleNewGraphEncrypted enabled))
-                    )
-                  ~text:(View_base.tr (Signal.sample model_source) "End-to-end encryption") [];
-              ];
-            text ~style_class:"footnote" ~foreground:"muted-foreground"
-              ~value:
-                (View_base.tr (Signal.sample model_source)
-                   "Encryption cannot be changed after the sync graph is created.")
-              [];
+            if_ ~test:cloud_enabled (graph_encryption_setup_fields model_source send);
+            if_ ~test:cloud_enabled
+              (list_item ~padding:0
+                 ~accessibility_identifier:"row.graph-encryption"
+                 ~on_press:(fun _ ->
+                   ignore
+                     (send
+                        (Model.ToggleNewGraphEncrypted
+                           (not
+                              (Signal.sample
+                                 (Signal.map
+                                    View_base.model_new_graph_encrypted_
+                                    model_source))))))
+                 [
+                   toggle
+                     ~checked_signal:
+                       (Signal.map View_base.model_new_graph_encrypted_
+                          model_source)
+                     ~label:(View_base.tr (Signal.sample model_source) "End-to-end encryption")
+                     ~accessibility_identifier:"toggle.graph-encryption"
+                     ~on_toggle:(fun enabled ->
+                         ignore
+                           (send (Model.ToggleNewGraphEncrypted enabled))
+                       )
+                     ~text:(View_base.tr (Signal.sample model_source) "End-to-end encryption") [];
+                 ]);
+            if_ ~test:cloud_enabled
+              (text ~style_class:"footnote" ~foreground:"muted-foreground"
+                 ~value:
+                   (View_base.tr (Signal.sample model_source)
+                      "Encryption cannot be changed after the sync graph is created.")
+                 []);
 
             graph_creation_progress model_source;
           ];
@@ -483,12 +503,14 @@ let graphs_screen (context : Lui_ui.ui_context) model_source send : t =
         row ~gap:12 ~padding:16
           ~accessibility_identifier:"row.graphs.actions"
           [
-            button ~icon:(`app "sync-status") ~variant:`secondary ~grow:1.0
-              ~accessibility_identifier:"button.graphs.refresh"
-              ~disabled_signal:
-                (Signal.map Model.graph_refresh_active_ model_source)
-              ~on_press:(press send Model.RefreshGraphs)
-              ~text:(View_base.tr (Signal.sample model_source) "Refresh") [];
+            if_
+              ~test:(Signal.map (fun current -> not (View_base.local_only_mode_ current)) model_source)
+              (button ~icon:(`app "sync-status") ~variant:`secondary ~grow:1.0
+                 ~accessibility_identifier:"button.graphs.refresh"
+                 ~disabled_signal:
+                   (Signal.map Model.graph_refresh_active_ model_source)
+                 ~on_press:(press send Model.RefreshGraphs)
+                 ~text:(View_base.tr (Signal.sample model_source) "Refresh") []);
             button ~icon:(`app "add") ~variant:`primary ~grow:1.0
               ~accessibility_identifier:"button.graph-add"
               ~on_press:(press send Model.OpenCreateGraph)
@@ -595,39 +617,56 @@ let kotlin_graph_picker_loading_state model_source () : t =
     ]
 
 let kotlin_graph_picker_empty_state model_source send : t =
+  let current = Signal.sample model_source in
+  let local_only = View_base.local_only_mode_ current in
   column ~grow:1.0 ~main:`center ~cross:`stretch
     [
       column ~cross:`center ~gap:16
         ~accessibility_identifier:"empty.graph-picker"
         [
-          icon ~name:(`app "graph-remote") ~width:48 ~height:48
+          icon ~name:(`app (if local_only then "graph-local" else "graph-remote")) ~width:48 ~height:48
             ~foreground:"primary" [];
-          heading ~level:`h3 ~value:(View_base.tr (Signal.sample model_source) "No sync graphs yet") [];
+          heading ~level:`h3
+            ~value:
+              (View_base.tr current
+                 (if local_only then "No graphs yet" else "No sync graphs yet")) [];
           text ~foreground:"muted-foreground" ~text_alignment:`center
             ~value:
-              "Create a graph to start capturing and syncing notes on \
-               this device."
+              (if local_only then
+                 "Create a graph to start capturing notes on this device."
+               else
+                 "Create a graph to start capturing and syncing notes on \
+                  this device.")
             [];
           button ~icon:(`app "add") ~variant:`primary
             ~accessibility_identifier:"button.graph-add"
             ~on_press:(press send Model.OpenCreateGraph)
-            ~text:(View_base.tr (Signal.sample model_source) "Add sync graph") [];
-          button ~icon:(`app "sync-status") ~variant:`ghost
-            ~foreground:"foreground"
-            ~accessibility_identifier:"button.graphs.refresh"
-            ~on_press:(press send Model.RefreshGraphs)
-            ~text:(View_base.tr (Signal.sample model_source) "Refresh") [];
+            ~text:
+              (View_base.tr current
+                 (if local_only then "Add graph" else "Add sync graph")) [];
+          if_
+            ~test:(Signal.map (fun current -> not (View_base.local_only_mode_ current)) model_source)
+            (button ~icon:(`app "sync-status") ~variant:`ghost
+               ~foreground:"foreground"
+               ~accessibility_identifier:"button.graphs.refresh"
+               ~on_press:(press send Model.RefreshGraphs)
+               ~text:(View_base.tr current "Refresh") []);
         ];
     ]
 
 let kotlin_graph_picker_catalog (context : Lui_ui.ui_context) model_source
     send : t =
+  let current = Signal.sample model_source in
+  let add_label =
+    View_base.tr current
+      (if View_base.local_only_mode_ current then "Add graph" else "Add sync graph")
+  in
   column ~grow:1.0 ~gap:16
     [
       button ~icon:(`app "add") ~variant:`primary
         ~accessibility_identifier:"button.graph-add"
         ~on_press:(press send Model.OpenCreateGraph)
-        ~text:(View_base.tr (Signal.sample model_source) "Add sync graph") [];
+        ~text:add_label [];
       scroll ~grow:1.0
         [
           column ~gap:12
@@ -655,7 +694,10 @@ let graph_picker_screen (context : Lui_ui.ui_context) model_source send : t
           ];
         text ~foreground:"muted-foreground"
           ~value:
-            "Select a Logseq graph to download and sync on this device."
+            (if View_base.local_only_mode_ (Signal.sample model_source) then
+               "Select or create a graph on this device."
+             else
+               "Select a Logseq graph to download and sync on this device.")
           [];
 
         if_
@@ -680,7 +722,10 @@ let graph_picker_screen (context : Lui_ui.ui_context) model_source send : t
           ];
         text ~foreground:"muted-foreground"
           ~value:
-            "Select a Logseq graph to download and sync on this device."
+            (if View_base.local_only_mode_ (Signal.sample model_source) then
+               "Select or create a graph on this device."
+             else
+               "Select a Logseq graph to download and sync on this device.")
           [];
         button ~variant:`ghost ~foreground:"foreground"
           ~accessibility_identifier:"button.graph-add"

@@ -40,4 +40,22 @@ class AndroidAuthenticationRestoreTest {
             else assertSame(case.name, case.error, result.exceptionOrNull())
         }
     }
+
+    @Test fun `local-only mode returns auth code 5 without checking Cognito`() {
+        assertFalse("Deltos starts in local-only mode", CLOUD_AUTH_ENABLED)
+        assertEquals(
+            5,
+            resolveInitialAuthenticationCode {
+                throw AssertionError("must not query stored cloud session when cloud auth is disabled")
+            },
+        )
+        assertEquals(3, resolveInitialAuthenticationCode(cloudAuthEnabled = true) { true })
+        assertEquals(1, resolveInitialAuthenticationCode(cloudAuthEnabled = true) { false })
+        assertEquals(
+            1,
+            resolveInitialAuthenticationCode(cloudAuthEnabled = true) {
+                error("storage unavailable")
+            },
+        )
+    }
 }

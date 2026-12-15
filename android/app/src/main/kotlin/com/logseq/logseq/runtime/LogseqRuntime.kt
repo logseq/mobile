@@ -249,7 +249,8 @@ internal class LogseqRuntime(
                     InitialState(savedStorage, root, authenticationCode == 3, pendingWidgetBlock)
                 }
                 isOpeningInitialWidgetBlock = hasInitialWidgetBlock
-                isRestoringInitialGraph = hasStoredSession && storage.selectedGraphId in storage.localGraphIds
+                isRestoringInitialGraph = storage.selectedGraphId.isNotEmpty() &&
+                    storage.selectedGraphId in storage.localGraphIds
                 appearance = storage.settings.appearance
                 darkTheme = storage.settings.darkTheme
                 automaticTaskReminders = storage.settings.automaticTaskReminders
@@ -385,7 +386,7 @@ internal class LogseqRuntime(
             requestTaskReminderRefresh()
             appEntries.markReady()
             deliverDiscussionPush()
-            if (discussionPush.preferences.enabled) scope.launch {
+            if (CLOUD_AUTH_ENABLED && discussionPush.preferences.enabled) scope.launch {
                 runCatching { authentication.apiToken()?.let { discussionPush.refresh(storageBaseUrl, it) } }
                 hostUpdate("push-preference", discussionPush.preferences.json().toString())
             }
@@ -1108,7 +1109,7 @@ internal class LogseqRuntime(
             AndroidAppEntryKind.SharedText, AndroidAppEntryKind.DeepLink -> applyAppEntryCoreRequest(entry.coreRequest())
             AndroidAppEntryKind.TaskReminder -> {
                 val reminder = requireNotNull(entry.taskReminder)
-                if (!hasAuthenticatedSession) return
+                if (CLOUD_AUTH_ENABLED && !hasAuthenticatedSession) return
                 if (!hasOpenGraph || selectedGraphId != reminder.graphId) {
                     val local = withContext(Dispatchers.IO) { platformEffects.loadStorageState().localGraphIds }
                     if (reminder.graphId !in local) return

@@ -649,6 +649,7 @@ let initial_authentication_state authentication_code =
   | 2 -> "signingIn"
   | 3 -> "signedIn"
   | 4 -> "signingOut"
+  | 5 -> "localOnly"
   | _ -> "restoring"
 
 let backend host_profile =

@@ -560,17 +560,21 @@ let sign_out_dialog model_source send : t =
 
 let settings_kotlin_screen (context : Lui_ui.ui_context) model_source
     send : t =
+  let cloud_enabled =
+    Signal.map (fun current -> not (View_base.local_only_mode_ current)) model_source
+  in
   column ~gap:24 ~padding_horizontal:8 ~padding_vertical:16 ~cross:`stretch
     ~accessibility_identifier:"screen.settings"
     [
-      column ~gap:8 ~cross:`stretch
-        [
-          text ~style_class:"subheadline semibold" ~padding_horizontal:16 ~foreground:"primary"
-            ~accessibility_identifier:"label.settings.account"
-            ~value:(View_base.tr (Signal.sample model_source) "Account") [];
-          android_settings_group ~padding_horizontal:16
-            [settings_account_row model_source send];
-        ];
+      if_ ~test:cloud_enabled
+        (column ~gap:8 ~cross:`stretch
+           [
+             text ~style_class:"subheadline semibold" ~padding_horizontal:16 ~foreground:"primary"
+               ~accessibility_identifier:"label.settings.account"
+               ~value:(View_base.tr (Signal.sample model_source) "Account") [];
+             android_settings_group ~padding_horizontal:16
+               [settings_account_row model_source send];
+           ]);
       column ~gap:8 ~cross:`stretch
         [
           text ~style_class:"subheadline semibold" ~padding_horizontal:16 ~foreground:"primary"
@@ -594,32 +598,37 @@ let settings_kotlin_screen (context : Lui_ui.ui_context) model_source
             ~accessibility_identifier:"label.settings.push"
             ~value:(View_base.tr (Signal.sample model_source) "System notifications") [];
           android_settings_group ~padding_horizontal:16
-            (settings_task_reminders_control context model_source send ::
-             settings_push_controls context model_source send);
-        ];
-      column ~gap:8 ~cross:`stretch
-        [
-          text ~style_class:"subheadline semibold" ~padding_horizontal:16 ~foreground:"primary"
-            ~accessibility_identifier:"label.settings.sync-server"
-            ~value:(View_base.tr (Signal.sample model_source) "Sync server") [];
-          android_settings_group ~gap:8 ~padding:16 ~style_class:"form"
             [
-              text_field
-                ~text_signal:
-                  (Signal.map View_base.settings_base_url model_source)
-                ~placeholder:(View_base.tr (Signal.sample model_source) "Server URL") ~label:(View_base.tr (Signal.sample model_source) "Server URL")
-                ~accessibility_identifier:"field.base-url"
-                ~on_input:
-                  (on_input send (fun text -> Model.ChangeBaseURL text))
-                [];
-              if_
-                ~test:
-                  (Signal.map View_base.settings_base_url_invalid_
-                     model_source)
-                (text ~foreground:"error-foreground"
-                   ~value:(View_base.tr (Signal.sample model_source) "Enter a valid HTTP or HTTPS URL.") []);
+              settings_task_reminders_control context model_source send;
+              if_ ~test:cloud_enabled
+                (column ~gap:0 ~cross:`stretch
+                   (settings_push_controls context model_source send));
             ];
         ];
+      if_ ~test:cloud_enabled
+        (column ~gap:8 ~cross:`stretch
+           [
+             text ~style_class:"subheadline semibold" ~padding_horizontal:16 ~foreground:"primary"
+               ~accessibility_identifier:"label.settings.sync-server"
+               ~value:(View_base.tr (Signal.sample model_source) "Sync server") [];
+             android_settings_group ~gap:8 ~padding:16 ~style_class:"form"
+               [
+                 text_field
+                   ~text_signal:
+                     (Signal.map View_base.settings_base_url model_source)
+                   ~placeholder:(View_base.tr (Signal.sample model_source) "Server URL") ~label:(View_base.tr (Signal.sample model_source) "Server URL")
+                   ~accessibility_identifier:"field.base-url"
+                   ~on_input:
+                     (on_input send (fun text -> Model.ChangeBaseURL text))
+                   [];
+                 if_
+                   ~test:
+                     (Signal.map View_base.settings_base_url_invalid_
+                        model_source)
+                   (text ~foreground:"error-foreground"
+                      ~value:(View_base.tr (Signal.sample model_source) "Enter a valid HTTP or HTTPS URL.") []);
+               ];
+           ]);
       if_
         ~test:(Signal.map View_base.selected_graph_local_ model_source)
         (column ~gap:8 ~cross:`stretch
@@ -658,36 +667,38 @@ let settings_kotlin_screen (context : Lui_ui.ui_context) model_source
               settings_runtime_log_row model_source context send;
             ];
         ];
-      column ~gap:8 ~cross:`stretch
-        [
-          text ~style_class:"subheadline semibold" ~padding_horizontal:16 ~foreground:"primary"
-            ~accessibility_identifier:"label.settings.community"
-            ~value:(View_base.tr (Signal.sample model_source) "Community") [];
-          android_settings_group ~gap:12 ~padding:16
-            [
-              keyed
-                ~source:
-                  (Signal.map View_base.model_community_links
-                     model_source)
-                ~key:View_base.settings_community_link_identifier
-                ~cmp:compare
-                ~mount:(fun link_source ->
-                  settings_community_link_row context model_source
-                    link_source send);
-            ];
-        ];
-      android_settings_group ~padding:16
-        [
-          list_item ~icon:(`app "open-external") ~padding:0
-            ~accessibility_identifier:"link.settings.account-deletion"
-            ~on_press:(press send (Model.OpenExternalURL "https://logseq.com/account-deletion"))
-            ~text:(View_base.tr (Signal.sample model_source) "Request account deletion") [];
-          list_item ~icon:(`app "open-external") ~padding:0
-            ~accessibility_identifier:"link.settings.privacy-policy"
-            ~on_press:(press send (Model.OpenExternalURL "https://logseq.com/privacy-policy"))
-            ~text:(View_base.tr (Signal.sample model_source) "Privacy Policy") [];
-        ];
-      if_ ~test:(Signal.map (fun current -> not (View_base.authentication_required_ current)) model_source)
+      if_ ~test:cloud_enabled
+        (column ~gap:8 ~cross:`stretch
+           [
+             text ~style_class:"subheadline semibold" ~padding_horizontal:16 ~foreground:"primary"
+               ~accessibility_identifier:"label.settings.community"
+               ~value:(View_base.tr (Signal.sample model_source) "Community") [];
+             android_settings_group ~gap:12 ~padding:16
+               [
+                 keyed
+                   ~source:
+                     (Signal.map View_base.model_community_links
+                        model_source)
+                   ~key:View_base.settings_community_link_identifier
+                   ~cmp:compare
+                   ~mount:(fun link_source ->
+                     settings_community_link_row context model_source
+                       link_source send);
+               ];
+           ]);
+      if_ ~test:cloud_enabled
+        (android_settings_group ~padding:16
+           [
+             list_item ~icon:(`app "open-external") ~padding:0
+               ~accessibility_identifier:"link.settings.account-deletion"
+               ~on_press:(press send (Model.OpenExternalURL "https://logseq.com/account-deletion"))
+               ~text:(View_base.tr (Signal.sample model_source) "Request account deletion") [];
+             list_item ~icon:(`app "open-external") ~padding:0
+               ~accessibility_identifier:"link.settings.privacy-policy"
+               ~on_press:(press send (Model.OpenExternalURL "https://logseq.com/privacy-policy"))
+               ~text:(View_base.tr (Signal.sample model_source) "Privacy Policy") [];
+           ]);
+      if_ ~test:(Signal.map (fun (current : Model.logseq_model) -> current.authentication_state = "signedIn") model_source)
         (android_settings_group ~padding_horizontal:16 [settings_sign_out_row model_source context send]);
     ]
 
@@ -697,7 +708,7 @@ let settings_kotlin_screen (context : Lui_ui.ui_context) model_source
    separators, Logseq accent toggles). *)
 let settings_form_screen (context : Lui_ui.ui_context) model_source send
     : t =
-  let can_sign_out = Signal.map (fun current -> not (View_base.authentication_required_ current)) model_source in
+  let can_sign_out = Signal.map (fun (current : Model.logseq_model) -> current.authentication_state = "signedIn") model_source in
   let version_row label value_signal identifier : t =
     row ~cross:`center ~accessibility_identifier:identifier
       [

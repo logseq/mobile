@@ -7127,8 +7127,32 @@ let forced_snapshot_import_restores_existing_destinations () =
   check_eq (json_items "nodeRoutes" back) [];
   check_eq (member "uuid" (member "selectedPage" back)) (`String "sidebar")
 
+let blank_token_skips_remote_catalog_and_refresh_requests () =
+  let http_calls = ref 0 in
+  let session =
+    Session.create_session
+      {
+        Session.default_options with
+        send =
+          (fun _ ->
+            incr http_calls;
+            Ok (Api.response 200 "{}"));
+      }
+  in
+  ignore
+    (response_result
+       (dispatch_json session "configure"
+          "{\"baseUrl\":\"https://sync.example\",\"graphId\":\"\",\"token\":\"\"}"));
+  let prepared = response_result (dispatch_json session "prepareGraphCatalog" "{}") in
+  check_eq ~msg:"prepareGraphCatalog without token emits no HTTP request"
+    (member "request" prepared) `Null;
+  ignore (response_result (dispatch_json session "refresh" "{}"));
+  check_eq ~msg:"refresh without token performs no HTTP calls" !http_calls 0
+
 let cases =
   [
+    case "blank token skips remote catalog and refresh requests"
+      blank_token_skips_remote_catalog_and_refresh_requests;
     case "search results are loaded in bounded pages" search_results_are_loaded_in_bounded_pages;
     case "idle sync recovery resets after a healthy pull" shared_sync_driver_idle_recovery_resets_after_a_healthy_pull;
     case "forced snapshot import rejects a changed graph" forced_snapshot_import_rejects_a_changed_graph;

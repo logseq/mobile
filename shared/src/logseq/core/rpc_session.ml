@@ -2766,10 +2766,13 @@ let rec dispatch session action payload =
     (match s.config with
      | Some config ->
        if String_kit.is_blank config.Api.graph_id then
-         match discover_graphs session config with
-         | Ok () -> snapshot_visible session
-         | Error message ->
-           Rpc.failure "graph_discovery_failed" message
+         if String_kit.is_blank config.Api.token then
+           snapshot_visible session
+         else
+           match discover_graphs session config with
+           | Ok () -> snapshot_visible session
+           | Error message ->
+             Rpc.failure "graph_discovery_failed" message
        else if selected_graph_is_encrypted session then
          if selected_graph_is_unlocked session then
            snapshot_visible session
@@ -2781,6 +2784,8 @@ let rec dispatch session action payload =
   | "prepareGraphCatalog" ->
     (match s.config with
      | None -> graph_catalog_snapshot session
+     | Some config when String_kit.is_blank config.Api.token ->
+       graph_catalog_snapshot session
      | Some config -> success session (Rpc.json_object [
          "baseUrl", `String config.Api.base_url; "token", `String config.token;
          "request", Rpc.request_json 0 (Api.graphs_request config) None "application/json" []]))

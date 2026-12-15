@@ -11918,8 +11918,108 @@ let quick_actions_open_from_existing_navigation () =
   check_eq ~msg:"unknown actions do nothing"
     (Model.update current (Model.OpenQuickAction "unknown"))
     current
+
+let local_only_mode_hides_cloud_auth_and_settings () =
+  let patch = Native_bridge.initialize 3 4 5 in
+  check ~msg:"local-only initialization skips authentication screen"
+    (not (contains "screen.authentication" patch));
+  check ~msg:"local-only initialization mounts graph picker directly"
+    (contains "screen.graph-picker" patch);
+  check ~msg:"local-only graph picker hides server refresh button"
+    (not (contains "button.graphs.refresh" patch));
+  let application =
+    App.create_with_authentication (kotlin_backend ()) "localOnly"
+  in
+  start application;
+  flush application;
+  let renderer = Lui_app.runtime application in
+  let root = Lui_app.root_node application in
+  check_eq ~msg:"authentication screen absent"
+    (descendant_with_identifier renderer root "screen.authentication") (-1);
+  check ~msg:"graph picker present"
+    (descendant_with_identifier renderer root "screen.graph-picker" <> -1);
+  check_eq ~msg:"picker refresh button absent"
+    (descendant_with_identifier renderer root "button.graphs.refresh") (-1);
+  (* Opening create-graph sheet hides E2EE and submits an unencrypted create effect. *)
+  send application Model.OpenCreateGraph;
+  flush application;
+  check_eq ~msg:"E2EE toggle hidden in local-only create sheet"
+    (descendant_with_identifier renderer root "toggle.graph-encryption") (-1);
+  send application (Model.ChangeNewGraphName "Notizen");
+  send application Model.SubmitCreateGraph;
+  flush application;
+  check_eq ~msg:"local-only create submits unencrypted CreateGraphEffect"
+    (Lui_app.model application).pending_effects
+    [ Model.CreateGraphEffect (1, "Notizen", false, "") ];
+  send application Model.DismissCreateGraph;
+  (* Settings hides Account, Sync server, server push, Community, Account deletion, Privacy Policy, Sign Out. *)
+  send application Model.OpenSettings;
+  flush application;
+  List.iter
+    (fun id ->
+      check_eq ~msg:("cloud setting must be hidden in local-only mode: " ^ id)
+        (descendant_with_identifier renderer root id) (-1))
+    [
+      "label.settings.account";
+      "button.sign-in";
+      "label.settings.sync-server";
+      "field.base-url";
+      "switch.settings.push.enabled";
+      "switch.settings.push.comments";
+      "switch.settings.push.reactions";
+      "label.settings.community";
+      "link.settings.account-deletion";
+      "link.settings.privacy-policy";
+      "button.sign-out";
+    ];
+  List.iter
+    (fun id ->
+      check ~msg:("local setting must stay visible in local-only mode: " ^ id)
+        (descendant_with_identifier renderer root id <> -1))
+    [
+      "label.settings.general";
+      "label.settings.editor";
+      "label.settings.push";
+      "switch.settings.automatic-task-reminders";
+      "label.settings.about";
+    ];
+  send application Model.DismissSettings;
+  (* Open a local-only graph and confirm sync status indicators stay hidden. *)
+  send application
+    (Model.ApplyLocalGraphIds [ "local-graph-1" ]);
+  send application
+    (Model.ApplyCoreSnapshot
+       {
+         (empty_core_projection ()) with
+         graph_name = Some "Notizen";
+         selected_graph_id = Some "local-graph-1";
+         graphs =
+           [
+             {
+               Model.id = "local-graph-1";
+               name = "Notizen";
+               is_encrypted = false;
+               is_ready = true;
+               is_local_only = true;
+               role = None;
+             };
+           ];
+       });
+  flush application;
+  let more = descendant_with_identifier renderer root "button.journals.more" in
+  check ~msg:"journal overflow menu remains available" (more <> -1);
+  check ~msg:"calendar action remains available"
+    (descendant_with_identifier renderer more "button.journal-calendar" <> -1);
+  check_eq ~msg:"sync indicator hidden in journal overflow menu"
+    (descendant_with_identifier renderer more "sync.disconnected") (-1);
+  check_eq ~msg:"sync connected indicator hidden in journal overflow menu"
+    (descendant_with_identifier renderer more "sync.connected") (-1);
+  check_eq ~msg:"sync indicator hidden in header"
+    (descendant_with_identifier renderer root "sync.disconnected") (-1)
+
 let cases =
   [
+    case "local-only-mode-hides-cloud-auth-and-settings" local_only_mode_hides_cloud_auth_and_settings;
     case "recovered snapshot prunes deleted navigation routes" recovered_snapshot_prunes_deleted_navigation_routes;
     case "recovered snapshot keeps a zoomed search result" recovered_snapshot_keeps_a_zoomed_search_result;
     case "recovered snapshot prunes search beneath an app link" recovered_snapshot_prunes_search_beneath_an_app_link;
