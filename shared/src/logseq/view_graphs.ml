@@ -300,8 +300,7 @@ let graph_delete_dialog (context : Lui_ui.ui_context) model_source send : t =
       ~accessibility_identifier:"text.graph-delete-warning" [] in
   let detail ?foreground () =
     text ?foreground
-      ~value:(View_base.tr model
-        "Cloud copies are not deleted. Unsynced changes on this device will be lost.") [] in
+      ~value:(reactive (Signal.map View_base.graph_deletion_detail model_source)) [] in
   if Lui_ui.platform context = IOS && Lui_ui.host context = SwiftUIHost then
     let confirmation = View_base.sheet ~model_source ~title ~detents:"medium,large"
       ~style_class:"navigation-content navigation-inline-title"

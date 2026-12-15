@@ -35,6 +35,26 @@ class AndroidGraphEventsSyncTest {
     }
 
     @Test
+    fun `local-only graph never becomes sync eligible even when authenticated and unlocked`() {
+        val eligibility = CoreGraphSyncEligibility()
+
+        eligibility.update(
+            """{"ok":true,"result":{"selectedGraphId":"local-1","selectedGraphOrigin":"local","isGraphUnlocked":true,"graphBootstrap":{"kind":"ready","syncAllowed":false}}}"""
+        )
+        assertFalse(eligibility.canSync(hasAuthenticatedSession = true, hasOpenGraph = true))
+
+        eligibility.update(
+            """{"ok":true,"result":{"selectedGraphId":"local-1","selectedGraphOrigin":"local","isGraphUnlocked":true}}"""
+        )
+        assertFalse(eligibility.canSync(hasAuthenticatedSession = true, hasOpenGraph = true))
+
+        eligibility.update(
+            """{"ok":true,"result":{"selectedGraphId":"remote-1","selectedGraphOrigin":"remote","isGraphUnlocked":true}}"""
+        )
+        assertTrue(eligibility.canSync(hasAuthenticatedSession = true, hasOpenGraph = true))
+    }
+
+    @Test
     fun `foreground transport waits for paused session cleanup before reconnecting`(): Unit = runBlocking {
         withTimeout(2_000) {
             val events = mutableListOf<String>()

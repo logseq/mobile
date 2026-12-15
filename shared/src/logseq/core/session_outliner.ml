@@ -469,6 +469,11 @@ let selected_graph (session : Types.session) =
       (Types.state session).available_graphs
   | None -> None
 
+let selected_graph_is_local_only session =
+  match selected_graph session with
+  | Some graph -> graph.Api.origin = Api.Local
+  | None -> false
+
 let selected_graph_is_encrypted session =
   match selected_graph session with
   | Some graph -> graph.Api.e2ee

@@ -1274,8 +1274,18 @@ let graph_deletion_pending_ (current : Model.logseq_model) =
 let graph_deletion_message (current : Model.logseq_model) =
   match current.pending_graph_deletion with
   | Some graph ->
-    tr_named current "Delete the local copy of \"{1}\" from this device?" graph.name
+    if graph.is_local_only then
+      tr_named current "Delete \"{1}\" from this device?" graph.name
+    else
+      tr_named current "Delete the local copy of \"{1}\" from this device?" graph.name
   | None -> ""
+
+let graph_deletion_detail (current : Model.logseq_model) =
+  match current.pending_graph_deletion with
+  | Some graph when graph.is_local_only ->
+    tr current "This graph is stored only on this device. Deleting it permanently removes all pages and blocks."
+  | _ ->
+    tr current "Cloud copies are not deleted. Unsynced changes on this device will be lost."
 
 let graph_password_empty_ (current : Model.logseq_model) =
   String_kit.is_blank current.graph_password

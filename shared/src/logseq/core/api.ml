@@ -27,6 +27,10 @@ type api_file_upload =
   ; headers : (string * string) list
   }
 
+type graph_origin =
+  | Local
+  | Remote
+
 type api_graph =
   { id : string
   ; name : string
@@ -34,6 +38,7 @@ type api_graph =
   ; role : string option
   ; e2ee : bool
   ; ready : bool
+  ; origin : graph_origin
   }
 
 type api_user_keys =
@@ -372,6 +377,11 @@ let graph_of_json input =
   match nonempty_string_member "graph-id" input with
   | None -> None
   | Some id ->
+    let origin =
+      match nonempty_string_member "graph-origin" input with
+      | Some "local" -> Local
+      | _ -> Remote
+    in
     Some
       {
         id;
@@ -383,7 +393,41 @@ let graph_of_json input =
         role = nonempty_string_member "role" input;
         e2ee = bool_member true "graph-e2ee?" input;
         ready = bool_member false "graph-ready-for-use?" input;
+        origin;
       }
+
+let graph_to_catalog_json (graph : api_graph) =
+  let base =
+    [
+      ("graph-id", `String graph.id);
+      ("graph-name", `String graph.name);
+      ("graph-e2ee?", `Bool graph.e2ee);
+      ("graph-ready-for-use?", `Bool graph.ready);
+      ("graph-origin", `String (match graph.origin with Local -> "local" | Remote -> "remote"));
+    ]
+  in
+  let with_schema =
+    match graph.schema_version with
+    | Some version -> ("schema-version", `String version) :: base
+    | None -> base
+  in
+  let with_role =
+    match graph.role with
+    | Some role -> ("role", `String role) :: with_schema
+    | None -> with_schema
+  in
+  `Assoc with_role
+
+let catalog_body_of_graphs graphs =
+  Json.to_string (`Assoc [ ("graphs", `List (List.map graph_to_catalog_json graphs)) ])
+
+let merge_graph_catalogs ~local ~remote =
+  let remote_ids = Hashtbl.create (List.length remote) in
+  List.iter (fun (graph : api_graph) -> Hashtbl.replace remote_ids graph.id ()) remote;
+  let local_only =
+    List.filter (fun (graph : api_graph) -> not (Hashtbl.mem remote_ids graph.id)) local
+  in
+  local_only @ remote
 
 let graphs_from_graphs_body body =
   List.filter_map graph_of_json (list_member "graphs" (Json.from_string body))

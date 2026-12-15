@@ -205,7 +205,7 @@ let graph_changes_reset_the_tag_picker () =
       let load_id = match member "id" (J.from_string (Native_bridge.encode_effect load)) with `Int id -> id | _ -> fail "Missing load id" in
       App_test.send app (Model.DequeueEffect load_id);
       if change = "open" then begin
-        let graphs = [{Model.id = "other"; name = "Other"; is_encrypted = false; is_ready = true; role = None}] in
+        let graphs = [{Model.id = "other"; name = "Other"; is_encrypted = false; is_ready = true; is_local_only = false; role = None}] in
         let catalog = { (projection_for_graph snapshot (Option.get old_graph) true) with Model.graphs } in
         App_test.send app (Model.ApplyCoreSnapshot catalog);
         App_test.send app (Model.RequestOpenGraph "other"); App_test.flush app;

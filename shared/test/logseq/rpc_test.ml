@@ -6593,16 +6593,21 @@ let graph_json_keeps_null_schema_and_readiness_flags () =
       role = None;
       e2ee = false;
       ready = true;
+      origin = Api.Remote;
     }
   in
   check_eq
     (Json.to_string (Rpc.graph_json graph))
-    "{\"id\":\"graph\",\"name\":\"Graph\",\"schemaVersion\":null,\"isEncrypted\":false,\"isReady\":true}";
+    "{\"id\":\"graph\",\"name\":\"Graph\",\"schemaVersion\":null,\"isEncrypted\":false,\"isReady\":true,\"origin\":\"remote\"}";
   check_eq
     (Json.to_string
        (Rpc.graph_json
           { graph with schema_version = Some "v1"; e2ee = true; ready = false }))
-    "{\"id\":\"graph\",\"name\":\"Graph\",\"schemaVersion\":\"v1\",\"isEncrypted\":true,\"isReady\":false}"
+    "{\"id\":\"graph\",\"name\":\"Graph\",\"schemaVersion\":\"v1\",\"isEncrypted\":true,\"isReady\":false,\"origin\":\"remote\"}";
+  check_eq
+    (Json.to_string
+       (Rpc.graph_json { graph with origin = Api.Local }))
+    "{\"id\":\"graph\",\"name\":\"Graph\",\"schemaVersion\":null,\"isEncrypted\":false,\"isReady\":true,\"origin\":\"local\"}"
 
 let search_json_keeps_page_and_breadcrumb_order () =
   let parent : Model.entity_summary = { uuid = "parent"; title = "Parent" } in

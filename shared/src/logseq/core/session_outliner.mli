@@ -88,6 +88,7 @@ val project_outliner_operations :
 val selected_graph :
   Session_types.session -> Api.api_graph option
 
+val selected_graph_is_local_only : Session_types.session -> bool
 val selected_graph_is_encrypted : Session_types.session -> bool
 val selected_graph_is_unlocked : Session_types.session -> bool
 val selected_page_is_tag : Session_types.session -> bool

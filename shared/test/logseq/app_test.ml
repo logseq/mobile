@@ -439,6 +439,7 @@ let graph id name encrypted ready =
     name;
     is_encrypted = encrypted;
     is_ready = ready;
+    is_local_only = false;
     role = None;
   }
 
@@ -11863,7 +11864,7 @@ let library_does_not_offer_an_empty_outline_editor () =
     (not (View_base.node_can_add_first_block_ (page "Library")))
 
 let graph_picker_prioritizes_downloaded_and_recent_graphs () =
-  let graph id = { Model.id; name = id; is_encrypted = false; is_ready = true; role = None } in
+  let graph id = { Model.id; name = id; is_encrypted = false; is_ready = true; is_local_only = false; role = None } in
   let initial = { (Model.initial ()) with Model.graphs = List.map graph ["remote"; "old"; "recent"];
     local_graph_ids = ["old"; "recent"] } in
   let open_graph current graph_id =

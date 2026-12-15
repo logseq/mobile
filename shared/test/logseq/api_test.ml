@@ -246,11 +246,47 @@ let shared_graph_membership_survives_the_rpc_boundary () =
     [ Some "member", `String "member"; Some "manager", `String "manager";
       None, `Null; Some "", `Null ]
 
+let local_graph_origin_roundtrips_and_merges_with_remote_catalog () =
+  let local : Api.api_graph =
+    {
+      id = "local-1";
+      name = "Local Notes";
+      schema_version = Some "65.33";
+      role = None;
+      e2ee = false;
+      ready = true;
+      origin = Api.Local;
+    }
+  in
+  let promoted : Api.api_graph =
+    { local with id = "shared-1"; name = "Promoted Local" }
+  in
+  let encoded = Api.catalog_body_of_graphs [ local; promoted ] in
+  let decoded = Api.graphs_from_graphs_body encoded in
+  check_eq [ local; promoted ] decoded;
+  let remote : Api.api_graph =
+    {
+      id = "shared-1";
+      name = "Promoted Remote";
+      schema_version = Some "65.33";
+      role = Some "manager";
+      e2ee = true;
+      ready = true;
+      origin = Api.Remote;
+    }
+  in
+  let merged = Api.merge_graph_catalogs ~local:decoded ~remote:[ remote ] in
+  check_eq [ local; remote ] merged;
+  check_eq (`String "local") (Util.member "origin" (Rpc_encode.graph_json local));
+  check_eq (`String "remote") (Util.member "origin" (Rpc_encode.graph_json remote))
+
 let cases =
   [
     case "url encoding and secure metadata defaults"
       url_encoding_and_secure_metadata_defaults;
     case "shared graph membership survives the RPC boundary" shared_graph_membership_survives_the_rpc_boundary;
+    case "local graph origin roundtrips and merges with remote catalog"
+      local_graph_origin_roundtrips_and_merges_with_remote_catalog;
     case "read endpoints" read_endpoints;
     case "capture and task bodies" capture_and_task_bodies;
     case "status and transaction requests" status_and_transaction_requests;

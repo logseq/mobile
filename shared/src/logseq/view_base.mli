@@ -307,6 +307,7 @@ val empty_graphs_loading_ : Model.logseq_model -> bool
 val empty_graphs_refreshable_ : Model.logseq_model -> bool
 val graph_deletion_pending_ : Model.logseq_model -> bool
 val graph_deletion_message : Model.logseq_model -> string
+val graph_deletion_detail : Model.logseq_model -> string
 val graph_password_empty_ : Model.logseq_model -> bool
 val graph_unlock_disabled_ : Model.logseq_model -> bool
 val effect_error_present_ : Model.logseq_model -> bool
