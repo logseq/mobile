@@ -334,3 +334,11 @@ Ausführung aus `android/`: `JAVA_HOME=$HOME/.local/share/agent-tools/jdks/temur
 
 - **Lokale Graph-Erstellung bei später verbundenem Sync-Server:** Im ersten Schritt folgt der Erstellpfad dem `localOnly`-Modus; sobald der selbst gehostete Sync-Server dazukommt, erhält `graph_create_sheet` eine explizite Wahl »Lokal« vs. »Sync-Graph«.
 - **iOS-Target:** `apple/` bleibt für Codes `1`/`3` rückwärtskompatibel; eine Umstellung des iOS-Hosts auf Code `5` ist nicht Teil dieser Android-Umsetzung.
+
+## Nachträge nach den Reviews
+
+- **Schreibfehler:** Scheitert der lokale Commit, wird die Verbindung aus `graph.sqlite` neu geladen; gelingt auch das nicht, lädt der nächste Commit sie vorher neu.
+- **Speicherbereinigung:** Nicht im Eingabepfad. Sie läuft beim Schließen eines Graphen und 30 Sekunden nachdem die App in den Hintergrund gegangen ist (`maintainStorage`), nur wenn eine Kompaktierung verwaiste Knoten hinterlassen hat. Messung mit 3000 Blöcken: ein Lauf 83 ms auf der Desktop-CPU, 191 von 197 verwaisten Knoten nach 100 Änderungen entfernt.
+- **Sync-Sperre:** Ein Graph gilt als lokal, wenn Katalog oder geöffnete Laufzeit es sagen. Lokale Graphen nehmen keine Sync-Ereignisse an und lassen sich nicht durch einen Server-Snapshot ersetzen.
+- **Commit-Haken:** `on_authoritative_commit` bekommt die Graph-ID und feuert auch für Shortcut-Notizen in nicht geöffnete lokale Graphen. Fehler im Haken oder in der Folgearbeit (Suchindex, Agenda) gelten nicht als Commit-Fehler.
+- **Bekannte Restpunkte:** Eine laufende Neuindizierung der Suche kann durch die Bereinigung abbrechen und startet bei der nächsten Suche neu. Wird die App beendet, bevor die Bereinigung läuft, bleiben verwaiste Knoten bis zur nächsten Bereinigung liegen.
