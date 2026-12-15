@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import OSLog
 import SwiftUI
@@ -120,6 +121,7 @@ public struct LogseqRootView : View {
             }
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
+                runtime.publishBackgroundRefreshStatus()
                 await runtime.refreshTaskNotificationPermission()
                 runtime.requestTaskReminderRefresh()
                 while !Task.isCancelled {
@@ -138,6 +140,15 @@ public struct LogseqRootView : View {
             .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged)) { _ in
                 runtime.appleReminders.refresh()
             }
+            #if os(iOS)
+            .onReceive(
+                NotificationCenter.default.publisher(for: UIApplication.backgroundRefreshStatusDidChangeNotification)
+                    .merge(with: NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange))
+                    .receive(on: DispatchQueue.main)
+            ) { _ in
+                runtime.publishBackgroundRefreshStatus()
+            }
+            #endif
             .sheet(item: Binding(
                 get: { runtime.presentationCoordinator.appleRemindersRequest },
                 set: { runtime.presentationCoordinator.appleRemindersRequest = $0 }
@@ -697,6 +708,23 @@ public struct LogseqRootView : View {
     func refreshTaskNotificationPermission() async {
         let blocked = await taskReminders.notificationsBlocked()
         try? lgRuntime.applyHostUpdate(kind: "task-notifications-blocked", payload: blocked ? "true" : "false")
+    }
+
+    func publishBackgroundRefreshStatus() {
+        #if os(iOS)
+        let status = UIApplication.shared.backgroundRefreshStatus
+        let payload: String
+        if status == .restricted {
+            payload = "restricted"
+        } else if ProcessInfo.processInfo.isLowPowerModeEnabled {
+            payload = "low-power"
+        } else if status == .denied {
+            payload = "denied"
+        } else {
+            payload = "available"
+        }
+        try? lgRuntime.applyHostUpdate(kind: "background-refresh", payload: payload)
+        #endif
     }
 
     func requestTaskReminderRefresh() {

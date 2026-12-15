@@ -1383,6 +1383,40 @@ let settings_render_the_main_branch_navigation_contract () =
     (descendant_with_identifier renderer root "button.log-copy" = -1
     && descendant_with_identifier renderer root "button.log.done" = -1)
 
+let settings_follow_background_refresh_status () =
+  let opened_settings backend =
+    let app = App.create (backend ()) in
+    start app;
+    send app Model.OpenSettings;
+    flush app;
+    app
+  in
+  let control app = extension_node app "background-refresh-control" in
+  let update app status =
+    send app (Model.SetBackgroundRefresh status);
+    flush app
+  in
+  let ios = opened_settings ios_backend in
+  check_eq ~msg:"available refresh needs no prompt" (control ios) (-1);
+  update ios Model.RefreshDenied;
+  check_eq ~msg:"denied refresh offers system settings"
+    (extension_property ios (control ios) "settings") (Some (Lui_protocol.StringValue "Open system settings"));
+  update ios Model.RefreshLowPower;
+  check ~msg:"low power mode explains the pause without sending users to app settings"
+    (control ios <> -1 && extension_property ios (control ios) "settings" = None);
+  update ios Model.RefreshRestricted;
+  let renderer = Lui_app.runtime ios in
+  let restricted = descendant_with_identifier renderer (main_root renderer ios)
+      "switch.settings.background-app-refresh" in
+  check ~msg:"restricted users see a disabled switch without an actionable prompt"
+    (control ios = -1 && restricted <> -1 && not (property_bool renderer restricted Lui_protocol.Enabled));
+  update ios Model.RefreshDenied;
+  update ios Model.RefreshAvailable;
+  check_eq ~msg:"restoring refresh removes the prompt while settings stay open" (control ios) (-1);
+  let android = opened_settings kotlin_backend in
+  update android Model.RefreshDenied;
+  check_eq ~msg:"Android settings omit the iOS control" (control android) (-1)
+
 let kotlin_settings_sheet_uses_one_bounded_scroll_layout () =
   let application = App.create (kotlin_backend ()) in
   start application;
@@ -11924,6 +11958,7 @@ let cases =
     case "cancel-outliner-editing-has-a-stable-native-effect-payload" cancel_outliner_editing_has_a_stable_native_effect_payload;
     case "returning from profile preserves the sync server draft" returning_from_profile_preserves_the_sync_server_draft;
     case "settings-render-the-main-branch-navigation-contract" settings_render_the_main_branch_navigation_contract;
+    case "settings-follow-background-refresh-status" settings_follow_background_refresh_status;
     case "kotlin-settings-sheet-uses-one-bounded-scroll-layout" kotlin_settings_sheet_uses_one_bounded_scroll_layout;
     case "kotlin-runtime-log-actions-fit-phone-width" kotlin_runtime_log_actions_fit_phone_width;
     case "kotlin-settings-use-full-width-material-controls" kotlin_settings_use_full_width_material_controls;

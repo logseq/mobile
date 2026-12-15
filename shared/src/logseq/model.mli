@@ -39,6 +39,12 @@ type node_deletion =
   | BlockToDelete of sidebar_page
   | PageDeletionWarning of string
 
+type background_refresh =
+  | RefreshAvailable
+  | RefreshDenied
+  | RefreshLowPower
+  | RefreshRestricted
+
 type tasks_tab = TasksToday | TasksUpcoming | TasksAll
 type push_preferences = { enabled : bool; comments : bool; reactions : bool }
 type task_sort = ScheduledDate | DeadlineDate | PageOrder | Status
@@ -486,6 +492,7 @@ type logseq_model =
   ; spell_check : bool
   ; auto_correction : bool
   ; task_notifications_blocked : bool
+  ; background_refresh : background_refresh
   ; automatic_task_reminders : bool
   ; base_url : string
   ; base_url_draft : string
@@ -747,6 +754,7 @@ type logseq_action =
   | ApplySettings
   | ExportGraphDatabase
   | SetTaskNotificationsBlocked of bool
+  | SetBackgroundRefresh of background_refresh
   | OpenExternalURL of string
   | OpenRuntimeLog
   | DismissRuntimeLog

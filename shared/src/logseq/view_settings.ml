@@ -12,6 +12,36 @@ let with_native_control_tint role (control : t) : t =
      tweak
    | _ -> mount context ?parent control)
 
+let background_refresh_settings_rows context model_source =
+  match Lui_ui.profile context with
+  | { profile_os = IOS; profile_host = SwiftUIHost } ->
+    let is state = Signal.map (fun current -> current.Model.background_refresh = state) model_source in
+    let tr key = View_base.tr (Signal.sample model_source) key in
+    let control ?settings ~dismiss message =
+      custom (fun context parent ->
+        let node = Lui_ui.extension context "background-refresh-control" in
+        let set name key = Lui_ui.extension_property context node name (StringValue (tr key)) in
+        set "label" "Background App Refresh";
+        set "message" message;
+        set "dismiss" dismiss;
+        Option.iter (set "settings") settings;
+        attach context parent node;
+        node)
+    in
+    [
+      if_ ~test:(is Model.RefreshDenied)
+        (control ~settings:"Open system settings" ~dismiss:"Cancel"
+           "Background sync may be delayed. In Settings → General → Background App Refresh, turn on both Background App Refresh and Logseq.");
+      if_ ~test:(is Model.RefreshLowPower)
+        (control ~dismiss:"OK"
+           "Low Power Mode pauses Background App Refresh. You can turn it off in Settings → Battery.");
+      if_ ~test:(is Model.RefreshRestricted)
+        (toggle ~text:(tr "Background App Refresh (restricted)")
+           ~accessibility_identifier:"switch.settings.background-app-refresh"
+           ~disabled:true ~checked:false []);
+    ]
+  | _ -> []
+
 let settings_language_choice_radio model_source
     (choice_source : Model.settings_language_choice Signal.signal) send :
     radio_el =
@@ -687,6 +717,7 @@ let settings_form_screen (context : Lui_ui.ui_context) model_source send
       settings_appearance_control context model_source send;
       settings_dark_theme_control context model_source send;
       settings_language_control context model_source send;
+    ] @ background_refresh_settings_rows context model_source @ [
       heading ~value:(View_base.tr (Signal.sample model_source) "Editor") ~foreground:"muted-foreground"
         ~accessibility_identifier:"label.settings.editor" [];
       with_native_control_tint "switch" (toggle

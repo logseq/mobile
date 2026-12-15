@@ -52,6 +52,12 @@ type node_deletion =
   | BlockToDelete of sidebar_page
   | PageDeletionWarning of string
 
+type background_refresh =
+  | RefreshAvailable
+  | RefreshDenied
+  | RefreshLowPower
+  | RefreshRestricted
+
 type tasks_tab = TasksToday | TasksUpcoming | TasksAll
 type push_preferences = { enabled : bool; comments : bool; reactions : bool }
 type task_sort = ScheduledDate | DeadlineDate | PageOrder | Status
@@ -501,6 +507,7 @@ type logseq_model =
   ; spell_check : bool
   ; auto_correction : bool
   ; task_notifications_blocked : bool
+  ; background_refresh : background_refresh
   ; automatic_task_reminders : bool
   ; base_url : string
   ; base_url_draft : string
@@ -762,6 +769,7 @@ type logseq_action =
   | ApplySettings
   | ExportGraphDatabase
   | SetTaskNotificationsBlocked of bool
+  | SetBackgroundRefresh of background_refresh
   | OpenExternalURL of string
   | OpenRuntimeLog
   | DismissRuntimeLog
@@ -942,6 +950,7 @@ let initial () =
     spell_check = true;
     auto_correction = true;
     task_notifications_blocked = false;
+    background_refresh = RefreshAvailable;
     automatic_task_reminders = false;
     base_url = "https://api.logseq.io";
     base_url_draft = "https://api.logseq.io";
@@ -3842,6 +3851,7 @@ let rec update (current : logseq_model) action =
     let id = current.next_effect_id in
     enqueue_effect current (ExportGraphDatabaseEffect id)
   | SetTaskNotificationsBlocked blocked -> {current with task_notifications_blocked = blocked}
+  | SetBackgroundRefresh status -> {current with background_refresh = status}
   | OpenExternalURL url ->
     let id = current.next_effect_id in
     enqueue_effect current (OpenExternalURLEffect (id, url))

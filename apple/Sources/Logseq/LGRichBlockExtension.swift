@@ -28,6 +28,7 @@ enum LGExtensionRegistry {
         )
         try OutlinerRowExtension.register(in: registry, playback: LGYouTubePlaybackState())
         #if os(iOS)
+        try LGBackgroundRefreshControl.register(in: registry)
         try LGComposerAttachmentRemove.register(in: registry)
         try LGComposerInput.register(in: registry)
         try LGComposerReferenceButton.register(in: registry)
