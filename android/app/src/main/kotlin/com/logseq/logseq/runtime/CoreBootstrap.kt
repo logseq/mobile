@@ -28,11 +28,31 @@ internal class CoreBootstrap(
     private val trace: (String) -> Unit = {},
 ) {
     suspend fun restore(state: CoreStartupState): CoreBootstrapResult {
-        val catalogResponse = call(
+        var catalogResponse = call(
             operation = "open catalog",
             request = request(method = "open", path = state.databasePath),
         )
-        val catalog = successfulResult(catalogResponse, operation = "open catalog")
+        var catalog = successfulResult(catalogResponse, operation = "open catalog")
+        val catalogIds = buildSet {
+            val graphs = catalog.optJSONArray("graphs")
+            for (index in 0 until (graphs?.length() ?: 0)) {
+                graphs?.optJSONObject(index)?.optString("id")?.takeIf(String::isNotBlank)?.let(::add)
+            }
+        }
+        if (state.graphsDirectory.isNotEmpty() && state.localGraphIds.any { it !in catalogIds }) {
+            val recovered = call(
+                operation = "recover local graphs",
+                request = request(
+                    method = "dispatch",
+                    action = "recoverLocalGraphs",
+                    payload = JSONObject().put("graphsDirectory", state.graphsDirectory).toString(),
+                ),
+            )
+            if (runCatching { JSONObject(recovered).optBoolean("ok") }.getOrDefault(false)) {
+                catalogResponse = recovered
+                catalog = successfulResult(recovered, operation = "recover local graphs")
+            }
+        }
         val configured = successfulResult(
             call(
                 operation = "configure graph",

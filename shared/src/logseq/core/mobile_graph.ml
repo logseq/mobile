@@ -302,6 +302,130 @@ let open_paths (host : mobile_graph) graph_id active_path checkpoint_path
   report_open started "complete";
   Ok ()
 
+let graph_is_local_only db =
+  match Ds.entid db "db/ident" (Ds.Keyword "logseq.kv/graph-remote?") with
+  | Some eid -> Read.value db eid "kv/value" = Some (Ds.Bool false)
+  | None -> false
+
+let graph_metadata_name db =
+  match Ds.entid db "db/ident" (Ds.Keyword "logseq.kv/graph-name") with
+  | Some eid ->
+    (match Read.value db eid "kv/value" with
+     | Some (Ds.String value) when not (String_kit.is_blank value) ->
+       Some (String.trim value)
+     | _ -> None)
+  | None -> None
+
+let graph_name_from_directory dir_name graph_id =
+  let encoded_id = Api.url_encode graph_id in
+  let strip_suffix suffix value =
+    if String_kit.ends_with ~suffix value then
+      Some (String.sub value 0 (String.length value - String.length suffix))
+    else None
+  in
+  let raw =
+    match strip_suffix ("-" ^ encoded_id) dir_name with
+    | Some prefix -> prefix
+    | None ->
+      (match strip_suffix (" - " ^ encoded_id) dir_name with
+       | Some prefix -> prefix
+       | None ->
+         (match strip_suffix ("-" ^ graph_id) dir_name with
+          | Some prefix -> prefix
+          | None ->
+            (match strip_suffix (" - " ^ graph_id) dir_name with
+             | Some prefix -> prefix
+             | None -> if dir_name = graph_id || dir_name = encoded_id then "" else dir_name)))
+  in
+  let cleaned =
+    String.trim (String.map (fun ch -> if ch = '_' then ' ' else ch) raw)
+  in
+  if cleaned = "" then "Graph" else cleaned
+
+let create_local_graph body =
+  let cleanup active_path =
+    let staging = Store.staging_path active_path in
+    try if Sys.file_exists staging then Sys.remove staging with _ -> ()
+  in
+  try
+    let ( let* ) = Result.bind in
+    let* request = Payload.decode_create_local body in
+    let* () =
+      if Ref_text.is_uuid request.graph_id then Ok ()
+      else Error "createLocalGraph requires a valid UUID graphId"
+    in
+    let* () =
+      if String_kit.is_blank request.name then Error "Enter a graph name"
+      else Ok ()
+    in
+    let* () =
+      if Sys.file_exists request.active_path then
+        Error "A graph database already exists at the target path"
+      else Ok ()
+    in
+    let persist () =
+      let* db =
+        Graph_bootstrap.database ~remote:false request.graph_id false
+          (fun value -> Ok value)
+      in
+      let* rows = Graph_bootstrap.snapshot_rows db in
+      let* () = Store.begin_import request.active_path in
+      let* () = Store.append_rows request.active_path rows in
+      let* () = Store.activate request.active_path in
+      let* () =
+        Checkpoint.save_checkpoint_atomic request.checkpoint_path
+          (Checkpoint.create request.graph_id Graph_bootstrap.schema_version 0)
+      in
+      Ok (request.graph_id, request.name, Graph_bootstrap.schema_version)
+    in
+    match persist () with
+    | Ok _ as ok -> ok
+    | Error _ as err ->
+      cleanup request.active_path;
+      err
+  with error -> Error (Printexc.to_string error)
+
+let recover_local_graphs graphs_dir known_ids =
+  if not (Sys.file_exists graphs_dir) || not (Sys.is_directory graphs_dir) then []
+  else
+    let known = Hashtbl.create (List.length known_ids + 8) in
+    List.iter (fun id -> Hashtbl.replace known id ()) known_ids;
+    let entries = try Array.to_list (Sys.readdir graphs_dir) with _ -> [] in
+    entries
+    |> List.sort String.compare
+    |> List.filter_map (fun dir_name ->
+      let dir_path = Filename.concat graphs_dir dir_name in
+      let active_path = Filename.concat dir_path "graph.sqlite" in
+      let checkpoint_path = Filename.concat dir_path "sync.checkpoint" in
+      if
+        not (try Sys.is_directory dir_path with _ -> false)
+        || not (Sys.file_exists active_path)
+        || not (Sys.file_exists checkpoint_path)
+      then None
+      else
+        match Checkpoint.load_checkpoint checkpoint_path with
+        | Ok (Some checkpoint) when not (Hashtbl.mem known checkpoint.graph_id) ->
+          (match Store.restore_db active_path with
+           | Ok db when graph_is_local_only db ->
+             Hashtbl.replace known checkpoint.graph_id ();
+             let name =
+               match graph_metadata_name db with
+               | Some name -> name
+               | None -> graph_name_from_directory dir_name checkpoint.graph_id
+             in
+             Some
+               {
+                 Api.id = checkpoint.graph_id;
+                 name;
+                 schema_version = Some checkpoint.schema_version;
+                 role = None;
+                 e2ee = false;
+                 ready = true;
+                 origin = Api.Local;
+               }
+           | _ -> None)
+        | _ -> None)
+
 let open_graph (host : mobile_graph) body =
   try
     let ( let* ) = Result.bind in

@@ -2822,6 +2822,67 @@ let rec dispatch session action payload =
           debug ("graph catalog refresh failed: " ^ message));
        graph_catalog_snapshot session
      | None -> graph_catalog_snapshot session)
+  | "createLocalGraph" ->
+    (match h.Types.create_local_graph, payload with
+     | None, _ ->
+       Rpc.failure "graph_create_unavailable" "Local graph creation is unavailable"
+     | _, None ->
+       Rpc.failure "invalid_params" "createLocalGraph requires a JSON payload"
+     | Some create_local, Some body ->
+       (match create_local body with
+        | Error message -> Rpc.failure "graph_create_failed" message
+        | Ok (graph_id, name, schema_version) ->
+          let graph : Api.api_graph =
+            {
+              id = graph_id;
+              name;
+              schema_version = Some schema_version;
+              role = None;
+              e2ee = false;
+              ready = true;
+              origin = Api.Local;
+            }
+          in
+          let local =
+            graph
+            :: List.filter (fun (g : Api.api_graph) -> g.id <> graph_id) s.local_graphs
+          in
+          let remote =
+            List.filter (fun (g : Api.api_graph) -> g.origin = Api.Remote) s.available_graphs
+          in
+          let available_graphs = Api.merge_graph_catalogs ~local ~remote in
+          let config =
+            match s.config with
+            | Some config -> { config with Api.graph_id; graph_name = Some name }
+            | None -> { Api.base_url = ""; graph_id; graph_name = Some name; token = "" }
+          in
+          session.Types.state :=
+            {
+              !(session.state) with
+              local_graphs = local;
+              available_graphs;
+              accepted_server_t = None;
+              config = Some config;
+            };
+          Option.iter (fun save -> save (Api.catalog_body_of_graphs local)) h.Types.save_local_graphs;
+          snapshot_visible session))
+  | "recoverLocalGraphs" -> object_action (fun _ fields ->
+    match Rpc.required_string fields "graphsDirectory", h.Types.recover_local_graphs with
+    | Error message, _ -> Rpc.failure "invalid_params" message
+    | _, None -> graph_catalog_snapshot session
+    | Ok graphs_dir, Some recover ->
+      let known_ids = List.map (fun (g : Api.api_graph) -> g.id) s.available_graphs in
+      let recovered = recover graphs_dir known_ids in
+      if recovered <> [] then begin
+        let local = s.local_graphs @ recovered in
+        let remote =
+          List.filter (fun (g : Api.api_graph) -> g.origin = Api.Remote) s.available_graphs
+        in
+        let available_graphs = Api.merge_graph_catalogs ~local ~remote in
+        session.Types.state := { !(session.state) with local_graphs = local; available_graphs };
+        Option.iter (fun save -> save (Api.catalog_body_of_graphs local)) h.Types.save_local_graphs
+      end;
+      graph_catalog_snapshot session)
   | "createSyncGraph" ->
     Rpc.create_sync_graph s.config payload h.send
       h.Types.ensure_user_keys

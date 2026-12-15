@@ -97,4 +97,87 @@ class AndroidGraphLifecycleTest {
         assertTrue(opened.succeeded)
         assertEquals(listOf("downloading", "decoding", "importing", "opening", null), progress.map { it?.phase })
     }
+
+    @Test
+    fun `creating a local graph uses createLocalGraph and skips snapshot download`() = runBlocking {
+        val root = java.nio.file.Files.createTempDirectory("local-create-test").toFile()
+        try {
+            val graphsDir = java.io.File(root, "graphs").apply { mkdirs() }
+            var persistedGraphId = ""
+            val storage = object : AndroidGraphStorage {
+                var downloads = 0
+                override fun loadStorageState() = AndroidStorageState(
+                    "${root.path}/logseq.sqlite", graphsDir.path, "https://api.logseq.io", "", emptyList(),
+                )
+                override suspend fun downloadGraphSnapshot(
+                    baseUrl: String, graphId: String, accessToken: String, workingDirectory: String,
+                    callCore: suspend (String) -> String,
+                    onProgress: (String, Long, Long?) -> Unit,
+                ): AndroidDownloadedSnapshot {
+                    downloads++
+                    error("local creation must not download snapshots")
+                }
+                override fun persistSelectedGraphId(graphId: String) { persistedGraphId = graphId }
+                override fun deleteTemporaryFile(path: String) = Unit
+            }
+            val actions = mutableListOf<String>()
+            var createdGraphId = ""
+            val lifecycle = AndroidGraphLifecycle(
+                callCore = { raw ->
+                    val params = JSONObject(raw).getJSONObject("params")
+                    val action = params.getString("action")
+                    actions += action
+                    when (action) {
+                        "createLocalGraph" -> {
+                            val payload = JSONObject(params.getString("payload"))
+                            createdGraphId = payload.getString("graphId")
+                            """{"ok":true,"result":{"selectedGraphId":"$createdGraphId","graphs":[{"id":"$createdGraphId","name":"Notes","origin":"local","isEncrypted":false,"isReady":true}]}}"""
+                        }
+                        "selectGraph" -> """{"ok":true,"result":{"selectedGraphId":"$createdGraphId","graphs":[{"id":"$createdGraphId","name":"Notes","origin":"local","isEncrypted":false,"isReady":true}]}}"""
+                        "bootstrapGraph" -> """{"ok":true,"result":{"selectedGraphId":"$createdGraphId","selectedGraphOrigin":"local","graphBootstrap":{"kind":"ready","isEncrypted":false,"syncAllowed":false,"generation":0}}}"""
+                        else -> error("unexpected action: $action")
+                    }
+                },
+                effects = storage,
+                createLocally = { true },
+            )
+            val result = lifecycle.execute(NativeEffect(1, "create-graph", "Notes", value = 0))
+            assertTrue(result.succeeded)
+            assertEquals(listOf("createLocalGraph", "selectGraph", "bootstrapGraph"), actions)
+            assertEquals(createdGraphId, persistedGraphId)
+            assertEquals(0, storage.downloads)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `failed local graph creation removes the newly prepared directory`() = runBlocking {
+        val root = java.nio.file.Files.createTempDirectory("local-create-fail").toFile()
+        try {
+            val graphsDir = java.io.File(root, "graphs").apply { mkdirs() }
+            val storage = object : AndroidGraphStorage {
+                override fun loadStorageState() = AndroidStorageState(
+                    "${root.path}/logseq.sqlite", graphsDir.path, "https://api.logseq.io", "", emptyList(),
+                )
+                override suspend fun downloadGraphSnapshot(
+                    baseUrl: String, graphId: String, accessToken: String, workingDirectory: String,
+                    callCore: suspend (String) -> String,
+                    onProgress: (String, Long, Long?) -> Unit,
+                ): AndroidDownloadedSnapshot = error("unexpected download")
+                override fun persistSelectedGraphId(graphId: String) = Unit
+                override fun deleteTemporaryFile(path: String) = Unit
+            }
+            val lifecycle = AndroidGraphLifecycle(
+                callCore = { """{"ok":false,"error":{"code":"graph_create_failed","message":"disk full"}}""" },
+                effects = storage,
+                createLocally = { true },
+            )
+            val result = lifecycle.execute(NativeEffect(1, "create-graph", "Broken", value = 0))
+            assertEquals(false, result.succeeded)
+            assertEquals(emptyList<java.io.File>(), graphsDir.listFiles()?.toList().orEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

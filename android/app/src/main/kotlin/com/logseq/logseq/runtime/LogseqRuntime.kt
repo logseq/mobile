@@ -259,6 +259,7 @@ internal class LogseqRuntime(
                     callCore = bridge::callCore,
                     effects = platformEffects,
                     accessTokenProvider = platformEffects::restoreAccessToken,
+                    createLocally = { !hasAuthenticatedSession },
                     trace = ::traceGraphLifecycle,
                     onProgress = { progress ->
                         val current = graphProgress

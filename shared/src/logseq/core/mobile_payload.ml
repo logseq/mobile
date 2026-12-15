@@ -15,6 +15,13 @@ type import_snapshot_request =
   ; e2ee : bool
   }
 
+type create_local_graph_request =
+  { graph_id : string
+  ; name : string
+  ; active_path : string
+  ; checkpoint_path : string
+  }
+
 let field fields name =
   List.find_map (fun (key, value) -> if key = name then Some value else None)
     fields
@@ -71,6 +78,19 @@ let decode_import payload =
       let* e2ee = optional_bool fields "isEncrypted" in
       Ok { graph_id; active_path; checkpoint_path; metadata_body; download_path; e2ee }
     | _ -> Error "importSnapshot payload must be an object"
+  with error -> Error (Printexc.to_string error)
+
+let decode_create_local payload =
+  let ( let* ) = Result.bind in
+  try
+    match Yojson.Basic.from_string payload with
+    | `Assoc fields ->
+      let* graph_id = required_string fields "graphId" in
+      let* name = required_string fields "name" in
+      let* active_path = required_string fields "activePath" in
+      let* checkpoint_path = required_string fields "checkpointPath" in
+      Ok { graph_id; name = String.trim name; active_path; checkpoint_path }
+    | _ -> Error "createLocalGraph payload must be an object"
   with error -> Error (Printexc.to_string error)
 
 let decode_sync_event = Journal_sync.decode

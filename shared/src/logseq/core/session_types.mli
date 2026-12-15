@@ -78,6 +78,8 @@ type host_options =
   ; task_lookback : (unit -> Journal_task_dates.lookback) option
   ; show_notifications : (unit -> bool) option
   ; open_graph : (string -> (unit, string) result) option
+  ; create_local_graph : (string -> (string * string * string, string) result) option
+  ; recover_local_graphs : (string -> string list -> Api.api_graph list) option
   ; close_graph : (string -> (unit, string) result) option
   ; import_snapshot : (string -> (unit, string) result) option
   ; model_for_graph : (string -> Cache_model.model) option

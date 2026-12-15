@@ -987,8 +987,115 @@ let cold_launch_favorite_edits_publish_the_sidebar () =
     check_eq ~msg:"a cold-launch favorite edit publishes the current sidebar"
       (favorite_ids (favorite true "cold-favorite")) ["graph-a-page"])
 
+let local_graph_lifecycle_survives_catalog_loss_and_server_refresh () =
+  with_host (fun host dir ->
+      let module U = Yojson.Basic.Util in
+      let catalog_path = Filename.concat dir "logseq.sqlite" in
+      let graphs_dir = Filename.concat dir "graphs" in
+      Unix.mkdir graphs_dir 0o755;
+      let local_id = "625e5ba9-fa25-4385-ad8b-f47d0f844387" in
+      let graph_dir = Filename.concat graphs_dir ("Notizen_Privat-" ^ local_id) in
+      Unix.mkdir graph_dir 0o755;
+      let active = Filename.concat graph_dir "graph.sqlite" in
+      let checkpoint = Filename.concat graph_dir "sync.checkpoint" in
+      let dispatch host action fields =
+        let req =
+          Yojson.Basic.to_string
+            (`Assoc
+               [
+                 ("apiVersion", `Int 1);
+                 ("method", `String "dispatch");
+                 ( "params"
+                 , `Assoc
+                     [
+                       ("action", `String action);
+                       ("payload", `String (Yojson.Basic.to_string (`Assoc fields)));
+                     ] );
+               ])
+        in
+        let raw = Mobile_session.call host req in
+        let parsed = Yojson.Basic.from_string raw in
+        check_eq ~msg:("action " ^ action ^ " failed: " ^ raw) (U.member "ok" parsed) (`Bool true);
+        U.member "result" parsed
+      in
+      ignore (Mobile_session.call host (open_request catalog_path));
+      ignore
+        (dispatch host "configure"
+           [ ("baseUrl", `String "https://sync.example"); ("graphId", `String ""); ("token", `String "tok") ]);
+      let created =
+        dispatch host "createLocalGraph"
+          [
+            ("graphId", `String local_id);
+            ("name", `String "Notizen Privat");
+            ("activePath", `String active);
+            ("checkpointPath", `String checkpoint);
+          ]
+      in
+      check_eq (U.member "selectedGraphId" created) (`String local_id);
+      check_eq (U.member "selectedGraphOrigin" created) (`String "local");
+      (* bootstrapGraph opens the local graph ready and disables sync even with a token. *)
+      let boot =
+        dispatch host "bootstrapGraph"
+          [
+            ("graphId", `String local_id);
+            ("activePath", `String active);
+            ("checkpointPath", `String checkpoint);
+            ("hasAccessToken", `Bool true);
+          ]
+      in
+      let plan = U.member "graphBootstrap" boot in
+      check_eq (U.member "kind" plan) (`String "ready");
+      check_eq (U.member "syncAllowed" plan) (`Bool false);
+      (* Server catalog refresh preserves the local graph alongside remote graphs. *)
+      let after_server =
+        dispatch host "completeGraphCatalog"
+          [
+            ("baseUrl", `String "https://sync.example");
+            ("token", `String "tok");
+            ("status", `Int 200);
+            ("body", `String catalog);
+            ("error", `String "");
+          ]
+      in
+      let graph_ids result =
+        U.member "graphs" result |> U.to_list
+        |> List.map (fun g -> U.member "id" g |> U.to_string)
+      in
+      check_eq (graph_ids after_server) [ local_id; "plain" ];
+      (* shortcutGraphs includes both local and remote graphs. *)
+      let shortcuts =
+        dispatch host "shortcutGraphs" [ ("catalogPath", `String catalog_path) ]
+      in
+      check_eq
+        (shortcuts |> U.to_list |> List.map (fun g -> U.member "id" g |> U.to_string))
+        [ local_id; "plain" ];
+      (* Simulate catalog loss: delete logseq.sqlite and reopen with a fresh session. *)
+      Mobile_database.close host.Mobile_session.database;
+      Sys.remove catalog_path;
+      ignore (Mobile_session.call host (open_request catalog_path));
+      let recovered =
+        dispatch host "recoverLocalGraphs" [ ("graphsDirectory", `String graphs_dir) ]
+      in
+      check_eq (graph_ids recovered) [ local_id ];
+      let first_graph = U.member "graphs" recovered |> U.to_list |> List.hd in
+      check_eq (U.member "name" first_graph) (`String "Notizen Privat");
+      check_eq (U.member "origin" first_graph) (`String "local");
+      (* Reopen catalog to verify recovery was persisted to deltos/local-graphs/v1. *)
+      let reopened =
+        Yojson.Basic.from_string (Mobile_session.call host (open_request catalog_path))
+        |> U.member "result"
+      in
+      check_eq (graph_ids reopened) [ local_id ];
+      (* removeLocalGraph deletes the local entry from catalog. *)
+      let after_remove =
+        dispatch host "removeLocalGraph" [ ("graphId", `String local_id) ]
+      in
+      check_eq (graph_ids after_remove) [])
+
 let cases =
-  [ case "shortcut capture persists in a graph without opening it in the app" shortcut_captures_without_an_open_graph;
+  [ case "local graph lifecycle survives catalog loss and server refresh"
+      local_graph_lifecycle_survives_catalog_loss_and_server_refresh;
+    case "shortcut capture persists in a graph without opening it in the app" shortcut_captures_without_an_open_graph;
     case "local graph removal allows redownload in the same session" local_graph_removal_allows_redownload_in_the_same_session;
     case "offline edits survive logout restart and sync with new credentials" offline_edits_survive_logout_restart_and_sync_with_new_credentials;
     case "configured task statuses survive snapshots edits and reopen" configured_task_statuses_survive_snapshots_edits_and_reopen;

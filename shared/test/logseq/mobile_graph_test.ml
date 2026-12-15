@@ -564,8 +564,83 @@ let invalid_snapshot_does_not_replace_the_open_runtime_or_checkpoint () =
         (expect_ok (Store.restore_db (Filename.concat dir "graph.sqlite"))
          : Ds.db))
 
+let create_local_graph_and_recover_untracked_folders () =
+  with_directory (fun dir ->
+      let graphs_dir = Filename.concat dir "graphs" in
+      Unix.mkdir graphs_dir 0o755;
+      let local_id = "625e5ba9-fa25-4385-ad8b-f47d0f844387" in
+      let local_dir = Filename.concat graphs_dir ("My_Notes-" ^ local_id) in
+      Unix.mkdir local_dir 0o755;
+      let local_active = Filename.concat local_dir "graph.sqlite" in
+      let local_checkpoint = Filename.concat local_dir "sync.checkpoint" in
+      let payload =
+        json_object
+          [
+            ("graphId", `String local_id);
+            ("name", `String "My Notes");
+            ("activePath", `String local_active);
+            ("checkpointPath", `String local_checkpoint);
+          ]
+      in
+      let created_id, created_name, schema_version =
+        expect_ok (Mobile.create_local_graph payload)
+      in
+      check_eq created_id local_id;
+      check_eq created_name "My Notes";
+      check_eq schema_version Bootstrap.schema_version;
+      check (Sys.file_exists local_active);
+      check (Sys.file_exists local_checkpoint);
+      check (not (Sys.file_exists (Store.staging_path local_active)));
+      check_eq
+        (Checkpoint.load_checkpoint local_checkpoint)
+        (Ok (Some (Checkpoint.create local_id Bootstrap.schema_version 0)));
+      let db = expect_ok (Store.restore_db local_active) in
+      check (Mobile.graph_is_local_only db);
+      (* Duplicate creation at the same path fails without leaving a staging file. *)
+      check (error (Mobile.create_local_graph payload));
+      check (not (Sys.file_exists (Store.staging_path local_active)));
+      (* Invalid UUID is rejected. *)
+      check
+        (error
+           (Mobile.create_local_graph
+              (json_object
+                 [
+                   ("graphId", `String "not-a-uuid");
+                   ("name", `String "Bad");
+                   ("activePath", `String (Filename.concat dir "bad.sqlite"));
+                   ("checkpointPath", `String (Filename.concat dir "bad.checkpoint"));
+                 ])));
+      (* A remote synced graph folder must NOT be recovered as local-only. *)
+      let remote_id = "11111111-2222-4333-8444-555555555555" in
+      let remote_dir = Filename.concat graphs_dir ("Cloud_Graph-" ^ remote_id) in
+      Unix.mkdir remote_dir 0o755;
+      let remote_active = Filename.concat remote_dir "graph.sqlite" in
+      let remote_checkpoint = Filename.concat remote_dir "sync.checkpoint" in
+      let remote_db =
+        expect_ok (Bootstrap.database ~remote:true remote_id false (fun s -> Ok s))
+      in
+      let remote_rows = expect_ok (Bootstrap.snapshot_rows remote_db) in
+      expect_ok (Store.begin_import remote_active);
+      expect_ok (Store.append_rows remote_active remote_rows);
+      expect_ok (Store.activate remote_active);
+      expect_ok
+        (Checkpoint.save_checkpoint_atomic remote_checkpoint
+           (Checkpoint.create remote_id Bootstrap.schema_version 5));
+      let recovered = Mobile.recover_local_graphs graphs_dir [] in
+      check_eq 1 (List.length recovered);
+      let first = List.hd recovered in
+      check_eq first.Api.id local_id;
+      check_eq first.name "My Notes";
+      check_eq first.origin Api.Local;
+      check_eq first.e2ee false;
+      check_eq first.ready true;
+      (* Already-known graph IDs are skipped cleanly. *)
+      check_eq [] (Mobile.recover_local_graphs graphs_dir [ local_id ]))
+
 let cases =
   [
+    case "create local graph and recover untracked folders"
+      create_local_graph_and_recover_untracked_folders;
     case "asset path resolution follows the current graph"
       asset_path_resolution_follows_the_current_graph;
     case "unopened host preserves query and command defaults"

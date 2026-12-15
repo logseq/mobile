@@ -27,29 +27,59 @@ internal class AndroidGraphLifecycle(
     private val callCore: suspend (String) -> String,
     private val effects: AndroidGraphStorage,
     private val accessTokenProvider: suspend () -> String? = { "" },
+    private val createLocally: () -> Boolean = { false },
     private val trace: (String) -> Unit = {},
     private val onProgress: (AndroidGraphProgress?) -> Unit = {},
 ) {
     suspend fun execute(effect: NativeEffect): NativeEffectResolution = try {
         when (effect.kind) {
             "create-graph" -> {
-                val created = call(
-                    "createSyncGraph",
-                    payload = JSONObject()
-                        .put("name", effect.text)
-                        .put("isEncrypted", effect.value == 1L)
-                        .put("password", effect.metadata ?: JSONObject.NULL)
-                        .toString(),
-                )
-                failure(created)?.let { return it }
-                val graphId = selectedGraphId(created)
-                if (graphId.isEmpty()) {
-                    return NativeEffectResolution.Discard(
-                        succeeded = false,
-                        message = "The created graph has no selected identifier",
+                if (createLocally()) {
+                    val name = effect.text.trim()
+                    if (name.isEmpty()) {
+                        return NativeEffectResolution.Discard(
+                            succeeded = false,
+                            message = "graph_create_failed\nEnter a graph name",
+                        )
+                    }
+                    val graphId = java.util.UUID.randomUUID().toString()
+                    val state = effects.loadStorageState()
+                    val graphsDir = File(state.graphsDirectory)
+                    val existedBefore = AndroidGraphLocalStorage.directory(graphsDir, graphId, name).exists()
+                    val directory = AndroidGraphLocalStorage.prepare(graphsDir, graphId, name)
+                    val created = call(
+                        "createLocalGraph",
+                        payload = JSONObject()
+                            .put("graphId", graphId)
+                            .put("name", name)
+                            .put("activePath", "${directory.path}/graph.sqlite")
+                            .put("checkpointPath", "${directory.path}/sync.checkpoint")
+                            .toString(),
                     )
+                    failure(created)?.let {
+                        if (!existedBefore) directory.deleteRecursively()
+                        return it
+                    }
+                    openGraph(graphId)
+                } else {
+                    val created = call(
+                        "createSyncGraph",
+                        payload = JSONObject()
+                            .put("name", effect.text)
+                            .put("isEncrypted", effect.value == 1L)
+                            .put("password", effect.metadata ?: JSONObject.NULL)
+                            .toString(),
+                    )
+                    failure(created)?.let { return it }
+                    val graphId = selectedGraphId(created)
+                    if (graphId.isEmpty()) {
+                        return NativeEffectResolution.Discard(
+                            succeeded = false,
+                            message = "The created graph has no selected identifier",
+                        )
+                    }
+                    openGraph(graphId)
                 }
-                openGraph(graphId)
             }
             "open-graph" -> openGraph(effect.text)
             "unlock-graph" -> resolution(call("unlockGraph", payload = effect.text))

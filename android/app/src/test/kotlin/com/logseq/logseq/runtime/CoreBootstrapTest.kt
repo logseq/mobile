@@ -28,4 +28,32 @@ class CoreBootstrapTest {
             } finally { directory.deleteRecursively() }
         }
     }
+
+    @Test fun untrackedLocalGraphTriggersCatalogRecoveryAndOpensWithoutToken(): Unit = runBlocking {
+        val directory = Files.createTempDirectory("local-recover-bootstrap").toFile()
+        val actions = mutableListOf<String>()
+        try {
+            val result = CoreBootstrap({ raw ->
+                val request = JSONObject(raw)
+                val method = request.getString("method")
+                val action = request.getJSONObject("params").optString("action")
+                actions += if (method == "open") "open" else action
+                val response = when {
+                    method == "open" -> JSONObject("""{"graphs":[]}""")
+                    action == "recoverLocalGraphs" ->
+                        JSONObject("""{"graphs":[{"id":"local-1","name":"Recovered","isEncrypted":false,"origin":"local"}]}""")
+                    action == "configure" -> JSONObject("""{"isGraphUnlocked":true}""")
+                    action == "openGraph" -> JSONObject("""{"selectedGraphId":"local-1","selectedGraphOrigin":"local"}""")
+                    else -> error("unexpected action: $action")
+                }
+                JSONObject().put("ok", true).put("result", response).toString()
+            }).restore(CoreStartupState(
+                "${directory.path}/logseq.sqlite", "${directory.path}/graphs",
+                "https://api.logseq.io", "local-1", listOf("local-1"), accessToken = "",
+            ))
+            assertEquals(listOf("open", "recoverLocalGraphs", "configure", "openGraph"), actions)
+            assertNotNull(result.graphResponse)
+            assertTrue(result.catalogResponse.contains("Recovered"))
+        } finally { directory.deleteRecursively() }
+    }
 }

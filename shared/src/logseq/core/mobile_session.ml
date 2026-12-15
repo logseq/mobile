@@ -79,6 +79,8 @@ let host_options ?journal_tasks ?show_journal_tasks (database : Database.mobile_
              Sqlite.store_string catalog local_graphs_catalog_address body)
        | None -> None);
     open_graph = Some (fun body -> Graph.open_graph graph body);
+    create_local_graph = Some Graph.create_local_graph;
+    recover_local_graphs = Some Graph.recover_local_graphs;
     close_graph = Some (Database.close_graph database);
     import_snapshot = Some (fun body -> Graph.import_snapshot graph body);
     model_for_graph =

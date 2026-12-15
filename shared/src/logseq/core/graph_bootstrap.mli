@@ -13,7 +13,7 @@ val fresh_local_graph_uuid : unit -> string
 val schema : Datascript.schema
 val native_schema : Datascript.schema
 val kv : string -> Datascript.value -> Datascript.tx_op
-val graph_metadata : string -> bool -> int -> Datascript.tx_op list
+val graph_metadata : ?remote:bool -> string -> bool -> int -> Datascript.tx_op list
 val scalar_tx_value : Datascript.tx_value -> Datascript.value
 val normalize_scalar_maps : Datascript.tx_op -> Datascript.tx_op
 val valid_ref_value : Datascript.value -> bool
@@ -34,6 +34,7 @@ val encrypt_database :
 val install_canonical_entities :
   Datascript.tx_op list -> Datascript.storage -> Datascript.db
 val database :
+  ?remote:bool ->
   string ->
   bool ->
   (string -> (string, string) result) ->
