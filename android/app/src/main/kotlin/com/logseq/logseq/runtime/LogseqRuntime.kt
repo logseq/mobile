@@ -764,6 +764,9 @@ internal class LogseqRuntime(
     private val mainThreadEffectKinds = setOf(
         "present-account-profile",
         "present-attachment",
+        "open-graph",
+        "unlock-graph",
+        "create-graph",
         "delete-local-graph",
         "save-settings",
         "sign-in",
