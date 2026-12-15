@@ -698,7 +698,7 @@ let settings_kotlin_screen (context : Lui_ui.ui_context) model_source
                ~on_press:(press send (Model.OpenExternalURL "https://logseq.com/privacy-policy"))
                ~text:(View_base.tr (Signal.sample model_source) "Privacy Policy") [];
            ]);
-      if_ ~test:(Signal.map (fun (current : Model.logseq_model) -> current.authentication_state = "signedIn") model_source)
+      if_ ~test:(Signal.map (fun current -> not (View_base.authentication_required_ current || View_base.local_only_mode_ current)) model_source)
         (android_settings_group ~padding_horizontal:16 [settings_sign_out_row model_source context send]);
     ]
 
@@ -708,7 +708,7 @@ let settings_kotlin_screen (context : Lui_ui.ui_context) model_source
    separators, Logseq accent toggles). *)
 let settings_form_screen (context : Lui_ui.ui_context) model_source send
     : t =
-  let can_sign_out = Signal.map (fun (current : Model.logseq_model) -> current.authentication_state = "signedIn") model_source in
+  let can_sign_out = Signal.map (fun current -> not (View_base.authentication_required_ current || View_base.local_only_mode_ current)) model_source in
   let version_row label value_signal identifier : t =
     row ~cross:`center ~accessibility_identifier:identifier
       [
