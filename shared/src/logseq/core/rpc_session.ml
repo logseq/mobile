@@ -3392,6 +3392,13 @@ let rec dispatch session action payload =
         | _ -> false in
       success session (`Assoc ["searchIndexReady", `Bool ready])
     | Error message -> Rpc.failure "invalid_search_maintenance" message)
+  | "maintainStorage" ->
+    let collected =
+      match h.Types.graph_maintain_storage with
+      | Some maintain -> maintain ()
+      | None -> false
+    in
+    success session (`Assoc ["storageCollected", `Bool collected])
   | "composerTags" -> composer_tags session
   | "composerReferences" -> object_action (fun _ fields -> composer_references session fields)
   | "sendTagged" -> object_action (send_tagged session)

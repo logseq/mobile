@@ -670,8 +670,7 @@ let local_graph_commits_persist_directly_and_measure_kvs () =
       let anchor = List.hd blocks_initial in
       let rows_before = List.length (Graph_sqlite.list_stored_addresses active) in
       let initial_hook_calls = !hook_calls in
-      let rows_at = Hashtbl.create 8 in
-      for i = 1 to 128 do
+      for i = 1 to 100 do
         let op =
           Graph_runtime.queued_operation opened.read_runtime
             ("local-op-" ^ string_of_int i)
@@ -684,20 +683,20 @@ let local_graph_commits_persist_directly_and_measure_kvs () =
                     else "Local edit #" ^ string_of_int (i - 1));
                })
         in
-        expect_ok (Mobile.stage host op);
-        if List.mem i [ 62; 63; 64; 100; 126; 127; 128 ] then
-          Hashtbl.replace rows_at i
-            (List.length (Graph_sqlite.list_stored_addresses active))
+        expect_ok (Mobile.stage host op)
       done;
-      let at n = Hashtbl.find rows_at n in
-      check ~msg:"periodic KVS GC reclaims orphaned nodes at commit 63"
-        (at 63 < at 62 && at 63 <= rows_before + 30);
-      check ~msg:"100 local commits stay bounded by periodic KVS GC"
-        (at 100 < 350);
-      check ~msg:"periodic KVS GC keeps row count flat across cycles"
-        (at 127 = at 63 && at 127 < at 126);
-      check_eq (!hook_calls - initial_hook_calls) 128;
-      check (!hook_datoms >= 128);
+      let rows_after_100 = List.length (Graph_sqlite.list_stored_addresses active) in
+      check ~msg:"typing hot path defers KVS GC until idle or close"
+        (!(opened.read_runtime.local_kvs_gc_pending) && rows_after_100 > rows_before);
+      check ~msg:"idle/close KVS GC collects orphaned nodes"
+        (Mobile.collect_local_garbage host);
+      let rows_after_gc = List.length (Graph_sqlite.list_stored_addresses active) in
+      check ~msg:"KVS GC reclaims orphaned nodes back to live floor"
+        (rows_after_gc < rows_after_100 && rows_after_gc <= rows_before + 30);
+      check ~msg:"second KVS GC call without new compaction is a no-op"
+        (not (Mobile.collect_local_garbage host));
+      check_eq (!hook_calls - initial_hook_calls) 100;
+      check (!hook_datoms >= 100);
       check_eq (Pending_ops.list active) [];
       check_eq
         (Checkpoint.load_checkpoint checkpoint)
@@ -711,7 +710,7 @@ let local_graph_commits_persist_directly_and_measure_kvs () =
         List.find_opt (fun (b : Cache_model.block) -> b.uuid = anchor.uuid) reopened_blocks
       in
       check_eq (Option.map (fun (b : Cache_model.block) -> b.title) updated)
-        (Some "Local edit #128"))
+        (Some "Local edit #100"))
 
 let failed_local_write_rolls_back_conn_and_storage_tail () =
   with_directory (fun dir ->
@@ -879,8 +878,98 @@ let throwing_authoritative_hook_does_not_fail_committed_local_edit () =
       in
       check_eq title (Some "Committed despite hook error"))
 
+let local_graph_kvs_gc_on_large_graph () =
+  with_directory (fun dir ->
+      let local_id = "8e5e5ba9-fa25-4385-ad8b-f47d0f844390" in
+      let active = Filename.concat dir "graph.sqlite" in
+      let checkpoint = Filename.concat dir "sync.checkpoint" in
+      ignore
+        (expect_ok
+           (Mobile.create_local_graph
+              (json_object
+                 [
+                   ("graphId", `String local_id);
+                   ("name", `String "Large Local");
+                   ("activePath", `String active);
+                   ("checkpointPath", `String checkpoint);
+                 ])));
+      (* Seed 3,000 blocks into the local graph to measure realistic GC latency. *)
+      let () =
+        let db = expect_ok (Store.restore_db active) in
+        let page_uuid = "00000001-2026-0101-0000-000000000000" in
+        let page_tx =
+          [
+            Ds.Add (Ds.Temp_id "-1", "block/uuid", Ds.Uuid page_uuid);
+            Ds.Add (Ds.Temp_id "-1", "block/name", Ds.String "large-page");
+            Ds.Add (Ds.Temp_id "-1", "block/title", Ds.String "Large Page");
+            Ds.Add (Ds.Temp_id "-1", "block/created-at", Ds.Int64 1_700_000_000_000L);
+            Ds.Add (Ds.Temp_id "-1", "block/updated-at", Ds.Int64 1_700_000_000_000L);
+          ]
+        in
+        let db = Ds.db_with page_tx db in
+        let page_eid = Option.get (Ds.entid db "block/uuid" (Ds.Uuid page_uuid)) in
+        let block_ops =
+          List.init 3000 (fun idx ->
+              let tid = Ds.Temp_id (Printf.sprintf "-%d" (idx + 10)) in
+              let uuid = Printf.sprintf "99999999-0000-4000-8000-%012d" (idx + 1) in
+              [
+                Ds.Add (tid, "block/uuid", Ds.Uuid uuid);
+                Ds.Add (tid, "block/title", Ds.String (Printf.sprintf "Seeded block #%d" idx));
+                Ds.Add (tid, "block/page", Ds.Ref page_eid);
+                Ds.Add (tid, "block/parent", Ds.Ref page_eid);
+                Ds.Add (tid, "block/order", Ds.String (Printf.sprintf "a%05d" idx));
+                Ds.Add (tid, "block/created-at", Ds.Int64 (Int64.of_int (1_700_000_000_000 + idx)));
+                Ds.Add (tid, "block/updated-at", Ds.Int64 (Int64.of_int (1_700_000_000_000 + idx)));
+              ])
+          |> List.flatten
+        in
+        let storage = Store.storage active in
+        let db = Ds.db_with block_ops db in
+        ignore (Ds.store ~storage db);
+        Ds.collect_garbage storage
+      in
+      let host = host () in
+      expect_ok (Mobile.open_paths host local_id active checkpoint false);
+      let opened = expect_opened !(host.current) in
+      let anchor = List.hd (Option.value ~default:[] (Mobile.blocks host)) in
+      let rows_before = List.length (Graph_sqlite.list_stored_addresses active) in
+      for i = 1 to 100 do
+        let op =
+          Graph_runtime.queued_operation opened.read_runtime
+            ("large-edit-" ^ string_of_int i)
+            (Pending_ops.Save_title
+               {
+                 uuid = anchor.uuid;
+                 title = "Large graph edit #" ^ string_of_int i;
+                 expected_title =
+                   (if i = 1 then anchor.title
+                    else "Large graph edit #" ^ string_of_int (i - 1));
+               })
+        in
+        expect_ok (Mobile.stage host op)
+      done;
+      let rows_after_edits = List.length (Graph_sqlite.list_stored_addresses active) in
+      check !(opened.read_runtime.local_kvs_gc_pending);
+      let collected = Mobile.collect_local_garbage host in
+      let rows_after_gc = List.length (Graph_sqlite.list_stored_addresses active) in
+      check collected;
+      check (rows_after_gc < rows_after_edits);
+      check (rows_after_gc <= rows_before + 30);
+      (* Confirm graph remains readable after GC on the 3,000-block graph. *)
+      let fresh = Mobile.create host.crypto in
+      expect_ok (Mobile.open_paths fresh local_id active checkpoint false);
+      let persisted = Option.get (Mobile.authoritative_db fresh) in
+      check_eq
+        (Option.bind (Ds.entid persisted "block/uuid" (Ds.Uuid anchor.uuid)) (fun eid ->
+             match Graph_read.value persisted eid "block/title" with
+             | Some (Ds.String value) -> Some value
+             | _ -> None))
+        (Some "Large graph edit #100"))
+
 let cases =
   [
+    case "local graph kvs gc runs cleanly off hot path on large graph"
+      local_graph_kvs_gc_on_large_graph;
     case "throwing authoritative hook does not fail committed local edit"
       throwing_authoritative_hook_does_not_fail_committed_local_edit;
     case "failed local write rolls back conn and storage tail"

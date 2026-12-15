@@ -112,6 +112,7 @@ let host_options ?journal_tasks ?show_journal_tasks (database : Database.mobile_
       Some (fun uuid titles -> Graph.normalize_titles graph uuid titles);
     graph_search = Some (fun query -> Graph.search graph query);
     graph_maintain_search_index = Some (Graph.maintain_search_index graph);
+    graph_maintain_storage = Some (fun () -> Graph.collect_local_garbage graph);
     graph_search_page = Some (Graph.search_page graph);
     graph_due_flashcards =
       Some (fun now -> Graph.due_flashcards graph now);

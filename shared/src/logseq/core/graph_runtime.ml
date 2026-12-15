@@ -58,14 +58,32 @@ type graph_runtime =
   ; auto_create_today : bool
   ; commit_locally : bool
   ; conn_needs_reload : bool ref
-  ; local_commits_since_gc : int ref
+  ; local_kvs_gc_pending : bool ref
   ; on_authoritative_commit :
       (before:Ds.db -> after:Ds.db -> Ds.datom list -> unit) option
   }
 
-(* Periodically reclaim orphaned B-tree nodes left behind by DataScript tail
-   compactions in local-only graphs without paying GC cost on every edit. *)
-let local_commit_gc_interval = 64
+(* Reclaim orphaned B-tree nodes left behind by DataScript tail compactions
+   outside the typing hot path (on app background or graph close). *)
+let collect_local_garbage ?(force = false) runtime =
+  if not runtime.commit_locally || (not force && not !(runtime.local_kvs_gc_pending))
+  then false
+  else begin
+    runtime.local_kvs_gc_pending := false;
+    match (Ds.conn_db runtime.conn).Ds.storage_ref with
+    | None -> false
+    | Some storage ->
+      (try
+         Ds.collect_garbage storage;
+         true
+       with error ->
+         let line =
+           "LOGSEQ_LOCAL_KVS_GC_ERROR error=" ^ Printexc.to_string error
+         in
+         Metric_log.line line;
+         prerr_endline line;
+         false)
+  end
 
 (* How many flattened journal blocks the first snapshot materializes:
    enough for the screens the virtual list can show at launch. Any
@@ -495,7 +513,7 @@ let create_base path server_t conn options =
       auto_create_today = options.auto_create_today;
       commit_locally = options.commit_locally;
       conn_needs_reload = ref false;
-      local_commits_since_gc = ref 0;
+      local_kvs_gc_pending = ref false;
       on_authoritative_commit = options.on_authoritative_commit;
       search_index;
       state =
@@ -778,15 +796,8 @@ let commit_local_report runtime ~journal_tasks ~visible_before ~before
         Error ("commit local graph change: " ^ Printexc.to_string error)
   in
   let s = state runtime in
-  if report.Ds.tx_data <> [] then begin
-    incr runtime.local_commits_since_gc;
-    if !(runtime.local_commits_since_gc) >= local_commit_gc_interval then begin
-      runtime.local_commits_since_gc := 0;
-      Option.iter
-        (fun storage -> try Ds.collect_garbage storage with _ -> ())
-        (Ds.conn_db runtime.conn).Ds.storage_ref
-    end
-  end;
+  if report.Ds.tx_data <> [] && Ds.Conn.storage_tail runtime.conn = [] then
+    runtime.local_kvs_gc_pending := true;
   let after = Ds.conn_db runtime.conn in
   let projected = Dev_sync.Sync_replay.display_db_from_server after in
   runtime.state :=

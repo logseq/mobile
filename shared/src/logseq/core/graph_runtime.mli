@@ -37,7 +37,7 @@ type graph_runtime =
   ; auto_create_today : bool
   ; commit_locally : bool
   ; conn_needs_reload : bool ref
-  ; local_commits_since_gc : int ref
+  ; local_kvs_gc_pending : bool ref
   ; on_authoritative_commit :
       (before:Datascript.db -> after:Datascript.db -> Datascript.datom list -> unit) option
   }
@@ -53,6 +53,7 @@ val trace_stage : string -> float -> string -> unit
 val search_error : string -> exn -> unit
 val refresh_search : graph_runtime -> unit
 val search_index_pending : graph_runtime -> bool
+val collect_local_garbage : ?force:bool -> graph_runtime -> bool
 val refresh_search_affected :
   graph_runtime -> Datascript.db -> Pending_ops.pending_intent -> Datascript.tx_op list -> unit
 val refresh_search_after_rebase :

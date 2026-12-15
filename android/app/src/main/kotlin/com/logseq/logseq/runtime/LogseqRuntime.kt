@@ -575,6 +575,11 @@ internal class LogseqRuntime(
             while (activityStopped && widgetRefreshPending) {
                 widgetRefreshPending = false
                 AndroidWidgetContent.refresh(activity.applicationContext, bridge::callCore)
+                runCatching {
+                    bridge.callCore(
+                        """{"apiVersion":1,"method":"dispatch","params":{"action":"maintainStorage"}}""",
+                    )
+                }
             }
         }
     }

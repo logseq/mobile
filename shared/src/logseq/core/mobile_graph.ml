@@ -144,6 +144,11 @@ let maintain_search_index (host : mobile_graph) graph_id =
     (Runtime.state opened.read_runtime).search_index_is_fresh
   | _ -> false
 
+let collect_local_garbage ?force (host : mobile_graph) =
+  match !(host.current) with
+  | Some opened -> Runtime.collect_local_garbage ?force opened.read_runtime
+  | None -> false
+
 let due_flashcards (host : mobile_graph) now =
   match !(host.current) with
   | Some opened -> Runtime.due_flashcards opened.read_runtime now

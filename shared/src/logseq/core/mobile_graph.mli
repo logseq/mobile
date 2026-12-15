@@ -54,6 +54,7 @@ val normalize_titles :
 val search : mobile_graph -> string -> Search_index.indexed_search_hit list
 val pending_search_index : mobile_graph -> string option
 val maintain_search_index : mobile_graph -> string -> bool
+val collect_local_garbage : ?force:bool -> mobile_graph -> bool
 val due_flashcards : mobile_graph -> int -> Flashcards.due_card list
 val review_flashcard :
   mobile_graph ->
