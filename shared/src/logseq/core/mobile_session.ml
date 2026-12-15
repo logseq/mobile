@@ -60,6 +60,11 @@ let host_options ?journal_tasks ?show_journal_tasks (database : Database.mobile_
          Some
            (fun () -> Sqlite.restore_string catalog local_graphs_catalog_address)
        | None -> None);
+    load_local_recovery_skipped =
+      (match catalog with
+       | Some catalog ->
+         Some (fun () -> load_page_uuids "deltos/local-recovery-skipped/" catalog "v1")
+       | None -> None);
     load_collapsed_nodes = Option.map (load_page_uuids "logseq/collapsed-nodes/v1/") catalog;
     save_collapsed_nodes = Option.map (save_page_uuids "logseq/collapsed-nodes/v1/") catalog;
     load_recent_pages = Option.map (load_page_uuids "logseq/recent-pages/v1/") catalog;
@@ -77,6 +82,11 @@ let host_options ?journal_tasks ?show_journal_tasks (database : Database.mobile_
          Some
            (fun body ->
              Sqlite.store_string catalog local_graphs_catalog_address body)
+       | None -> None);
+    save_local_recovery_skipped =
+      (match catalog with
+       | Some catalog ->
+         Some (save_page_uuids "deltos/local-recovery-skipped/" catalog "v1")
        | None -> None);
     open_graph = Some (fun body -> Graph.open_graph graph body);
     create_local_graph = Some Graph.create_local_graph;

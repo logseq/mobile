@@ -58,4 +58,30 @@ class CoreBootstrapTest {
             assertTrue(result.catalogRecoveryResponse!!.contains("Recovered"))
         } finally { directory.deleteRecursively() }
     }
+
+    @Test fun alreadyCheckedRemoteGraphDoesNotTriggerRecoveryAgain(): Unit = runBlocking {
+        val directory = Files.createTempDirectory("checked-remote-bootstrap").toFile()
+        val actions = mutableListOf<String>()
+        try {
+            val result = CoreBootstrap({ raw ->
+                val request = JSONObject(raw)
+                val method = request.getString("method")
+                val action = request.getJSONObject("params").optString("action")
+                actions += if (method == "open") "open" else action
+                val response = when {
+                    method == "open" ->
+                        JSONObject("""{"graphs":[],"recoveryCheckedGraphIds":["remote-1"]}""")
+                    action == "configure" -> JSONObject("""{"isGraphUnlocked":false}""")
+                    else -> error("unexpected action: $action")
+                }
+                JSONObject().put("ok", true).put("result", response).toString()
+            }).restore(CoreStartupState(
+                "${directory.path}/logseq.sqlite", "${directory.path}/graphs",
+                "https://api.logseq.io", "", listOf("remote-1"), accessToken = "",
+            ))
+            assertEquals(listOf("open", "configure"), actions)
+            assertNull(result.catalogRecoveryResponse)
+            assertNull(result.graphResponse)
+        } finally { directory.deleteRecursively() }
+    }
 }

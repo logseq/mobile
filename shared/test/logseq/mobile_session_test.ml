@@ -1069,7 +1069,20 @@ let local_graph_lifecycle_survives_catalog_loss_and_server_refresh () =
       check_eq
         (shortcuts |> U.to_list |> List.map (fun g -> U.member "id" g |> U.to_string))
         [ local_id; "plain" ];
-      (* Simulate catalog loss: delete logseq.sqlite and reopen with a fresh session. *)
+      (* Simulate catalog loss with an uncataloged synced remote folder alongside the local graph. *)
+      let remote_folder_id = "77777777-8888-4999-8aaa-bbbbbbbbbbbb" in
+      let remote_folder = Filename.concat graphs_dir ("Cloud-" ^ remote_folder_id) in
+      Unix.mkdir remote_folder 0o755;
+      let oc = open_out_bin (Filename.concat remote_folder "graph.sqlite") in
+      output_string oc "unopened-remote-db";
+      close_out oc;
+      (match
+         Sync_checkpoint.save_checkpoint_atomic
+           (Filename.concat remote_folder "sync.checkpoint")
+           (Sync_checkpoint.create remote_folder_id Graph_bootstrap.schema_version 9)
+       with
+       | Ok () -> ()
+       | Error message -> fail message);
       Mobile_database.close host.Mobile_session.database;
       Sys.remove catalog_path;
       ignore (Mobile_session.call host (open_request catalog_path));
@@ -1077,15 +1090,20 @@ let local_graph_lifecycle_survives_catalog_loss_and_server_refresh () =
         dispatch host "recoverLocalGraphs" [ ("graphsDirectory", `String graphs_dir) ]
       in
       check_eq (graph_ids recovered) [ local_id ];
+      let checked_ids result =
+        U.member "recoveryCheckedGraphIds" result |> U.to_list |> List.map U.to_string
+      in
+      check_eq (checked_ids recovered) [ remote_folder_id ];
       let first_graph = U.member "graphs" recovered |> U.to_list |> List.hd in
       check_eq (U.member "name" first_graph) (`String "Notizen Privat");
       check_eq (U.member "origin" first_graph) (`String "local");
-      (* Reopen catalog to verify recovery was persisted to deltos/local-graphs/v1. *)
+      (* Reopen catalog to verify both recovered local graphs and checked remote IDs persist. *)
       let reopened =
         Yojson.Basic.from_string (Mobile_session.call host (open_request catalog_path))
         |> U.member "result"
       in
       check_eq (graph_ids reopened) [ local_id ];
+      check_eq (checked_ids reopened) [ remote_folder_id ];
       (* removeLocalGraph deletes the local entry from catalog. *)
       let after_remove =
         dispatch host "removeLocalGraph" [ ("graphId", `String local_id) ]

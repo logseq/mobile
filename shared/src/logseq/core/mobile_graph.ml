@@ -410,45 +410,54 @@ let create_local_graph body =
   with error -> Error (Printexc.to_string error)
 
 let recover_local_graphs graphs_dir known_ids =
-  if not (Sys.file_exists graphs_dir) || not (Sys.is_directory graphs_dir) then []
+  if not (Sys.file_exists graphs_dir) || not (Sys.is_directory graphs_dir) then ([], [])
   else
     let known = Hashtbl.create (List.length known_ids + 8) in
     List.iter (fun id -> Hashtbl.replace known id ()) known_ids;
     let entries = try Array.to_list (Sys.readdir graphs_dir) with _ -> [] in
+    let recovered = ref [] in
+    let non_local = ref [] in
     entries
     |> List.sort String.compare
-    |> List.filter_map (fun dir_name ->
+    |> List.iter (fun dir_name ->
       let dir_path = Filename.concat graphs_dir dir_name in
       let active_path = Filename.concat dir_path "graph.sqlite" in
       let checkpoint_path = Filename.concat dir_path "sync.checkpoint" in
       if
-        not (try Sys.is_directory dir_path with _ -> false)
-        || not (Sys.file_exists active_path)
-        || not (Sys.file_exists checkpoint_path)
-      then None
-      else
+        (try Sys.is_directory dir_path with _ -> false)
+        && Sys.file_exists active_path
+        && Sys.file_exists checkpoint_path
+      then
         match Checkpoint.load_checkpoint checkpoint_path with
         | Ok (Some checkpoint) when not (Hashtbl.mem known checkpoint.graph_id) ->
-          (match Store.restore_db active_path with
-           | Ok db when graph_is_local_only db ->
-             Hashtbl.replace known checkpoint.graph_id ();
-             let name =
-               match graph_metadata_name db with
-               | Some name -> name
-               | None -> graph_name_from_directory dir_name checkpoint.graph_id
-             in
-             Some
-               {
-                 Api.id = checkpoint.graph_id;
-                 name;
-                 schema_version = Some checkpoint.schema_version;
-                 role = None;
-                 e2ee = false;
-                 ready = true;
-                 origin = Api.Local;
-               }
-           | _ -> None)
-        | _ -> None)
+          Hashtbl.replace known checkpoint.graph_id ();
+          if checkpoint.applied_server_t <> 0 then
+            (* Synced remote graphs with a server cursor cannot be local-only;
+               skip opening graph.sqlite completely. *)
+            non_local := checkpoint.graph_id :: !non_local
+          else
+            (match Store.restore_db active_path with
+             | Ok db when graph_is_local_only db ->
+               let name =
+                 match graph_metadata_name db with
+                 | Some name -> name
+                 | None -> graph_name_from_directory dir_name checkpoint.graph_id
+               in
+               recovered :=
+                 {
+                   Api.id = checkpoint.graph_id;
+                   name;
+                   schema_version = Some checkpoint.schema_version;
+                   role = None;
+                   e2ee = false;
+                   ready = true;
+                   origin = Api.Local;
+                 }
+                 :: !recovered
+             | Ok _ -> non_local := checkpoint.graph_id :: !non_local
+             | Error _ -> ())
+        | _ -> ());
+    (List.rev !recovered, List.rev !non_local)
 
 let open_graph (host : mobile_graph) body =
   try

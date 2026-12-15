@@ -35,13 +35,17 @@ internal class CoreBootstrap(
         )
         var catalog = successfulResult(catalogResponse, operation = "open catalog")
         var catalogRecoveryResponse: String? = null
-        val catalogIds = buildSet {
+        val knownRecoveryIds = buildSet {
             val graphs = catalog.optJSONArray("graphs")
             for (index in 0 until (graphs?.length() ?: 0)) {
                 graphs?.optJSONObject(index)?.optString("id")?.takeIf(String::isNotBlank)?.let(::add)
             }
+            val checked = catalog.optJSONArray("recoveryCheckedGraphIds")
+            for (index in 0 until (checked?.length() ?: 0)) {
+                checked?.optString(index)?.takeIf(String::isNotBlank)?.let(::add)
+            }
         }
-        if (state.graphsDirectory.isNotEmpty() && state.localGraphIds.any { it !in catalogIds }) {
+        if (state.graphsDirectory.isNotEmpty() && state.localGraphIds.any { it !in knownRecoveryIds }) {
             val recovered = call(
                 operation = "recover local graphs",
                 request = request(

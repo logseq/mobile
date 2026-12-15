@@ -610,23 +610,35 @@ let create_local_graph_and_recover_untracked_folders () =
                    ("activePath", `String (Filename.concat dir "bad.sqlite"));
                    ("checkpointPath", `String (Filename.concat dir "bad.checkpoint"));
                  ])));
-      (* A remote synced graph folder must NOT be recovered as local-only. *)
-      let remote_id = "11111111-2222-4333-8444-555555555555" in
-      let remote_dir = Filename.concat graphs_dir ("Cloud_Graph-" ^ remote_id) in
-      Unix.mkdir remote_dir 0o755;
-      let remote_active = Filename.concat remote_dir "graph.sqlite" in
-      let remote_checkpoint = Filename.concat remote_dir "sync.checkpoint" in
-      let remote_db =
-        expect_ok (Bootstrap.database ~remote:true remote_id false (fun s -> Ok s))
-      in
-      let remote_rows = expect_ok (Bootstrap.snapshot_rows remote_db) in
-      expect_ok (Store.begin_import remote_active);
-      expect_ok (Store.append_rows remote_active remote_rows);
-      expect_ok (Store.activate remote_active);
+      (* A remote synced graph with applied_server_t > 0 must be skipped without reading graph.sqlite. *)
+      let synced_remote_id = "11111111-2222-4333-8444-555555555555" in
+      let synced_dir = Filename.concat graphs_dir ("Cloud_Synced-" ^ synced_remote_id) in
+      Unix.mkdir synced_dir 0o755;
+      let synced_active = Filename.concat synced_dir "graph.sqlite" in
+      let oc = open_out_bin synced_active in
+      output_string oc "not-a-sqlite-db";
+      close_out oc;
       expect_ok
-        (Checkpoint.save_checkpoint_atomic remote_checkpoint
-           (Checkpoint.create remote_id Bootstrap.schema_version 5));
-      let recovered = Mobile.recover_local_graphs graphs_dir [] in
+        (Checkpoint.save_checkpoint_atomic
+           (Filename.concat synced_dir "sync.checkpoint")
+           (Checkpoint.create synced_remote_id Bootstrap.schema_version 5));
+      (* A remote graph at applied_server_t = 0 is inspected once and marked non-local. *)
+      let fresh_remote_id = "22222222-3333-4444-8555-666666666666" in
+      let fresh_dir = Filename.concat graphs_dir ("Cloud_Fresh-" ^ fresh_remote_id) in
+      Unix.mkdir fresh_dir 0o755;
+      let fresh_active = Filename.concat fresh_dir "graph.sqlite" in
+      let fresh_checkpoint = Filename.concat fresh_dir "sync.checkpoint" in
+      let fresh_db =
+        expect_ok (Bootstrap.database ~remote:true fresh_remote_id false (fun s -> Ok s))
+      in
+      let fresh_rows = expect_ok (Bootstrap.snapshot_rows fresh_db) in
+      expect_ok (Store.begin_import fresh_active);
+      expect_ok (Store.append_rows fresh_active fresh_rows);
+      expect_ok (Store.activate fresh_active);
+      expect_ok
+        (Checkpoint.save_checkpoint_atomic fresh_checkpoint
+           (Checkpoint.create fresh_remote_id Bootstrap.schema_version 0));
+      let recovered, non_local = Mobile.recover_local_graphs graphs_dir [] in
       check_eq 1 (List.length recovered);
       let first = List.hd recovered in
       check_eq first.Api.id local_id;
@@ -634,8 +646,12 @@ let create_local_graph_and_recover_untracked_folders () =
       check_eq first.origin Api.Local;
       check_eq first.e2ee false;
       check_eq first.ready true;
-      (* Already-known graph IDs are skipped cleanly. *)
-      check_eq [] (Mobile.recover_local_graphs graphs_dir [ local_id ]))
+      check_eq (List.sort String.compare non_local)
+        (List.sort String.compare [ synced_remote_id; fresh_remote_id ]);
+      (* Already-known and previously checked non-local graph IDs are skipped cleanly. *)
+      check_eq ([], [])
+        (Mobile.recover_local_graphs graphs_dir
+           [ local_id; synced_remote_id; fresh_remote_id ]))
 
 let local_graph_commits_persist_directly_and_measure_kvs () =
   with_directory (fun dir ->

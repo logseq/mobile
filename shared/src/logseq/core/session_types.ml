@@ -86,7 +86,7 @@ type host_options =
   ; show_notifications : (unit -> bool) option
   ; open_graph : (string -> (unit, string) result) option
   ; create_local_graph : (string -> (string * string * string, string) result) option
-  ; recover_local_graphs : (string -> string list -> Api.api_graph list) option
+  ; recover_local_graphs : (string -> string list -> Api.api_graph list * string list) option
   ; close_graph : (string -> (unit, string) result) option
   ; import_snapshot : (string -> (unit, string) result) option
   ; model_for_graph : (string -> Model.model) option
@@ -150,18 +150,21 @@ type host_options =
   ; record_sync_failure : (semantic:bool -> string -> string option -> unit) option
   ; load_graph_catalog : (unit -> string option) option
   ; load_local_graphs : (unit -> string option) option
+  ; load_local_recovery_skipped : (unit -> string list) option
   ; load_collapsed_nodes : (string -> string list) option
   ; save_collapsed_nodes : (string -> string list -> unit) option
   ; load_recent_pages : (string -> string list) option
   ; save_recent_pages : (string -> string list -> unit) option
   ; save_graph_catalog : (string -> unit) option
   ; save_local_graphs : (string -> unit) option
+  ; save_local_recovery_skipped : (string list -> unit) option
   }
 
 type session_state =
   { model : Model.model
   ; config : Api.api_config option
   ; local_graphs : Api.api_graph list
+  ; local_recovery_skipped : string list
   ; available_graphs : Api.api_graph list
   ; related_blocks : Model.block list
   ; selected_sidebar_page : Model.entity_summary option
@@ -277,8 +280,10 @@ let default_options =
     record_sync_failure = None;
     load_graph_catalog = None;
     load_local_graphs = None;
+    load_local_recovery_skipped = None;
     save_graph_catalog = None;
     save_local_graphs = None;
+    save_local_recovery_skipped = None;
     load_collapsed_nodes = None;
     save_collapsed_nodes = None;
     load_recent_pages = None;
@@ -352,6 +357,11 @@ let create_session ?(journal_tasks = Journal_task_dates.create_cache ()) options
        | None -> [])
     | None -> []
   in
+  let local_recovery_skipped =
+    match options.load_local_recovery_skipped with
+    | Some load -> load ()
+    | None -> []
+  in
   let graphs = Api.merge_graph_catalogs ~local:local_graphs ~remote:remote_graphs in
   {
     host = options;
@@ -374,6 +384,7 @@ let create_session ?(journal_tasks = Journal_task_dates.create_cache ()) options
           model = Model.create options.storage;
           config = None;
           local_graphs;
+          local_recovery_skipped;
           available_graphs = graphs;
           related_blocks = [];
           selected_sidebar_page = None;

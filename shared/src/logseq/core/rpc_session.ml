@@ -582,6 +582,8 @@ let snapshot_with_agenda ?(graph_snapshot_recovery = false) ?(include_agenda = t
              | None -> `Null )
          ; ( "graphs"
            , Rpc.json_list (List.map Rpc.graph_json s.available_graphs) )
+         ; ( "recoveryCheckedGraphIds"
+           , Rpc.json_list (List.map (fun id -> `String id) s.local_recovery_skipped) )
          ; ( "favorites"
            , Rpc.json_list
                (List.map (summary_json session) sidebar.Graph_read.favorites) )
@@ -775,6 +777,8 @@ let graph_catalog_snapshot session =
            | None -> `Null )
        ; ( "graphs"
          , Rpc.json_list (List.map Rpc.graph_json s.available_graphs) )
+       ; ( "recoveryCheckedGraphIds"
+         , Rpc.json_list (List.map (fun id -> `String id) s.local_recovery_skipped) )
        ; ("isGraphEncrypted", `Bool (selected_graph_is_encrypted session))
        ; ("isGraphUnlocked", `Bool (selected_graph_is_unlocked session))
        ; ("selectedGraphOrigin", selected_graph_origin_json session)
@@ -2883,16 +2887,36 @@ let rec dispatch session action payload =
     | Error message, _ -> Rpc.failure "invalid_params" message
     | _, None -> graph_catalog_snapshot session
     | Ok graphs_dir, Some recover ->
-      let known_ids = List.map (fun (g : Api.api_graph) -> g.id) s.available_graphs in
-      let recovered = recover graphs_dir known_ids in
-      if recovered <> [] then begin
+      let known_ids =
+        List.map (fun (g : Api.api_graph) -> g.id) s.available_graphs
+        @ s.local_recovery_skipped
+      in
+      let recovered, newly_skipped = recover graphs_dir known_ids in
+      let local_recovery_skipped =
+        if newly_skipped = [] then s.local_recovery_skipped
+        else
+          let existing = Hashtbl.create (List.length s.local_recovery_skipped + List.length newly_skipped) in
+          List.iter (fun id -> Hashtbl.replace existing id ()) s.local_recovery_skipped;
+          let added =
+            List.filter (fun id ->
+              if Hashtbl.mem existing id then false
+              else (Hashtbl.replace existing id (); true)) newly_skipped
+          in
+          let updated = s.local_recovery_skipped @ added in
+          if added <> [] then
+            Option.iter (fun save -> save updated) h.Types.save_local_recovery_skipped;
+          updated
+      in
+      if recovered <> [] || newly_skipped <> [] then begin
         let local = s.local_graphs @ recovered in
         let remote =
           List.filter (fun (g : Api.api_graph) -> g.origin = Api.Remote) s.available_graphs
         in
         let available_graphs = Api.merge_graph_catalogs ~local ~remote in
-        session.Types.state := { !(session.state) with local_graphs = local; available_graphs };
-        Option.iter (fun save -> save (Api.catalog_body_of_graphs local)) h.Types.save_local_graphs
+        session.Types.state :=
+          { !(session.state) with local_graphs = local; local_recovery_skipped; available_graphs };
+        if recovered <> [] then
+          Option.iter (fun save -> save (Api.catalog_body_of_graphs local)) h.Types.save_local_graphs
       end;
       graph_catalog_snapshot session)
   | "createSyncGraph" ->
@@ -3319,6 +3343,7 @@ let rec dispatch session action payload =
              config = Option.map (fun (config : Api.api_config) ->
                { config with graph_id = ""; graph_name = None }) s.config;
              local_graphs = s.local_graphs;
+             local_recovery_skipped = s.local_recovery_skipped;
              available_graphs = s.available_graphs;
              bootstrap_generation = s.bootstrap_generation + 1;
              next_pending_request_id = s.next_pending_request_id;

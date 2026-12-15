@@ -79,7 +79,7 @@ type host_options =
   ; show_notifications : (unit -> bool) option
   ; open_graph : (string -> (unit, string) result) option
   ; create_local_graph : (string -> (string * string * string, string) result) option
-  ; recover_local_graphs : (string -> string list -> Api.api_graph list) option
+  ; recover_local_graphs : (string -> string list -> Api.api_graph list * string list) option
   ; close_graph : (string -> (unit, string) result) option
   ; import_snapshot : (string -> (unit, string) result) option
   ; model_for_graph : (string -> Cache_model.model) option
@@ -143,18 +143,21 @@ type host_options =
   ; record_sync_failure : (semantic:bool -> string -> string option -> unit) option
   ; load_graph_catalog : (unit -> string option) option
   ; load_local_graphs : (unit -> string option) option
+  ; load_local_recovery_skipped : (unit -> string list) option
   ; load_collapsed_nodes : (string -> string list) option
   ; save_collapsed_nodes : (string -> string list -> unit) option
   ; load_recent_pages : (string -> string list) option
   ; save_recent_pages : (string -> string list -> unit) option
   ; save_graph_catalog : (string -> unit) option
   ; save_local_graphs : (string -> unit) option
+  ; save_local_recovery_skipped : (string list -> unit) option
   }
 
 type session_state =
   { model : Cache_model.model
   ; config : Api.api_config option
   ; local_graphs : Api.api_graph list
+  ; local_recovery_skipped : string list
   ; available_graphs : Api.api_graph list
   ; related_blocks : Cache_model.block list
   ; selected_sidebar_page : Cache_model.entity_summary option
