@@ -637,8 +637,86 @@ let create_local_graph_and_recover_untracked_folders () =
       (* Already-known graph IDs are skipped cleanly. *)
       check_eq [] (Mobile.recover_local_graphs graphs_dir [ local_id ]))
 
+let local_graph_commits_persist_directly_and_measure_kvs () =
+  with_directory (fun dir ->
+      let local_id = "8c5e5ba9-fa25-4385-ad8b-f47d0f844399" in
+      let active = Filename.concat dir "graph.sqlite" in
+      let checkpoint = Filename.concat dir "sync.checkpoint" in
+      ignore
+        (expect_ok
+           (Mobile.create_local_graph
+              (json_object
+                 [
+                   ("graphId", `String local_id);
+                   ("name", `String "Local Measure");
+                   ("activePath", `String active);
+                   ("checkpointPath", `String checkpoint);
+                 ])));
+      let host = host () in
+      let hook_calls = ref 0 in
+      let hook_datoms = ref 0 in
+      Mobile.set_on_authoritative_commit host
+        (Some
+           (fun ~before ~after tx_data ->
+             ignore (before, after);
+             incr hook_calls;
+             hook_datoms := !hook_datoms + List.length tx_data));
+      expect_ok (Mobile.open_paths host local_id active checkpoint false);
+      let opened = expect_opened !(host.current) in
+      check opened.read_runtime.commit_locally;
+      check_eq (Pending_ops.list active) [];
+      let blocks_initial = Option.value ~default:[] (Mobile.blocks host) in
+      check (blocks_initial <> []);
+      let anchor = List.hd blocks_initial in
+      let rows_before = List.length (Graph_sqlite.list_stored_addresses active) in
+      let initial_hook_calls = !hook_calls in
+      let rows_at = Hashtbl.create 8 in
+      for i = 1 to 128 do
+        let op =
+          Graph_runtime.queued_operation opened.read_runtime
+            ("local-op-" ^ string_of_int i)
+            (Pending_ops.Save_title
+               {
+                 uuid = anchor.uuid;
+                 title = "Local edit #" ^ string_of_int i;
+                 expected_title =
+                   (if i = 1 then anchor.title
+                    else "Local edit #" ^ string_of_int (i - 1));
+               })
+        in
+        expect_ok (Mobile.stage host op);
+        if List.mem i [ 62; 63; 64; 100; 126; 127; 128 ] then
+          Hashtbl.replace rows_at i
+            (List.length (Graph_sqlite.list_stored_addresses active))
+      done;
+      let at n = Hashtbl.find rows_at n in
+      check ~msg:"periodic KVS GC reclaims orphaned nodes at commit 63"
+        (at 63 < at 62 && at 63 <= rows_before + 30);
+      check ~msg:"100 local commits stay bounded by periodic KVS GC"
+        (at 100 < 350);
+      check ~msg:"periodic KVS GC keeps row count flat across cycles"
+        (at 127 = at 63 && at 127 < at 126);
+      check_eq (!hook_calls - initial_hook_calls) 128;
+      check (!hook_datoms >= 128);
+      check_eq (Pending_ops.list active) [];
+      check_eq
+        (Checkpoint.load_checkpoint checkpoint)
+        (Ok (Some (Checkpoint.create local_id Bootstrap.schema_version 0)));
+      (* Reopen in a fresh host to confirm edits survive restart with zero pending ops. *)
+      let fresh = Mobile.create host.crypto in
+      expect_ok (Mobile.open_paths fresh local_id active checkpoint false);
+      check_eq (Pending_ops.list active) [];
+      let reopened_blocks = Option.value ~default:[] (Mobile.blocks fresh) in
+      let updated =
+        List.find_opt (fun (b : Cache_model.block) -> b.uuid = anchor.uuid) reopened_blocks
+      in
+      check_eq (Option.map (fun (b : Cache_model.block) -> b.title) updated)
+        (Some "Local edit #128"))
+
 let cases =
   [
+    case "local graph commits persist directly and measure kvs"
+      local_graph_commits_persist_directly_and_measure_kvs;
     case "create local graph and recover untracked folders"
       create_local_graph_and_recover_untracked_folders;
     case "asset path resolution follows the current graph"

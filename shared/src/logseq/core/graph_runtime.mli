@@ -6,6 +6,9 @@ type runtime_options =
   ; search_index_path : string option
   ; current_creator : unit -> Created_by.identity option
   ; auto_create_today : bool
+  ; commit_locally : bool
+  ; on_authoritative_commit :
+      (before:Datascript.db -> after:Datascript.db -> Datascript.datom list -> unit) option
   }
 
 type read_caches
@@ -32,6 +35,10 @@ type graph_runtime =
   ; search_index : Search_index.search_index option
   ; state : runtime_state ref
   ; auto_create_today : bool
+  ; commit_locally : bool
+  ; local_commits_since_gc : int ref
+  ; on_authoritative_commit :
+      (before:Datascript.db -> after:Datascript.db -> Datascript.datom list -> unit) option
   }
 
 val default_options : runtime_options

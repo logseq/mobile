@@ -283,13 +283,14 @@ let enqueue_semantic (session : Types.session) operation =
   | Some stage, Some _ ->
     let ( let* ) = Result.bind in
     let* () = stage operation in
-    session.state :=
-      {
-        !(session.state) with
-        semantic_queue =
-          (Types.state session).semantic_queue
-          @ [ { Types.operation } ];
-      };
+    if not (So.selected_graph_is_local_only session) then
+      session.state :=
+        {
+          !(session.state) with
+          semantic_queue =
+            (Types.state session).semantic_queue
+            @ [ { Types.operation } ];
+        };
     Ok ()
   | _ -> Error "projected graph operations are unavailable"
 
@@ -347,7 +348,8 @@ let restore_semantic_queue (session : Types.session) =
   | None -> ()
 
 let begin_pending_sync (session : Types.session) (config : Api.api_config) =
-  if not (String_kit.is_blank config.token) then begin
+  if not (String_kit.is_blank config.token)
+     && not (So.selected_graph_is_local_only session) then begin
     restore_semantic_queue session;
     let pending = Model.pending_blocks (Types.state session).model in
     let assets = List.filter (fun b -> b.Model.is_asset) pending in

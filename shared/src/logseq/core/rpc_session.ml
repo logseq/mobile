@@ -1459,6 +1459,8 @@ let graph_asset session fields downloaded =
         | _ -> asset_cache_path session uuid kind in
       let response () = Rpc.json_object ["graphId", `String graph_id; "localPath", `String path] in
       if Sys.file_exists path then Ok (response ())
+      else if selected_graph_is_local_only session then
+        Error "The asset file is missing on this device"
       else if not downloaded then
         let request = Api.request config "GET"
           ("/assets/" ^ Api.url_encode graph_id ^ "/" ^ Api.url_encode uuid ^ "." ^ Api.url_encode kind) None in
@@ -2204,6 +2206,9 @@ let publish_sync_transport ?(projection_changed = true) session transport =
       :: pending_sync_fields session))
 
 let begin_sync_transport session _input _fields =
+  if selected_graph_is_local_only session then
+    Rpc.failure "local_graph_sync_disabled" "Local graphs do not sync to a server"
+  else
   match (state session).config with
   | Some config when config.Api.graph_id <> "" ->
     (match Sync_driver.begin_connection config
@@ -3401,6 +3406,8 @@ let rec dispatch session action payload =
       let before = outliner_context session in
       let previous = (state session).outliner_state in
       fun () ->
+        if selected_graph_is_local_only session then
+          reconcile_authoritative_blocks session;
         let s = state session in
         if s.selected_sidebar_page = None && s.node_routes = [] then
           structural_outliner_patch false session before previous

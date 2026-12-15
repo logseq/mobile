@@ -1092,8 +1092,142 @@ let local_graph_lifecycle_survives_catalog_loss_and_server_refresh () =
       in
       check_eq (graph_ids after_remove) [])
 
+let local_graph_edits_commit_offline_and_block_sync () =
+  with_host (fun host dir ->
+      let module U = Yojson.Basic.Util in
+      let catalog_path = Filename.concat dir "logseq.sqlite" in
+      let graphs_dir = Filename.concat dir "graphs" in
+      Unix.mkdir graphs_dir 0o700;
+      let local_id = "9d5e5ba9-fa25-4385-ad8b-f47d0f844388" in
+      let graph_dir = Filename.concat graphs_dir ("Offline-" ^ local_id) in
+      Unix.mkdir graph_dir 0o700;
+      let active = Filename.concat graph_dir "graph.sqlite" in
+      let checkpoint = Filename.concat graph_dir "sync.checkpoint" in
+      let call_raw action payload =
+        let req =
+          Yojson.Basic.to_string
+            (`Assoc
+               [
+                 ("apiVersion", `Int 1);
+                 ("method", `String "dispatch");
+                 ( "params"
+                 , `Assoc
+                     ([ ("action", `String action) ]
+                     @ Option.fold ~none:[] ~some:(fun p -> [ ("payload", `String p) ]) payload) );
+               ])
+        in
+        Yojson.Basic.from_string (Mobile_session.call host req)
+      in
+      let dispatch_ok action fields =
+        let parsed = call_raw action (Some (Yojson.Basic.to_string (`Assoc fields))) in
+        check_eq ~msg:("action " ^ action ^ " failed: " ^ Yojson.Basic.to_string parsed)
+          (U.member "ok" parsed) (`Bool true);
+        U.member "result" parsed
+      in
+      ignore (Mobile_session.call host (open_request catalog_path));
+      ignore
+        (dispatch_ok "configure"
+           [ ("baseUrl", `String "https://sync.example"); ("graphId", `String ""); ("token", `String "") ]);
+      ignore
+        (dispatch_ok "createLocalGraph"
+           [
+             ("graphId", `String local_id);
+             ("name", `String "Offline");
+             ("activePath", `String active);
+             ("checkpointPath", `String checkpoint);
+           ]);
+      let boot =
+        dispatch_ok "bootstrapGraph"
+          [
+            ("graphId", `String local_id);
+            ("activePath", `String active);
+            ("checkpointPath", `String checkpoint);
+            ("hasAccessToken", `Bool false);
+          ]
+      in
+      let first_status = U.member "taskStatuses" boot |> U.to_list |> List.hd in
+      (* Capture a message and a task without any token or server. *)
+      let msg_uuid = "aaaaaaaa-1111-4111-8111-111111111111" in
+      let after_send =
+        dispatch_ok "send"
+          [ ("text", `String "Offline note"); ("uuid", `String msg_uuid) ]
+      in
+      check_eq (U.member "hasPendingSemanticOperations" after_send) (`Bool false);
+      check_eq (Pending_ops.list active) [];
+      let task_uuid = "bbbbbbbb-2222-4222-8222-222222222222" in
+      let after_task =
+        dispatch_ok "sendTask"
+          [
+            ("text", `String "Offline task");
+            ("uuid", `String task_uuid);
+            ("status", first_status);
+          ]
+      in
+      check_eq (U.member "hasPendingSemanticOperations" after_task) (`Bool false);
+      check_eq (Pending_ops.list active) [];
+      (* Add an asset and confirm it is marked synced in projection without pending ops. *)
+      let asset_src = Filename.concat dir "sample.png" in
+      let oc = open_out_bin asset_src in
+      output_string oc "PNGDATA";
+      close_out oc;
+      let asset_uuid = "cccccccc-3333-4333-8333-333333333333" in
+      ignore
+        (dispatch_ok "addAsset"
+           [
+             ("uuid", `String asset_uuid);
+             ("title", `String "sample.png");
+             ("assetType", `String "png");
+             ("assetSize", `Int 7);
+             ("assetChecksum", `String "deadbeef");
+             ("localPath", `String asset_src);
+           ]);
+      check_eq (Pending_ops.list active) [];
+      let session = !(host.Mobile_session.session) in
+      check_eq (Cache_model.pending_blocks (Session_types.state session).model) [];
+      (* Missing local asset must error instead of emitting an HTTP download request. *)
+      let missing_asset =
+        call_raw "graphAsset"
+          (Some
+             (Yojson.Basic.to_string
+                (`Assoc
+                   [
+                     ("graphId", `String local_id);
+                     ("uuid", `String "dddddddd-4444-4444-8444-444444444444");
+                     ("assetType", `String "png");
+                   ])))
+      in
+      check_eq (U.member "ok" missing_asset) (`Bool false);
+      (* beginSyncTransport must be rejected for local graphs. *)
+      let sync_attempt = call_raw "beginSyncTransport" (Some "{}") in
+      check_eq (U.member "ok" sync_attempt) (`Bool false);
+      check_eq (U.member "error" sync_attempt |> U.member "code")
+        (`String "local_graph_sync_disabled");
+      (* Restart session and reopen the local graph; all captured blocks must survive. *)
+      ignore (Mobile_session.call host (open_request catalog_path));
+      ignore
+        (dispatch_ok "configure"
+           [ ("baseUrl", `String "https://sync.example"); ("graphId", `String local_id); ("token", `String "") ]);
+      let reopened =
+        dispatch_ok "bootstrapGraph"
+          [
+            ("graphId", `String local_id);
+            ("activePath", `String active);
+            ("checkpointPath", `String checkpoint);
+            ("hasAccessToken", `Bool false);
+          ]
+      in
+      let titles =
+        U.member "blocks" reopened |> U.to_list
+        |> List.map (fun b -> U.member "title" b |> U.to_string)
+      in
+      check (List.mem "Offline note" titles);
+      check (List.mem "Offline task" titles);
+      check_eq (U.member "hasPendingSemanticOperations" reopened) (`Bool false))
+
 let cases =
-  [ case "local graph lifecycle survives catalog loss and server refresh"
+  [ case "local graph edits commit offline and block sync"
+      local_graph_edits_commit_offline_and_block_sync;
+    case "local graph lifecycle survives catalog loss and server refresh"
       local_graph_lifecycle_survives_catalog_loss_and_server_refresh;
     case "shortcut capture persists in a graph without opening it in the app" shortcut_captures_without_an_open_graph;
     case "local graph removal allows redownload in the same session" local_graph_removal_allows_redownload_in_the_same_session;

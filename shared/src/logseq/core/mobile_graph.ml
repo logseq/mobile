@@ -25,10 +25,15 @@ type mobile_graph_runtime =
 type mobile_graph =
   { crypto : graph_crypto
   ; creator : Created_by.identity option ref
+  ; on_authoritative_commit :
+      (before:Ds.db -> after:Ds.db -> Ds.datom list -> unit) option ref
   ; current : mobile_graph_runtime option ref
   }
 
-let create crypto = { crypto; creator = ref None; current = ref None }
+let create crypto =
+  { crypto; creator = ref None; on_authoritative_commit = ref None; current = ref None }
+
+let set_on_authoritative_commit host hook = host.on_authoritative_commit := hook
 
 let configure_identity host token = host.creator := Created_by.of_token token
 
@@ -243,6 +248,11 @@ let report_open started stage =
      ^ Printf.sprintf " elapsed_ms=%.3f"
          ((Unix.gettimeofday () -. started) *. 1000.0))
 
+let graph_is_local_only db =
+  match Ds.entid db "db/ident" (Ds.Keyword "logseq.kv/graph-remote?") with
+  | Some eid -> Read.value db eid "kv/value" = Some (Ds.Bool false)
+  | None -> false
+
 let open_paths (host : mobile_graph) graph_id active_path checkpoint_path
     e2ee =
   let started = Unix.gettimeofday () in
@@ -258,6 +268,7 @@ let open_paths (host : mobile_graph) graph_id active_path checkpoint_path
   in
   let* conn = Store.restore_conn active_path in
   report_open started "connection_restored";
+  let local_only = graph_is_local_only (Ds.conn_db conn) in
   let* () =
     if e2ee then (host.crypto.require_key) graph_id else Ok ()
   in
@@ -275,6 +286,13 @@ let open_paths (host : mobile_graph) graph_id active_path checkpoint_path
              "search/db.sqlite");
       auto_create_today = true;
       current_creator = (fun () -> !(host.creator));
+      commit_locally = local_only;
+      on_authoritative_commit =
+        Some
+          (fun ~before ~after tx_data ->
+            Option.iter
+              (fun hook -> hook ~before ~after tx_data)
+              !(host.on_authoritative_commit));
     }
   in
   let options =
@@ -301,11 +319,6 @@ let open_paths (host : mobile_graph) graph_id active_path checkpoint_path
       };
   report_open started "complete";
   Ok ()
-
-let graph_is_local_only db =
-  match Ds.entid db "db/ident" (Ds.Keyword "logseq.kv/graph-remote?") with
-  | Some eid -> Read.value db eid "kv/value" = Some (Ds.Bool false)
-  | None -> false
 
 let graph_metadata_name db =
   match Ds.entid db "db/ident" (Ds.Keyword "logseq.kv/graph-name") with

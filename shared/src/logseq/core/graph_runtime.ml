@@ -13,6 +13,9 @@ type runtime_options =
   ; search_index_path : string option
   ; current_creator : unit -> Created_by.identity option
   ; auto_create_today : bool
+  ; commit_locally : bool
+  ; on_authoritative_commit :
+      (before:Ds.db -> after:Ds.db -> Ds.datom list -> unit) option
   }
 
 type 'a journal_window = { rows : 'a list; has_more_blocks : bool }
@@ -53,7 +56,15 @@ type graph_runtime =
   ; search_index : Index.search_index option
   ; state : runtime_state ref
   ; auto_create_today : bool
+  ; commit_locally : bool
+  ; local_commits_since_gc : int ref
+  ; on_authoritative_commit :
+      (before:Ds.db -> after:Ds.db -> Ds.datom list -> unit) option
   }
+
+(* Periodically reclaim orphaned B-tree nodes left behind by DataScript tail
+   compactions in local-only graphs without paying GC cost on every edit. *)
+let local_commit_gc_interval = 64
 
 (* How many flattened journal blocks the first snapshot materializes:
    enough for the screens the virtual list can show at launch. Any
@@ -66,6 +77,8 @@ let default_options =
     search_index_path = None;
     auto_create_today = false;
     current_creator = (fun () -> None);
+    commit_locally = false;
+    on_authoritative_commit = None;
   }
 
 let state runtime = !(runtime.state)
@@ -479,6 +492,9 @@ let create_base path server_t conn options =
       encrypt_title = options.encrypt_title;
       current_creator = options.current_creator;
       auto_create_today = options.auto_create_today;
+      commit_locally = options.commit_locally;
+      local_commits_since_gc = ref 0;
+      on_authoritative_commit = options.on_authoritative_commit;
       search_index;
       state =
         ref
@@ -700,8 +716,58 @@ let refresh_split_page_cache runtime before intent =
      | None -> ())
   | _ -> ()
 
+let commit_local_report runtime ~journal_tasks ~visible_before ~before
+    ~(normalized : Ops.pending_operation) ~operations (report : Ds.tx_report) =
+  try
+    let s = state runtime in
+    let conn_before = Ds.conn_db runtime.conn in
+    if report.Ds.tx_data <> [] then begin
+      ignore
+        (Ds.apply_report runtime.conn
+           { report with Ds.db_before = conn_before });
+      incr runtime.local_commits_since_gc;
+      if !(runtime.local_commits_since_gc) >= local_commit_gc_interval then begin
+        runtime.local_commits_since_gc := 0;
+        Option.iter
+          (fun storage -> try Ds.collect_garbage storage with _ -> ())
+          (Ds.conn_db runtime.conn).Ds.storage_ref
+      end
+    end;
+    let after = Ds.conn_db runtime.conn in
+    let projected = Dev_sync.Sync_replay.display_db_from_server after in
+    runtime.state :=
+      {
+        !(runtime.state) with
+        snapshot = { s.snapshot with Projection.db = projected; statuses = [] };
+      };
+    Option.iter
+      (fun cache ->
+        Journal_task_dates.refresh_local_edit cache ~before ~after:projected
+          report.Ds.tx_data)
+      journal_tasks;
+    (match normalized.intent, (state runtime).read_cache, (state runtime).journal_block_limit with
+     | Ops.Save_title _, Some (cached, _), Some limit
+       when cached == visible_before && limit <= initial_journal_block_limit ->
+       let attributes = List.fold_left (fun attributes -> function
+         | Ds.Add (_, attr, _) | Ds.Retract (_, attr, _) ->
+           Option.map (fun attributes -> attr :: attributes) attributes
+         | _ -> None) (Some []) operations in
+       preserve_journal_selection runtime visible_before [] attributes
+         (Ops.affected_uuids before normalized.intent)
+     | _ -> ());
+    refresh_search_affected runtime before normalized.intent operations;
+    refresh_split_page_cache runtime before normalized.intent;
+    Option.iter
+      (fun hook -> hook ~before:conn_before ~after report.Ds.tx_data)
+      runtime.on_authoritative_commit;
+    Ok ()
+  with error -> Error ("commit local graph change: " ^ Printexc.to_string error)
+
 let stage ?journal_tasks runtime (operation : Ops.pending_operation) =
-  let previous = Ops.find_opt runtime.path operation.operation_id in
+  let previous =
+    if runtime.commit_locally then None
+    else Ops.find_opt runtime.path operation.operation_id
+  in
   match previous with
   | Some previous when (match operation.state with Ops.Conflicted _ -> true | _ -> false) ->
     Ops.save runtime.path { previous with state = operation.state };
@@ -765,37 +831,42 @@ let stage ?journal_tasks runtime (operation : Ops.pending_operation) =
           {normalized with intent = Ops.Atomic (normalized.intent :: List.rev templates)},
           List.concat (operations :: List.rev additions),
           {report with db_after; tx_data = List.concat (report.tx_data :: List.rev txs)} in
-      let projected, tx, reversed = Journal_sync.capture_report ?creator:(runtime.current_creator ()) report in
-      let local_properties = local_property_changes normalized.intent in
-      let local_only = local_properties <> [] && tx = "[]" in
-      if local_only then Graph_sqlite.store_local_properties runtime.path local_properties
-      else Graph_sqlite.store_resolved_pending ~local_properties runtime.path normalized.operation_id normalized.base_t
-          (Ops.state_string normalized.state)
-          (Yojson.Basic.to_string (Ops.intent_json normalized.intent)) tx reversed;
-      (match previous with
-       | Some _ -> rebase runtime s.server_t [] []
-       | None ->
-         runtime.state :=
-           { !(runtime.state) with snapshot =
-               { s.snapshot with Projection.db = projected;
-                 statuses = if local_only then s.snapshot.statuses else s.snapshot.statuses @ [ operation.operation_id, Ops.Applied ] } };
-         if projected == report.db_after then
-           Option.iter (fun cache ->
-             Journal_task_dates.refresh_local_edit cache ~before ~after:projected report.tx_data) journal_tasks);
-      (match normalized.intent, (state runtime).read_cache, (state runtime).journal_block_limit with
-       | Ops.Save_title _, Some (cached, _), Some limit
-         when cached == visible_before && limit <= initial_journal_block_limit ->
-         let attributes = List.fold_left (fun attributes -> function
-           | Ds.Add (_, attr, _) | Ds.Retract (_, attr, _) ->
-             Option.map (fun attributes -> attr :: attributes) attributes
-           | _ -> None) (Some []) operations in
-         let existing = Ops.list runtime.path in
-         preserve_journal_selection runtime visible_before existing attributes
-           (Ops.affected_uuids before normalized.intent)
-       | _ -> ());
-      refresh_search_affected runtime before normalized.intent operations;
-      (match previous with None -> refresh_split_page_cache runtime before normalized.intent | Some _ -> ());
-      Ok ()
+      if runtime.commit_locally then
+        commit_local_report runtime ~journal_tasks ~visible_before ~before
+          ~normalized ~operations report
+      else begin
+        let projected, tx, reversed = Journal_sync.capture_report ?creator:(runtime.current_creator ()) report in
+        let local_properties = local_property_changes normalized.intent in
+        let local_only = local_properties <> [] && tx = "[]" in
+        if local_only then Graph_sqlite.store_local_properties runtime.path local_properties
+        else Graph_sqlite.store_resolved_pending ~local_properties runtime.path normalized.operation_id normalized.base_t
+            (Ops.state_string normalized.state)
+            (Yojson.Basic.to_string (Ops.intent_json normalized.intent)) tx reversed;
+        (match previous with
+         | Some _ -> rebase runtime s.server_t [] []
+         | None ->
+           runtime.state :=
+             { !(runtime.state) with snapshot =
+                 { s.snapshot with Projection.db = projected;
+                   statuses = if local_only then s.snapshot.statuses else s.snapshot.statuses @ [ operation.operation_id, Ops.Applied ] } };
+           if projected == report.db_after then
+             Option.iter (fun cache ->
+               Journal_task_dates.refresh_local_edit cache ~before ~after:projected report.tx_data) journal_tasks);
+        (match normalized.intent, (state runtime).read_cache, (state runtime).journal_block_limit with
+         | Ops.Save_title _, Some (cached, _), Some limit
+           when cached == visible_before && limit <= initial_journal_block_limit ->
+           let attributes = List.fold_left (fun attributes -> function
+             | Ds.Add (_, attr, _) | Ds.Retract (_, attr, _) ->
+               Option.map (fun attributes -> attr :: attributes) attributes
+             | _ -> None) (Some []) operations in
+           let existing = Ops.list runtime.path in
+           preserve_journal_selection runtime visible_before existing attributes
+             (Ops.affected_uuids before normalized.intent)
+         | _ -> ());
+        refresh_search_affected runtime before normalized.intent operations;
+        (match previous with None -> refresh_split_page_cache runtime before normalized.intent | Some _ -> ());
+        Ok ()
+      end
 
 let queued_operation runtime operation_id intent =
   {
