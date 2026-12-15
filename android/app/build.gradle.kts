@@ -5,7 +5,6 @@ plugins {
     id("com.android.application")
 
     id("org.jetbrains.kotlin.plugin.compose")
-    id("io.sentry.android.gradle")
 }
 
 // The OCaml core .so is produced by scripts/build-android-native.sh; it
@@ -53,21 +52,6 @@ val buildAndroidNativeCore = tasks.register("buildAndroidNativeCore") {
 // developers (and CI running `test`) to skip it.
 val nativeCoreRequired =
     providers.gradleProperty("logseqRequireNativeCore").map(String::toBoolean).orElse(true)
-val sentryDebug = providers.gradleProperty("logseqSentryDebug").map(String::toBoolean).orElse(false)
-val sentryUpload = providers.environmentVariable("SENTRY_AUTH_TOKEN").map(String::isNotBlank).orElse(false)
-
-sentry {
-    org.set("logseq")
-    projectName.set("logseq-android")
-    ignoredBuildTypes.set(setOf("debug", "profile", "benchmark"))
-    autoInstallation.enabled.set(false)
-    tracingInstrumentation.enabled.set(false)
-    includeDependenciesReport.set(false)
-    telemetry.set(false)
-    autoUploadProguardMapping.set(sentryUpload)
-    uploadNativeSymbols.set(sentryUpload)
-}
-
 android {
     namespace = "com.logseq.logseq"
     testBuildType = providers.gradleProperty("logseqTestBuildType").getOrElse("debug")
@@ -86,7 +70,6 @@ android {
         versionName = appVersion
         buildConfigField("String", "GIT_REVISION", "\"${buildRevision.get()}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("boolean", "SENTRY_DEBUG", sentryDebug.get().toString())
         val firebaseResources = mapOf(
             "google_app_id" to "LOGSEQ_ANDROID_FIREBASE_APP_ID",
             "google_api_key" to "LOGSEQ_ANDROID_FIREBASE_API_KEY",
@@ -183,7 +166,6 @@ dependencies {
     // The real Kotlin LUI backend, included from
     // ../lui/platform/android/lui — see settings.gradle.kts.
     implementation(project(":lui"))
-    implementation("io.sentry:sentry-android:8.64.0")
 
     // Compose 1.12 and the current Material expressive components require SDK 37.0.
     implementation(platform("androidx.compose:compose-bom:2026.09.00"))
