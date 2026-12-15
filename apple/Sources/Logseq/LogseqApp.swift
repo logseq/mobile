@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import OSLog
 import SwiftUI
@@ -140,10 +141,11 @@ public struct LogseqRootView : View {
                 runtime.appleReminders.refresh()
             }
             #if os(iOS)
-            .onReceive(NotificationCenter.default.publisher(for: UIApplication.backgroundRefreshStatusDidChangeNotification)) { _ in
-                runtime.publishBackgroundRefreshStatus()
-            }
-            .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
+            .onReceive(
+                NotificationCenter.default.publisher(for: UIApplication.backgroundRefreshStatusDidChangeNotification)
+                    .merge(with: NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange))
+                    .receive(on: DispatchQueue.main)
+            ) { _ in
                 runtime.publishBackgroundRefreshStatus()
             }
             #endif
