@@ -207,9 +207,10 @@ let refresh_search_affected runtime before intent operations =
          in
          Index.refresh_uuids_with_version search_index before (db runtime)
            (created @ Ops.affected_uuids before intent) ~version
-       with Failure _ ->
+       with error ->
          runtime.state :=
-           { !(runtime.state) with search_index_is_fresh = false; search_rebuild = None })
+           { !(runtime.state) with search_index_is_fresh = false; search_rebuild = None };
+         (match error with Failure _ -> () | _ -> raise error))
     | None -> ()
 
 let refresh_search_after_rebase runtime before operations changed_uuids =

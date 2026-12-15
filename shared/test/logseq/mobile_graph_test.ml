@@ -673,11 +673,15 @@ let local_graph_commits_persist_directly_and_measure_kvs () =
       let hook_datoms = ref 0 in
       Mobile.set_on_authoritative_commit host
         (Some
-           (fun ~before ~after tx_data ->
+           (fun ~graph_id ~before ~after tx_data ->
+             check_eq graph_id local_id;
              ignore (before, after);
              incr hook_calls;
              hook_datoms := !hook_datoms + List.length tx_data));
       expect_ok (Mobile.open_paths host local_id active checkpoint false);
+      (match Mobile.apply_sync_event host {|{"type":"pull/ok","t":44,"txs":[]}|} with
+       | Ok () -> fail "local graph accepted a sync event"
+       | Error _ -> ());
       let opened = expect_opened !(host.current) in
       check opened.read_runtime.commit_locally;
       check_eq (Pending_ops.list active) [];
@@ -871,7 +875,7 @@ let throwing_authoritative_hook_does_not_fail_committed_local_edit () =
       let hook_calls = ref 0 in
       Mobile.set_on_authoritative_commit host
         (Some
-           (fun ~before:_ ~after:_ _ ->
+           (fun ~graph_id:_ ~before:_ ~after:_ _ ->
              incr hook_calls;
              failwith "mirror listener crashed"));
       expect_ok (Mobile.open_paths host local_id active checkpoint false);

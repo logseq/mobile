@@ -1412,7 +1412,8 @@ let shortcut_capture_in_unopened_local_graph_fires_authoritative_hook () =
       Mobile_graph.set_on_authoritative_commit
         host.Mobile_session.database.Mobile_database.graph
         (Some
-           (fun ~before:_ ~after:_ tx_data ->
+           (fun ~graph_id ~before:_ ~after:_ tx_data ->
+             check_eq ~msg:"hook names the shortcut target graph" graph_id local_id;
              incr hook_calls;
              hook_datoms := !hook_datoms + List.length tx_data));
       let captured_uuid = "12121212-3434-4567-8901-abcdefabcdef" in

@@ -21,14 +21,14 @@ type mobile_graph =
   { crypto : graph_crypto
   ; creator : Created_by.identity option ref
   ; on_authoritative_commit :
-      (before:Datascript.db -> after:Datascript.db -> Datascript.datom list -> unit) option ref
+      (graph_id:string -> before:Datascript.db -> after:Datascript.db -> Datascript.datom list -> unit) option ref
   ; current : mobile_graph_runtime option ref
   }
 
 val create : graph_crypto -> mobile_graph
 val set_on_authoritative_commit :
   mobile_graph ->
-  (before:Datascript.db -> after:Datascript.db -> Datascript.datom list -> unit) option ->
+  (graph_id:string -> before:Datascript.db -> after:Datascript.db -> Datascript.datom list -> unit) option ->
   unit
 val configure_identity : mobile_graph -> string -> unit
 val import_asset_file : mobile_graph -> string -> string -> (string, string) result

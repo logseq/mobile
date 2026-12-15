@@ -265,9 +265,9 @@ let shortcut_action host action payload =
          let shortcut_graph = Graph.create host.database.graph.crypto in
          Graph.set_on_authoritative_commit shortcut_graph
            (Some
-              (fun ~before ~after tx_data ->
+              (fun ~graph_id ~before ~after tx_data ->
                 Option.iter
-                  (fun hook -> hook ~before ~after tx_data)
+                  (fun hook -> hook ~graph_id ~before ~after tx_data)
                   !(host.database.graph.on_authoritative_commit)));
          let database = Database.create shortcut_graph in
          Fun.protect ~finally:(fun () -> Database.close database) (fun () ->

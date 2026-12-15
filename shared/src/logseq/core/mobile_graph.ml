@@ -15,6 +15,8 @@ type graph_crypto =
 
 type mobile_graph_runtime =
   { conn : Ds.conn
+    (* Connection at open time. A local commit rollback may replace
+       [read_runtime.conn]; always read and write through [read_runtime]. *)
   ; state : Sync.sync_session_state
   ; checkpoint_path : string
   ; graph_id : string
@@ -26,7 +28,7 @@ type mobile_graph =
   { crypto : graph_crypto
   ; creator : Created_by.identity option ref
   ; on_authoritative_commit :
-      (before:Ds.db -> after:Ds.db -> Ds.datom list -> unit) option ref
+      (graph_id:string -> before:Ds.db -> after:Ds.db -> Ds.datom list -> unit) option ref
   ; current : mobile_graph_runtime option ref
   }
 
@@ -302,7 +304,7 @@ let open_paths (host : mobile_graph) graph_id active_path checkpoint_path
         Some
           (fun ~before ~after tx_data ->
             Option.iter
-              (fun hook -> hook ~before ~after tx_data)
+              (fun hook -> hook ~graph_id ~before ~after tx_data)
               !(host.on_authoritative_commit));
     }
   in
@@ -472,6 +474,16 @@ let import_snapshot (host : mobile_graph) body =
     let ( let* ) = Result.bind in
     let* request = Payload.decode_import body in
     let* metadata = Sync.decode_snapshot_metadata request.metadata_body in
+    (* A server snapshot must never replace a graph that only lives on this
+       device, even if a catalog entry with the same id claims otherwise. *)
+    let* () =
+      if Sys.file_exists request.active_path then
+        match Store.restore_db request.active_path with
+        | Ok db when graph_is_local_only db ->
+          Error "local graphs cannot be replaced by a server snapshot"
+        | _ -> Ok ()
+      else Ok ()
+    in
     let* _ =
       Sync.import_snapshot_file
         (if request.e2ee then Some (host.crypto.decrypt_title request.graph_id)
@@ -490,6 +502,8 @@ let apply_sync_event ?journal_tasks (host : mobile_graph) body =
   | None -> Error "graph runtime is not open"
   | Some opened when Option.fold ~none:false ~some:(fun id -> id <> opened.graph_id) journal.graph_id ->
     Error "journal belongs to another graph"
+  | Some opened when opened.read_runtime.commit_locally ->
+    Error "local graphs do not accept sync events"
   | Some opened ->
     let local_t = Sync.applied_server_t opened.state in
     let* applied = Journal_sync.apply
