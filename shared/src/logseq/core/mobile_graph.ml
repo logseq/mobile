@@ -258,6 +258,12 @@ let graph_is_local_only db =
   | Some eid -> Read.value db eid "kv/value" = Some (Ds.Bool false)
   | None -> false
 
+let graph_runtime_is_local_only (host : mobile_graph) graph_id =
+  match !(host.current) with
+  | Some opened when opened.graph_id = graph_id ->
+    opened.read_runtime.commit_locally
+  | _ -> false
+
 let open_paths (host : mobile_graph) graph_id active_path checkpoint_path
     e2ee =
   let started = Unix.gettimeofday () in

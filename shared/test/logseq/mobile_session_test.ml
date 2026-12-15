@@ -1224,8 +1224,132 @@ let local_graph_edits_commit_offline_and_block_sync () =
       check (List.mem "Offline task" titles);
       check_eq (U.member "hasPendingSemanticOperations" reopened) (`Bool false))
 
+let local_runtime_blocks_sync_even_when_catalog_omits_or_overrides_origin () =
+  with_host (fun host dir ->
+      let module U = Yojson.Basic.Util in
+      let catalog_path = Filename.concat dir "logseq.sqlite" in
+      let graph_dir = Filename.concat dir "local-graph" in
+      Unix.mkdir graph_dir 0o700;
+      let local_id = "6f5e5ba9-fa25-4385-ad8b-f47d0f844366" in
+      let active = Filename.concat graph_dir "graph.sqlite" in
+      let checkpoint = Filename.concat graph_dir "sync.checkpoint" in
+      ignore
+        (match
+           Mobile_graph.create_local_graph
+             (Yojson.Basic.to_string
+                (`Assoc
+                   [
+                     ("graphId", `String local_id);
+                     ("name", `String "Local Only");
+                     ("activePath", `String active);
+                     ("checkpointPath", `String checkpoint);
+                   ]))
+         with
+         | Ok value -> value
+         | Error message -> fail message);
+      let call_raw action payload =
+        let req =
+          Yojson.Basic.to_string
+            (`Assoc
+               [
+                 ("apiVersion", `Int 1);
+                 ("method", `String "dispatch");
+                 ( "params"
+                 , `Assoc
+                     ([ ("action", `String action) ]
+                     @ Option.fold ~none:[] ~some:(fun p -> [ ("payload", `String p) ]) payload) );
+               ])
+        in
+        Yojson.Basic.from_string (Mobile_session.call host req)
+      in
+      let dispatch_ok action fields =
+        let parsed = call_raw action (Some (Yojson.Basic.to_string (`Assoc fields))) in
+        check_eq ~msg:("action " ^ action ^ " failed: " ^ Yojson.Basic.to_string parsed)
+          (U.member "ok" parsed) (`Bool true);
+        U.member "result" parsed
+      in
+      (* Scenario 1: Local graph is NOT in the catalog at all, with an active token. *)
+      ignore (Mobile_session.call host (open_request catalog_path));
+      ignore
+        (dispatch_ok "configure"
+           [
+             ("baseUrl", `String "https://sync.example");
+             ("graphId", `String local_id);
+             ("token", `String "valid-token");
+           ]);
+      let boot_missing =
+        dispatch_ok "bootstrapGraph"
+          [
+            ("graphId", `String local_id);
+            ("activePath", `String active);
+            ("checkpointPath", `String checkpoint);
+            ("hasAccessToken", `Bool true);
+          ]
+      in
+      check_eq ~msg:"syncAllowed must be false when runtime commit_locally=true even if absent from catalog"
+        (U.member "graphBootstrap" boot_missing |> U.member "syncAllowed")
+        (`Bool false);
+      check_eq ~msg:"selectedGraphOrigin reports local from runtime even if absent from catalog"
+        (U.member "selectedGraphOrigin" boot_missing)
+        (`String "local");
+      let sync_missing = call_raw "beginSyncTransport" (Some "{}") in
+      check_eq (U.member "ok" sync_missing) (`Bool false);
+      check_eq (U.member "error" sync_missing |> U.member "code")
+        (`String "local_graph_sync_disabled");
+      let after_send_1 =
+        dispatch_ok "send"
+          [ ("text", `String "Uncataloged local edit"); ("uuid", `String "eeeeeeee-1111-4111-8111-111111111111") ]
+      in
+      check_eq (U.member "hasPendingSemanticOperations" after_send_1) (`Bool false);
+      check_eq (U.member "pendingSyncRequest" after_send_1) `Null;
+      check_eq (Pending_ops.list active) [];
+      (* Scenario 2: Server catalog returns a Remote entry with the SAME UUID. *)
+      let conflicting_server_catalog =
+        Printf.sprintf
+          {|{"graphs":[{"graph-id":"%s","graph-name":"Server Copy","graph-e2ee?":false,"graph-ready-for-use?":true}]}|}
+          local_id
+      in
+      let after_server_catalog =
+        dispatch_ok "completeGraphCatalog"
+          [
+            ("baseUrl", `String "https://sync.example");
+            ("token", `String "valid-token");
+            ("status", `Int 200);
+            ("body", `String conflicting_server_catalog);
+            ("error", `String "");
+          ]
+      in
+      check_eq ~msg:"selectedGraphOrigin stays local while local-only runtime is open"
+        (U.member "selectedGraphOrigin" after_server_catalog)
+        (`String "local");
+      let boot_conflict =
+        dispatch_ok "bootstrapGraph"
+          [
+            ("graphId", `String local_id);
+            ("activePath", `String active);
+            ("checkpointPath", `String checkpoint);
+            ("hasAccessToken", `Bool true);
+          ]
+      in
+      check_eq ~msg:"syncAllowed stays false when server catalog overrides UUID of an open local-only graph"
+        (U.member "graphBootstrap" boot_conflict |> U.member "syncAllowed")
+        (`Bool false);
+      let sync_conflict = call_raw "beginSyncTransport" (Some "{}") in
+      check_eq (U.member "ok" sync_conflict) (`Bool false);
+      check_eq (U.member "error" sync_conflict |> U.member "code")
+        (`String "local_graph_sync_disabled");
+      let after_send_2 =
+        dispatch_ok "send"
+          [ ("text", `String "Still local despite server catalog"); ("uuid", `String "ffffffff-2222-4222-8222-222222222222") ]
+      in
+      check_eq (U.member "hasPendingSemanticOperations" after_send_2) (`Bool false);
+      check_eq (U.member "pendingSyncRequest" after_send_2) `Null;
+      check_eq (Pending_ops.list active) [])
+
 let cases =
-  [ case "local graph edits commit offline and block sync"
+  [ case "local runtime blocks sync even when catalog omits or overrides origin"
+      local_runtime_blocks_sync_even_when_catalog_omits_or_overrides_origin;
+    case "local graph edits commit offline and block sync"
       local_graph_edits_commit_offline_and_block_sync;
     case "local graph lifecycle survives catalog loss and server refresh"
       local_graph_lifecycle_survives_catalog_loss_and_server_refresh;

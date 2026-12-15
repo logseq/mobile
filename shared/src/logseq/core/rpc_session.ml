@@ -482,9 +482,11 @@ let empty_journals_json session =
       "journalDay", `Int day]) pages)
 
 let selected_graph_origin_json session =
-  match selected_graph session with
-  | Some graph -> `String (match graph.Api.origin with Api.Local -> "local" | Api.Remote -> "remote")
-  | None -> `Null
+  if selected_graph_is_local_only session then `String "local"
+  else
+    match selected_graph session with
+    | Some graph -> `String (match graph.Api.origin with Api.Local -> "local" | Api.Remote -> "remote")
+    | None -> `Null
 
 let snapshot_with_agenda ?(graph_snapshot_recovery = false) ?(include_agenda = true) session context_blocks blocks =
   let s = state session in

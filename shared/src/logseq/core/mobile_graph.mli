@@ -90,6 +90,7 @@ val open_paths :
   bool ->
   (unit, string) result
 val graph_is_local_only : Datascript.db -> bool
+val graph_runtime_is_local_only : mobile_graph -> string -> bool
 val create_local_graph : string -> (string * string * string, string) result
 val recover_local_graphs : string -> string list -> Api.api_graph list
 val open_graph : mobile_graph -> string -> (unit, string) result

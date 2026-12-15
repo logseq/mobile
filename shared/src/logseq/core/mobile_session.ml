@@ -151,6 +151,7 @@ let host_options ?journal_tasks ?show_journal_tasks (database : Database.mobile_
         match Keyring.graph_key ring graph_id with
         | Ok _ -> true
         | Error _ -> false);
+    graph_is_local_only = Some (Graph.graph_runtime_is_local_only graph);
     encrypt_title =
       Some (fun graph_id title -> Keyring.encrypt_title ring graph_id title);
     import_asset_file = (fun uuid source_path -> Graph.import_asset_file graph uuid source_path);

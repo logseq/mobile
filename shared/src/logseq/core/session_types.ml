@@ -128,6 +128,7 @@ type host_options =
   ; ensure_user_keys : (Api.api_config -> string option -> (unit, string) result) option
   ; provision_graph_key : (Api.api_config -> (unit, string) result) option
   ; graph_unlocked : (string -> bool) option
+  ; graph_is_local_only : (string -> bool) option
   ; encrypt_title : (string -> string -> (string, string) result) option
   ; import_asset_file : string -> string -> (string, string) result
   ; resolve_asset_path : string -> string
@@ -256,6 +257,7 @@ let default_options =
     ensure_user_keys = None;
     provision_graph_key = None;
     graph_unlocked = None;
+    graph_is_local_only = None;
     encrypt_title = None;
     import_asset_file = (fun _ path -> Ok path);
     resolve_asset_path = (fun path -> path);

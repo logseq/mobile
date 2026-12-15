@@ -121,6 +121,7 @@ type host_options =
   ; ensure_user_keys : (Api.api_config -> string option -> (unit, string) result) option
   ; provision_graph_key : (Api.api_config -> (unit, string) result) option
   ; graph_unlocked : (string -> bool) option
+  ; graph_is_local_only : (string -> bool) option
   ; encrypt_title : (string -> string -> (string, string) result) option
   ; import_asset_file : string -> string -> (string, string) result
   ; resolve_asset_path : string -> string
