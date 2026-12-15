@@ -1,4 +1,4 @@
-appId: com.logseq.logseq
+appId: rocks.pkb.deltos
 ---
 - extendedWaitUntil:
     visible:

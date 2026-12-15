@@ -24,7 +24,7 @@ internal object AndroidBlockClipboard {
         val rich = fields.getString("blocksEDN")
         val item = ClipData.Item(plain, null, Intent().putExtra(MIME, rich), null)
         context.getSystemService(ClipboardManager::class.java)
-            .setPrimaryClip(ClipData("Logseq", arrayOf("text/plain", MIME), item))
+            .setPrimaryClip(ClipData("Deltos", arrayOf("text/plain", MIME), item))
     }
 
     fun content(context: Context, before: String, start: Int, length: Int): String? {

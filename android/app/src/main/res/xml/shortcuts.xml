@@ -8,7 +8,7 @@
         android:shortcutLongLabel="@string/shortcut_capture_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.logseq.logseq"
+            android:targetPackage="rocks.pkb.deltos"
             android:targetClass="com.logseq.logseq.MainActivity"
             android:data="logseq://capture" />
     </shortcut>
@@ -20,7 +20,7 @@
         android:shortcutLongLabel="@string/shortcut_task_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.logseq.logseq"
+            android:targetPackage="rocks.pkb.deltos"
             android:targetClass="com.logseq.logseq.MainActivity"
             android:data="logseq://task" />
     </shortcut>
@@ -32,7 +32,7 @@
         android:shortcutLongLabel="@string/shortcut_camera">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.logseq.logseq"
+            android:targetPackage="rocks.pkb.deltos"
             android:targetClass="com.logseq.logseq.MainActivity"
             android:data="logseq://camera" />
     </shortcut>
@@ -44,7 +44,7 @@
         android:shortcutLongLabel="@string/shortcut_journal_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.logseq.logseq"
+            android:targetPackage="rocks.pkb.deltos"
             android:targetClass="com.logseq.logseq.MainActivity"
             android:data="logseq://journal" />
     </shortcut>
@@ -56,7 +56,7 @@
         android:shortcutLongLabel="@string/record_audio">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="com.logseq.logseq"
+            android:targetPackage="rocks.pkb.deltos"
             android:targetClass="com.logseq.logseq.MainActivity"
             android:data="logseq://audio" />
     </shortcut>

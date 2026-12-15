@@ -15,7 +15,7 @@
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:label="Logseq"
+        android:label="Deltos"
         android:networkSecurityConfig="@xml/network_security_config"
         android:theme="@style/LaunchTheme">
         <profileable android:shell="true" />

@@ -169,7 +169,7 @@ internal fun saveGalleryImage(context: Context, path: String): Uri {
         put(MediaStore.Images.Media.DISPLAY_NAME, file.name)
         put(MediaStore.Images.Media.MIME_TYPE, bounds.outMimeType ?: "image/jpeg")
         if (Build.VERSION.SDK_INT >= 29) {
-            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Logseq")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Deltos")
             put(MediaStore.Images.Media.IS_PENDING, 1)
         }
     }

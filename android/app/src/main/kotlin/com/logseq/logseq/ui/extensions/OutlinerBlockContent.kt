@@ -360,7 +360,7 @@ internal fun OutlinerBlockContent(
                             }
                             if (policy.allowsDrag && (pointer.position - initialDown.position).getDistance() >= viewConfiguration.touchSlop) {
                                 if (policy.hasMenu) currentContext.emit("drag-start", "uuid" to uuid)
-                                startTransfer(DragAndDropTransferData(ClipData.newPlainText("Logseq block", uuid), localState = origin))
+                                startTransfer(DragAndDropTransferData(ClipData.newPlainText("Deltos block", uuid), localState = origin))
                                 break
                             }
                         }

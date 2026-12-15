@@ -113,7 +113,7 @@ class AndroidPlatformServices(private val context: Context) {
 
     fun copyText(text: String) {
         val clipboard = context.getSystemService(ClipboardManager::class.java)
-        clipboard.setPrimaryClip(ClipData.newPlainText("Logseq", text))
+        clipboard.setPrimaryClip(ClipData.newPlainText("Deltos", text))
     }
 
     fun clipboardTimestamp(): Long? =
@@ -128,7 +128,7 @@ class AndroidPlatformServices(private val context: Context) {
         }
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         if (clipboard.primaryClipDescription?.timestamp != replacing) return
-        val description = ClipData.newUri(context.contentResolver, "Logseq", uris.first()).description
+        val description = ClipData.newUri(context.contentResolver, "Deltos", uris.first()).description
         val items = uris.mapIndexed { index, uri -> AndroidBlockClipboard.imageItem(uri, numbering.getOrNull(index)) }
         val clip = ClipData(description, items.first())
         items.drop(1).forEach { clip.addItem(context.contentResolver, it) }
@@ -225,7 +225,7 @@ class AndroidPlatformServices(private val context: Context) {
             putExtra(Intent.EXTRA_TEXT, text)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        return start(Intent.createChooser(intent, "Share from Logseq"))
+        return start(Intent.createChooser(intent, "Share from Deltos"))
     }
 
     internal fun sharePdf(file: File, title: String): Boolean {

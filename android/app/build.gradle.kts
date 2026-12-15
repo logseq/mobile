@@ -75,7 +75,7 @@ android {
     ndkVersion = "27.0.12077973"
 
     defaultConfig {
-        applicationId = providers.gradleProperty("logseqApplicationId").getOrElse("com.logseq.logseq")
+        applicationId = providers.gradleProperty("logseqApplicationId").getOrElse("rocks.pkb.deltos")
         minSdk = 28
         targetSdk = 36
         versionCode = providers.gradleProperty("logseqVersionCode")

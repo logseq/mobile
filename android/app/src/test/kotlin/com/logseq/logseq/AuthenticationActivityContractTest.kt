@@ -9,11 +9,11 @@ import org.w3c.dom.Element
 
 class AuthenticationActivityContractTest {
     @Test
-    fun `android app is distinguishable from the existing Logseq app`() {
+    fun `android app is labelled Deltos`() {
         val application = manifest().documentElement
 
         assertEquals(
-            "Logseq",
+            "Deltos",
             application.getElementsByTagName("application")
                 .item(0)
                 .let { it as Element }
