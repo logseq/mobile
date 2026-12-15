@@ -57,7 +57,7 @@ let projected_db (host : mobile_graph) =
   Option.map (fun opened -> Runtime.db opened.read_runtime) !(host.current)
 
 let authoritative_db (host : mobile_graph) =
-  Option.map (fun opened -> Ds.conn_db opened.conn) !(host.current)
+  Option.map (fun opened -> Ds.conn_db opened.read_runtime.conn) !(host.current)
 
 let blocks (host : mobile_graph) =
   match !(host.current) with
@@ -72,7 +72,7 @@ let empty_journals (host : mobile_graph) =
 let authoritative_blocks (host : mobile_graph) uuids =
   match !(host.current) with
   | Some opened ->
-    let db = Ds.conn_db opened.conn in
+    let db = Ds.conn_db opened.read_runtime.conn in
     Some (List.filter_map (fun uuid ->
       Option.bind (Ds.entid db "block/uuid" (Ds.Uuid uuid)) (fun eid ->
         if Read.page_is_hidden db eid then None
@@ -224,8 +224,8 @@ let sync_error (host : mobile_graph) =
       | _ -> ()) pending;
     let recorded = Graph_sqlite.sync_failures path |> List.filter (fun (id, _) ->
       let pending_asset = Hashtbl.mem pending_assets id in
-      let confirmed_asset = match Ds.entid (Ds.conn_db opened.conn) "block/uuid" (Ds.Uuid id) with
-        | Some eid -> Read.value (Ds.conn_db opened.conn) eid "logseq.property.asset/type" <> None
+      let confirmed_asset = match Ds.entid (Ds.conn_db opened.read_runtime.conn) "block/uuid" (Ds.Uuid id) with
+        | Some eid -> Read.value (Ds.conn_db opened.read_runtime.conn) eid "logseq.property.asset/type" <> None
         | None -> false in
       if confirmed_asset && not pending_asset then begin
         Graph_sqlite.record_sync_failure path id None;
@@ -474,7 +474,7 @@ let apply_sync_event ?journal_tasks (host : mobile_graph) body =
     let local_t = Sync.applied_server_t opened.state in
     let* applied = Journal_sync.apply
         (if opened.e2ee then host.crypto.decrypt_title opened.graph_id else fun value -> Ok value)
-        opened.conn local_t journal in
+        opened.read_runtime.conn local_t journal in
     if journal.t <= local_t then Ok ()
     else
       let* () = Checkpoint.save_checkpoint_atomic opened.checkpoint_path

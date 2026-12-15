@@ -50,13 +50,14 @@ type runtime_state =
 
 type graph_runtime =
   { path : string
-  ; conn : Ds.conn
+  ; mutable conn : Ds.conn
   ; encrypt_title : string -> (string, string) result
   ; current_creator : unit -> Created_by.identity option
   ; search_index : Index.search_index option
   ; state : runtime_state ref
   ; auto_create_today : bool
   ; commit_locally : bool
+  ; conn_needs_reload : bool ref
   ; local_commits_since_gc : int ref
   ; on_authoritative_commit :
       (before:Ds.db -> after:Ds.db -> Ds.datom list -> unit) option
@@ -493,6 +494,7 @@ let create_base path server_t conn options =
       current_creator = options.current_creator;
       auto_create_today = options.auto_create_today;
       commit_locally = options.commit_locally;
+      conn_needs_reload = ref false;
       local_commits_since_gc = ref 0;
       on_authoritative_commit = options.on_authoritative_commit;
       search_index;
@@ -716,15 +718,58 @@ let refresh_split_page_cache runtime before intent =
      | None -> ())
   | _ -> ()
 
+let rollback_local_conn runtime conn_before =
+  match conn_before.Ds.storage_ref with
+  | Some storage ->
+    (match try Ds.restore_conn storage with _ -> None with
+     | Some restored ->
+       runtime.conn <- restored;
+       runtime.conn_needs_reload := false
+     | None ->
+       Ds.Conn.update_db runtime.conn (fun _ -> conn_before);
+       runtime.conn_needs_reload := true)
+  | None ->
+    Ds.Conn.update_db runtime.conn (fun _ -> conn_before);
+    runtime.conn_needs_reload := false
+
+let ensure_clean_local_conn runtime =
+  if not !(runtime.conn_needs_reload) then Ok ()
+  else
+    match (Ds.conn_db runtime.conn).Ds.storage_ref with
+    | None ->
+      runtime.conn_needs_reload := false;
+      Ok ()
+    | Some storage ->
+      (try
+         match Ds.restore_conn storage with
+         | Some restored ->
+           runtime.conn <- restored;
+           runtime.conn_needs_reload := false;
+           Ok ()
+         | None -> Error "reload local graph storage: missing root"
+       with error ->
+         Error ("reload local graph storage: " ^ Printexc.to_string error))
+
 let commit_local_report runtime ~journal_tasks ~visible_before ~before
     ~(normalized : Ops.pending_operation) ~operations (report : Ds.tx_report) =
+  let ( let* ) = Result.bind in
+  let* () = ensure_clean_local_conn runtime in
+  let conn_before = Ds.conn_db runtime.conn in
+  let* () =
+    if report.Ds.tx_data = [] then Ok ()
+    else
+      try
+        ignore
+          (Ds.apply_report runtime.conn
+             { report with Ds.db_before = conn_before });
+        Ok ()
+      with error ->
+        rollback_local_conn runtime conn_before;
+        Error ("commit local graph change: " ^ Printexc.to_string error)
+  in
   try
     let s = state runtime in
-    let conn_before = Ds.conn_db runtime.conn in
     if report.Ds.tx_data <> [] then begin
-      ignore
-        (Ds.apply_report runtime.conn
-           { report with Ds.db_before = conn_before });
       incr runtime.local_commits_since_gc;
       if !(runtime.local_commits_since_gc) >= local_commit_gc_interval then begin
         runtime.local_commits_since_gc := 0;

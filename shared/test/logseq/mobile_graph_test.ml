@@ -713,8 +713,134 @@ let local_graph_commits_persist_directly_and_measure_kvs () =
       check_eq (Option.map (fun (b : Cache_model.block) -> b.title) updated)
         (Some "Local edit #128"))
 
+let failed_local_write_rolls_back_conn_and_storage_tail () =
+  with_directory (fun dir ->
+      let local_id = "7c5e5ba9-fa25-4385-ad8b-f47d0f844377" in
+      let active = Filename.concat dir "graph.sqlite" in
+      let checkpoint = Filename.concat dir "sync.checkpoint" in
+      ignore
+        (expect_ok
+           (Mobile.create_local_graph
+              (json_object
+                 [
+                   ("graphId", `String local_id);
+                   ("name", `String "Rollback Test");
+                   ("activePath", `String active);
+                   ("checkpointPath", `String checkpoint);
+                 ])));
+      let base = Store.storage active in
+      let fail_writes = ref false in
+      let fail_reads = ref false in
+      let flaky_storage =
+        {
+          Ds.storage_store =
+            (fun entries ->
+              if !fail_writes then failwith "disk full";
+              base.storage_store entries);
+          storage_restore =
+            (fun addr ->
+              if !fail_reads then failwith "SQLITE_BUSY";
+              base.storage_restore addr);
+          storage_list_addresses = base.storage_list_addresses;
+          storage_delete = base.storage_delete;
+        }
+      in
+      let conn =
+        match Ds.restore_conn flaky_storage with
+        | Some c -> c
+        | None -> fail "restore_conn returned None"
+      in
+      let runtime =
+        Graph_runtime.create active 0 conn
+          {
+            Graph_runtime.default_options with
+            auto_create_today = true;
+            commit_locally = true;
+          }
+      in
+      let anchor = List.hd (Graph_runtime.blocks runtime) in
+      let title_in_db db uuid =
+        Option.bind (Ds.entid db "block/uuid" (Ds.Uuid uuid)) (fun eid ->
+            match Graph_read.value db eid "block/title" with
+            | Some (Ds.String value) -> Some value
+            | _ -> None)
+      in
+      (* Scenario 1: write fails while restore succeeds -> conn and tail roll back immediately. *)
+      fail_writes := true;
+      let failed_op =
+        Graph_runtime.queued_operation runtime "fail-op-1"
+          (Pending_ops.Save_title
+             { uuid = anchor.uuid; title = "Should never persist"; expected_title = anchor.title })
+      in
+      check (error (Graph_runtime.stage runtime failed_op));
+      check_eq ~msg:"in-memory conn does not retain failed edit"
+        (title_in_db (Ds.conn_db runtime.conn) anchor.uuid)
+        (Some anchor.title);
+      check_eq ~msg:"projected snapshot does not retain failed edit"
+        (title_in_db (Graph_runtime.db runtime) anchor.uuid)
+        (Some anchor.title);
+      (* Subsequent unrelated commit succeeds and must NOT flush the failed edit. *)
+      fail_writes := false;
+      let sibling_uuid = "11111111-aaaa-4aaa-8aaa-111111111111" in
+      let sibling_op =
+        Graph_runtime.queued_operation runtime "ok-op-1"
+          (Pending_ops.Insert_block
+             {
+               uuid = sibling_uuid;
+               title = "Surviving sibling";
+               page_uuid = anchor.page_id;
+               parent_uuid = anchor.page_id;
+               order = "a1";
+               created_at = 1_700_000_000_001;
+             })
+      in
+      expect_ok (Graph_runtime.stage runtime sibling_op);
+      let persisted = expect_ok (Store.restore_db active) in
+      check_eq ~msg:"failed edit did not leak to disk via storage_tail"
+        (title_in_db persisted anchor.uuid)
+        (Some anchor.title);
+      check_eq ~msg:"subsequent commit persisted cleanly"
+        (title_in_db persisted sibling_uuid)
+        (Some "Surviving sibling");
+      (* Scenario 2: both write and rollback-read fail -> next commit reloads before writing. *)
+      fail_writes := true;
+      fail_reads := true;
+      let failed_op_2 =
+        Graph_runtime.queued_operation runtime "fail-op-2"
+          (Pending_ops.Save_title
+             { uuid = anchor.uuid; title = "Also never persists"; expected_title = anchor.title })
+      in
+      check (error (Graph_runtime.stage runtime failed_op_2));
+      check !(runtime.conn_needs_reload);
+      fail_writes := false;
+      fail_reads := false;
+      let sibling_uuid_2 = "22222222-bbbb-4bbb-8bbb-222222222222" in
+      let sibling_op_2 =
+        Graph_runtime.queued_operation runtime "ok-op-2"
+          (Pending_ops.Insert_block
+             {
+               uuid = sibling_uuid_2;
+               title = "Second sibling";
+               page_uuid = anchor.page_id;
+               parent_uuid = anchor.page_id;
+               order = "a2";
+               created_at = 1_700_000_000_002;
+             })
+      in
+      expect_ok (Graph_runtime.stage runtime sibling_op_2);
+      check (not !(runtime.conn_needs_reload));
+      let persisted_2 = expect_ok (Store.restore_db active) in
+      check_eq ~msg:"deferred reload prevented failed edit from leaking"
+        (title_in_db persisted_2 anchor.uuid)
+        (Some anchor.title);
+      check_eq ~msg:"second sibling persisted cleanly after reload"
+        (title_in_db persisted_2 sibling_uuid_2)
+        (Some "Second sibling"))
+
 let cases =
   [
+    case "failed local write rolls back conn and storage tail"
+      failed_local_write_rolls_back_conn_and_storage_tail;
     case "local graph commits persist directly and measure kvs"
       local_graph_commits_persist_directly_and_measure_kvs;
     case "create local graph and recover untracked folders"

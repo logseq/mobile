@@ -29,13 +29,14 @@ type runtime_state =
 
 type graph_runtime =
   { path : string
-  ; conn : Datascript.conn
+  ; mutable conn : Datascript.conn
   ; encrypt_title : string -> (string, string) result
   ; current_creator : unit -> Created_by.identity option
   ; search_index : Search_index.search_index option
   ; state : runtime_state ref
   ; auto_create_today : bool
   ; commit_locally : bool
+  ; conn_needs_reload : bool ref
   ; local_commits_since_gc : int ref
   ; on_authoritative_commit :
       (before:Datascript.db -> after:Datascript.db -> Datascript.datom list -> unit) option
