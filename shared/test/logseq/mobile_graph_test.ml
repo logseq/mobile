@@ -708,6 +708,14 @@ let local_graph_commits_persist_directly_and_measure_kvs () =
       let rows_after_100 = List.length (Graph_sqlite.list_stored_addresses active) in
       check ~msg:"typing hot path defers KVS GC until idle or close"
         (!(opened.read_runtime.local_kvs_gc_pending) && rows_after_100 > rows_before);
+      let runtime_state = opened.read_runtime.Graph_runtime.state in
+      let settled = !runtime_state in
+      runtime_state :=
+        { settled with Graph_runtime.search_rebuild = Some (Graph_runtime.Pruning None) };
+      check ~msg:"KVS GC waits while a search rebuild still reads an older index"
+        (not (Mobile.collect_local_garbage host)
+         && !(opened.read_runtime.local_kvs_gc_pending));
+      runtime_state := settled;
       check ~msg:"idle/close KVS GC collects orphaned nodes"
         (Mobile.collect_local_garbage host);
       let rows_after_gc = List.length (Graph_sqlite.list_stored_addresses active) in
@@ -715,6 +723,10 @@ let local_graph_commits_persist_directly_and_measure_kvs () =
         (rows_after_gc < rows_after_100 && rows_after_gc <= rows_before + 30);
       check ~msg:"second KVS GC call without new compaction is a no-op"
         (not (Mobile.collect_local_garbage host));
+      expect_ok (Mobile.open_paths host local_id active checkpoint false);
+      let reopened = expect_opened !(host.current) in
+      check ~msg:"a new session checks for orphans left by an app kill"
+        !(reopened.read_runtime.local_kvs_gc_pending);
       check_eq (!hook_calls - initial_hook_calls) 100;
       check (!hook_datoms >= 100);
       check_eq (Pending_ops.list active) [];

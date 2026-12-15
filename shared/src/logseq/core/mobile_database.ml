@@ -20,7 +20,6 @@ let close_projection database =
 let close_graph database graph_id =
   (match !(database.graph.current) with
    | Some opened when opened.graph_id = graph_id ->
-     ignore (Graph.collect_local_garbage database.graph);
      close_projection database;
      database.graph.current := None
    | _ -> ());

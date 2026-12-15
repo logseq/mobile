@@ -64,9 +64,12 @@ type graph_runtime =
   }
 
 (* Reclaim orphaned B-tree nodes left behind by DataScript tail compactions
-   outside the typing hot path (on app background or graph close). *)
+   outside the typing hot path (on app background or app close). A running
+   search rebuild still walks an older index through a lazy cursor, so the
+   cleanup waits for it to finish and stays pending meanwhile. *)
 let collect_local_garbage ?(force = false) runtime =
   if not runtime.commit_locally || (not force && not !(runtime.local_kvs_gc_pending))
+     || (!(runtime.state)).search_rebuild <> None
   then false
   else begin
     runtime.local_kvs_gc_pending := false;
@@ -514,7 +517,9 @@ let create_base path server_t conn options =
       auto_create_today = options.auto_create_today;
       commit_locally = options.commit_locally;
       conn_needs_reload = ref false;
-      local_kvs_gc_pending = ref false;
+      (* Orphans from a previous session survive an app kill or a graph
+         switch; let the first background cleanup of this session check. *)
+      local_kvs_gc_pending = ref options.commit_locally;
       on_authoritative_commit = options.on_authoritative_commit;
       search_index;
       state =
