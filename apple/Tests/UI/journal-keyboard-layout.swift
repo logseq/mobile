@@ -1,3 +1,4 @@
+import Observation
 import SwiftUI
 import UIKit
 @testable import LUIAppleBackend
@@ -6,13 +7,18 @@ import UIKit
 @MainActor private final class JournalRowTrace: NSObject {
     private let readY: () -> CGFloat?
     private var link: CADisplayLink?
+    private var keyboardDidShowSampleCount: Int?
     private(set) var samples: [CGFloat] = []
 
     init(readY: @escaping () -> CGFloat?) {
         self.readY = readY
     }
 
-    func start() {
+    func start(waitForKeyboard: Bool) {
+        if waitForKeyboard {
+            NotificationCenter.default.addObserver(self, selector: #selector(keyboardDidShow),
+                name: UIResponder.keyboardDidShowNotification, object: nil)
+        }
         let link = CADisplayLink(target: self, selector: #selector(sample))
         self.link = link
         link.add(to: .main, forMode: .common)
@@ -20,9 +26,17 @@ import UIKit
     }
 
     func stop() {
+        NotificationCenter.default.removeObserver(self)
         link?.invalidate()
         link = nil
     }
+
+    var sampledAfterKeyboardPresentation: Bool {
+        guard let keyboardDidShowSampleCount else { return false }
+        return samples.count >= keyboardDidShowSampleCount + 2
+    }
+
+    @objc private func keyboardDidShow() { keyboardDidShowSampleCount = samples.count }
 
     @objc private func sample() {
         if let y = readY() { samples.append(y) }
@@ -83,6 +97,10 @@ import UIKit
     }
 }
 
+@MainActor @Observable private final class JournalKeyboardViewport {
+    var reservedBottom: CGFloat = 0
+}
+
 @main struct JournalKeyboardCheck {
     @MainActor static func main() async throws {
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first!
@@ -101,7 +119,16 @@ import UIKit
         try runtime.start(platformCode: 2, hostCode: 2, authenticationCode: 3)
         try runtime.applyHostUpdate(kind: "graph-loading", payload: "false")
         let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView: LGRendererRoot(renderer: runtime.renderer))
+        let root = LGRendererRoot(renderer: runtime.renderer)
+        let lateViewport = ProcessInfo.processInfo.environment["LOGSEQ_TEST_LATE_JOURNAL_VIEWPORT"] == "1"
+            ? JournalKeyboardViewport() : nil
+        if let lateViewport {
+            window.rootViewController = UIHostingController(rootView: GeometryReader { geometry in
+                root.frame(width: geometry.size.width, height: max(0, geometry.size.height - lateViewport.reservedBottom))
+            })
+        } else {
+            window.rootViewController = UIHostingController(rootView: root)
+        }
         window.makeKeyAndVisible()
         defer { runtime.stop(); window.isHidden = true; window.rootViewController = nil }
 
@@ -147,14 +174,23 @@ import UIKit
         func end(_ scroll: UIScrollView) -> CGFloat {
             scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
         }
-        func trace(_ id: String, action: () throws -> Void) async throws -> [CGFloat] {
+        func trace(_ id: String, waitForKeyboard: Bool = false, action: () throws -> Void) async throws -> [CGFloat] {
             let trace = JournalRowTrace {
                 (editor() ?? label(id)).map { frame($0).minY }
             }
-            trace.start()
+            trace.start(waitForKeyboard: waitForKeyboard)
             defer { trace.stop() }
             try action()
             try await wait(950)
+            if waitForKeyboard {
+                let deadline = ContinuousClock.now + .seconds(4)
+                while !trace.sampledAfterKeyboardPresentation {
+                    guard ContinuousClock.now < deadline else {
+                        throw failure("The software keyboard did not finish opening for \(id)")
+                    }
+                    try await wait(16)
+                }
+            }
             return trace.samples
         }
         var lastEditedBlock: String?
@@ -183,7 +219,7 @@ import UIKit
             var ancestor = target.superview
             while ancestor != nil && !(ancestor is OutlinerTextRowView) { ancestor = ancestor?.superview }
             guard let row = ancestor as? OutlinerTextRowView else { throw failure("Missing native row") }
-            let opening = try await trace(targetID) {
+            let opening = try await trace(targetID, waitForKeyboard: true) {
                 row.activateTitle(at: CGPoint(x: 20, y: target.bounds.midY))
             }
             guard let field = editor(), let selection = field.selectedTextRange,
@@ -205,6 +241,21 @@ import UIKit
                 : (2...14).contains(visibleBottom - caret.maxY)
             guard positioned, opening.allSatisfy({ $0 >= openY - 6 }) else {
                 throw failure("Opening the keyboard over-scrolled or obscured \(targetID): caret=\(caret) visibleBottom=\(visibleBottom) y=\(opening)")
+            }
+            if let lateViewport {
+                lateViewport.reservedBottom = 120
+                try await wait(800)
+                let viewport = scroll.convert(scroll.bounds.inset(by: scroll.adjustedContentInset), to: window)
+                let bottom = min(frame(toolbar).minY, viewport.maxY)
+                guard visibleBottom - bottom > 50, let selection = field.selectedTextRange else {
+                    throw failure("The editor viewport did not shrink with the keyboard open")
+                }
+                let caret = field.convert(field.caretRect(for: selection.end), to: window)
+                guard caret.maxY <= bottom - 2 else {
+                    throw failure("A late viewport change obscured the caret: caret=\(caret) visibleBottom=\(bottom)")
+                }
+                print("PASS: the caret remains visible after the keyboard viewport changes")
+                return
             }
             guard let editorIndex = pinnedIndex(), editorIndex >= 0 else { throw failure("The editor must be pinned") }
             let closing = try await trace(targetID) { try backend.performPress(node: dismiss) }

@@ -1,8 +1,10 @@
 package com.logseq.logseq
 
+import android.content.ClipboardManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.view.KeyEvent as AndroidKeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -17,6 +19,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.text.TextRange
+import androidx.test.platform.app.InstrumentationRegistry
 import com.logseq.logseq.ui.extensions.logseqExtensionRegistry
 import dev.lui.LuiBackend
 import dev.lui.LuiEvent
@@ -59,6 +62,30 @@ class AndroidEditorKeyboardTest {
         return ui.onNodeWithTag("field.outliner.block.keyboard-block").assertIsFocused()
     }
 
+    private fun waitForClipboardImage(file: File) {
+        val clipboard = ui.activity.getSystemService(ClipboardManager::class.java)
+        try {
+            ui.waitUntil("the copied image to be readable from the clipboard", 5_000) {
+                ui.runOnUiThread {
+                    val clip = clipboard.primaryClip
+                    clip != null && clip.itemCount == 1 && clip.getItemAt(0).uri?.lastPathSegment == file.name
+                }
+            }
+        } catch (timeout: ComposeTimeoutException) {
+            val focus = runCatching {
+                val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+                val descriptor = automation.executeShellCommand("dumpsys -t 3 window displays")
+                ParcelFileDescriptor.AutoCloseInputStream(descriptor).bufferedReader().use { reader ->
+                    reader.lineSequence().map(String::trim)
+                        .filter { it.startsWith("mCurrentFocus=") || it.startsWith("mFocusedApp=") }
+                        .joinToString(", ")
+                        .ifEmpty { "WindowManager reported no focused window" }
+                }
+            }.getOrDefault("WindowManager focus snapshot unavailable")
+            throw AssertionError("The copied image was unavailable from the clipboard ($focus)", timeout)
+        }
+    }
+
     @Test fun pasteFromImageClipboardHandsTheEditorAnAsset() {
         val file = File.createTempFile("image-paste", ".png", ui.activity.cacheDir)
         val image = Bitmap.createBitmap(2, 3, Bitmap.Config.ARGB_8888)
@@ -74,6 +101,7 @@ class AndroidEditorKeyboardTest {
                 val platform = AndroidPlatformServices(ui.activity)
                 platform.copyImages(listOf(file.path), replacing = platform.clipboardTimestamp())
             }
+            waitForClipboardImage(file)
             editor.performKeyInput {
                 keyDown(Key.CtrlLeft)
                 pressKey(Key.V)
