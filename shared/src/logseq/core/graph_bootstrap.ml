@@ -66,10 +66,10 @@ let kv ident value =
         ];
     }
 
-let graph_metadata graph_id e2ee now =
+let graph_metadata ?(remote = true) graph_id e2ee now =
   [
     kv "logseq.kv/graph-uuid" (Ds.Uuid graph_id)
-  ; kv "logseq.kv/graph-remote?" (Ds.Bool true)
+  ; kv "logseq.kv/graph-remote?" (Ds.Bool remote)
   ; kv "logseq.kv/graph-rtc-e2ee?" (Ds.Bool e2ee)
   ; kv "logseq.kv/graph-created-at" (Ds.Int64 (Int64.of_int now))
   ; kv "logseq.kv/local-graph-uuid" (Ds.Uuid (fresh_local_graph_uuid ()))
@@ -291,7 +291,7 @@ let install_canonical_entities initial_tx storage =
   with error ->
     failwith ("transact canonical entities: " ^ Printexc.to_string error)
 
-let database graph_id e2ee encrypt_text =
+let database ?(remote = true) graph_id e2ee encrypt_text =
   let ( let* ) = Result.bind in
   try
     let now = Api.epoch_ms () in
@@ -306,7 +306,7 @@ let database graph_id e2ee encrypt_text =
     let initial = install_canonical_entities initial_tx storage in
     let plain =
       try
-        Ds.db_with (graph_metadata graph_id e2ee now) initial
+        Ds.db_with (graph_metadata ~remote graph_id e2ee now) initial
       with error ->
         failwith
           ("transact graph metadata: " ^ Printexc.to_string error)

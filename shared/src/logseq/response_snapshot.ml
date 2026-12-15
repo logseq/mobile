@@ -89,6 +89,7 @@ let graph input =
       { Model.id; name;
         is_encrypted = bool_member "isEncrypted" fields;
         is_ready = bool_member "isReady" fields;
+        is_local_only = (string_member "origin" fields = Some "local");
         role = string_member "role" fields }
   | _ -> None
 

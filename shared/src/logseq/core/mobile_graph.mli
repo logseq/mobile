@@ -20,10 +20,16 @@ type mobile_graph_runtime =
 type mobile_graph =
   { crypto : graph_crypto
   ; creator : Created_by.identity option ref
+  ; on_authoritative_commit :
+      (graph_id:string -> before:Datascript.db -> after:Datascript.db -> Datascript.datom list -> unit) option ref
   ; current : mobile_graph_runtime option ref
   }
 
 val create : graph_crypto -> mobile_graph
+val set_on_authoritative_commit :
+  mobile_graph ->
+  (graph_id:string -> before:Datascript.db -> after:Datascript.db -> Datascript.datom list -> unit) option ->
+  unit
 val configure_identity : mobile_graph -> string -> unit
 val import_asset_file : mobile_graph -> string -> string -> (string, string) result
 val resolve_asset_path : ?migrate:bool -> mobile_graph -> string -> string
@@ -48,6 +54,7 @@ val normalize_titles :
 val search : mobile_graph -> string -> Search_index.indexed_search_hit list
 val pending_search_index : mobile_graph -> string option
 val maintain_search_index : mobile_graph -> string -> bool
+val collect_local_garbage : ?force:bool -> mobile_graph -> bool
 val due_flashcards : mobile_graph -> int -> Flashcards.due_card list
 val review_flashcard :
   mobile_graph ->
@@ -82,6 +89,10 @@ val open_paths :
   string ->
   bool ->
   (unit, string) result
+val graph_is_local_only : Datascript.db -> bool
+val graph_runtime_is_local_only : mobile_graph -> string -> bool
+val create_local_graph : string -> (string * string * string, string) result
+val recover_local_graphs : string -> string list -> Api.api_graph list * string list
 val open_graph : mobile_graph -> string -> (unit, string) result
 val import_snapshot : mobile_graph -> string -> (unit, string) result
 val apply_sync_event : ?journal_tasks:Journal_task_dates.cache -> mobile_graph -> string -> (unit, string) result

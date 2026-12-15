@@ -26,6 +26,7 @@ import dev.lui.LuiBackend
 import dev.lui.LuiEvent
 import dev.lui.LuiPatchBatch
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -66,6 +67,7 @@ internal class LogseqRuntime(
     val audioPlayer = AndroidAudioPlayer(activity)
 
     companion object {
+        private const val STORAGE_MAINTENANCE_DELAY_MS = 30_000L
         private const val LOGO_IMAGE_ID = 1
     }
 
@@ -249,7 +251,8 @@ internal class LogseqRuntime(
                     InitialState(savedStorage, root, authenticationCode == 3, pendingWidgetBlock)
                 }
                 isOpeningInitialWidgetBlock = hasInitialWidgetBlock
-                isRestoringInitialGraph = hasStoredSession && storage.selectedGraphId in storage.localGraphIds
+                isRestoringInitialGraph = storage.selectedGraphId.isNotEmpty() &&
+                    storage.selectedGraphId in storage.localGraphIds
                 appearance = storage.settings.appearance
                 darkTheme = storage.settings.darkTheme
                 automaticTaskReminders = storage.settings.automaticTaskReminders
@@ -259,6 +262,7 @@ internal class LogseqRuntime(
                     callCore = bridge::callCore,
                     effects = platformEffects,
                     accessTokenProvider = platformEffects::restoreAccessToken,
+                    createLocally = { !hasAuthenticatedSession },
                     trace = ::traceGraphLifecycle,
                     onProgress = { progress ->
                         val current = graphProgress
@@ -384,7 +388,7 @@ internal class LogseqRuntime(
             requestTaskReminderRefresh()
             appEntries.markReady()
             deliverDiscussionPush()
-            if (discussionPush.preferences.enabled) scope.launch {
+            if (CLOUD_AUTH_ENABLED && discussionPush.preferences.enabled) scope.launch {
                 runCatching { authentication.apiToken()?.let { discussionPush.refresh(storageBaseUrl, it) } }
                 hostUpdate("push-preference", discussionPush.preferences.json().toString())
             }
@@ -573,6 +577,16 @@ internal class LogseqRuntime(
             while (activityStopped && widgetRefreshPending) {
                 widgetRefreshPending = false
                 AndroidWidgetContent.refresh(activity.applicationContext, bridge::callCore)
+                // Storage cleanup reads every index node and cannot be interrupted
+                // once it runs, so a quick app switch must not delay the next input.
+                delay(STORAGE_MAINTENANCE_DELAY_MS)
+                if (activityStopped) {
+                    runCatching {
+                        bridge.callCore(
+                            """{"apiVersion":1,"method":"dispatch","params":{"action":"maintainStorage"}}""",
+                        )
+                    }
+                }
             }
         }
     }
@@ -764,6 +778,9 @@ internal class LogseqRuntime(
     private val mainThreadEffectKinds = setOf(
         "present-account-profile",
         "present-attachment",
+        "open-graph",
+        "unlock-graph",
+        "create-graph",
         "delete-local-graph",
         "save-settings",
         "sign-in",
@@ -858,6 +875,14 @@ internal class LogseqRuntime(
         if (effect.kind == "save-outliner-editing" && resolution.succeeded) scheduleStoppedWidgetRefresh()
         if (effect.kind == "delete-local-graph" && resolution.succeeded) {
             TaskReminderAlarms.clear(activity, effect.text)
+            val removed = bridge.callCore(JSONObject()
+                .put("apiVersion", 1).put("method", "dispatch")
+                .put("params", JSONObject().put("action", "removeLocalGraph")
+                    .put("payload", JSONObject().put("graphId", effect.text).toString()))
+                .toString())
+            if (JSONObject(removed).optBoolean("ok")) {
+                applyCoreResponse(removed)
+            }
         }
         if (deletingOpenGraph) {
             if (resolution.succeeded) {
@@ -1007,7 +1032,10 @@ internal class LogseqRuntime(
             ).restore(state)
             configuredAccessToken = restoredAuthentication.accessToken
             applyCoreResponse(restored.catalogResponse)
-            graphCatalogAutoRefresh?.rememberCatalog(restored.catalogResponse)
+            restored.catalogRecoveryResponse?.let { applyCoreResponse(it) }
+            graphCatalogAutoRefresh?.rememberCatalog(
+                restored.catalogRecoveryResponse ?: restored.catalogResponse,
+            )
             hostUpdate(
                 kind = "local-graph-ids",
                 payload = org.json.JSONArray(restored.localGraphIds).toString(),
@@ -1096,7 +1124,7 @@ internal class LogseqRuntime(
             AndroidAppEntryKind.SharedText, AndroidAppEntryKind.DeepLink -> applyAppEntryCoreRequest(entry.coreRequest())
             AndroidAppEntryKind.TaskReminder -> {
                 val reminder = requireNotNull(entry.taskReminder)
-                if (!hasAuthenticatedSession) return
+                if (CLOUD_AUTH_ENABLED && !hasAuthenticatedSession) return
                 if (!hasOpenGraph || selectedGraphId != reminder.graphId) {
                     val local = withContext(Dispatchers.IO) { platformEffects.loadStorageState().localGraphIds }
                     if (reminder.graphId !in local) return

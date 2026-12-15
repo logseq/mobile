@@ -88,6 +88,7 @@ type graph =
   ; name : string
   ; is_encrypted : bool
   ; is_ready : bool
+  ; is_local_only : bool
   ; role : string option
   }
 

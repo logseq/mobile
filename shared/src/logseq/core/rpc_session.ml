@@ -39,6 +39,7 @@ let with_extra_blocks = So.with_extra_blocks
 let outliner_context = So.outliner_context
 let project_outliner_operations = So.project_outliner_operations
 let selected_graph = So.selected_graph
+let selected_graph_is_local_only = So.selected_graph_is_local_only
 let selected_graph_is_encrypted = So.selected_graph_is_encrypted
 let selected_graph_is_unlocked = So.selected_graph_is_unlocked
 let selected_page_is_tag = So.selected_page_is_tag
@@ -480,6 +481,13 @@ let empty_journals_json session =
     `Assoc ["uuid", `String page.uuid; "title", `String page.title;
       "journalDay", `Int day]) pages)
 
+let selected_graph_origin_json session =
+  if selected_graph_is_local_only session then `String "local"
+  else
+    match selected_graph session with
+    | Some graph -> `String (match graph.Api.origin with Api.Local -> "local" | Api.Remote -> "remote")
+    | None -> `Null
+
 let snapshot_with_agenda ?(graph_snapshot_recovery = false) ?(include_agenda = true) session context_blocks blocks =
   let s = state session in
   let h = host session in
@@ -574,6 +582,8 @@ let snapshot_with_agenda ?(graph_snapshot_recovery = false) ?(include_agenda = t
              | None -> `Null )
          ; ( "graphs"
            , Rpc.json_list (List.map Rpc.graph_json s.available_graphs) )
+         ; ( "recoveryCheckedGraphIds"
+           , Rpc.json_list (List.map (fun id -> `String id) s.local_recovery_skipped) )
          ; ( "favorites"
            , Rpc.json_list
                (List.map (summary_json session) sidebar.Graph_read.favorites) )
@@ -592,6 +602,7 @@ let snapshot_with_agenda ?(graph_snapshot_recovery = false) ?(include_agenda = t
            , `Bool (selected_graph_is_encrypted session) )
          ; ( "isGraphUnlocked"
            , `Bool (selected_graph_is_unlocked session) )
+         ; ("selectedGraphOrigin", selected_graph_origin_json session)
          ; ( "appliedServerT"
            , match projection_server_t session with
              | Some value -> `Int value
@@ -766,8 +777,11 @@ let graph_catalog_snapshot session =
            | None -> `Null )
        ; ( "graphs"
          , Rpc.json_list (List.map Rpc.graph_json s.available_graphs) )
+       ; ( "recoveryCheckedGraphIds"
+         , Rpc.json_list (List.map (fun id -> `String id) s.local_recovery_skipped) )
        ; ("isGraphEncrypted", `Bool (selected_graph_is_encrypted session))
        ; ("isGraphUnlocked", `Bool (selected_graph_is_unlocked session))
+       ; ("selectedGraphOrigin", selected_graph_origin_json session)
        ; ("isGraphCatalogPatch", `Bool true)
        ])
 
@@ -813,11 +827,12 @@ let discover_graphs session (config : Api.api_config) =
     end
     else
       (try
+         let remote = Api.graphs_from_graphs_body response.body in
          session.Types.state :=
            {
              !(session.state) with
              available_graphs =
-               Api.graphs_from_graphs_body response.body;
+               Api.merge_graph_catalogs ~local:(state session).local_graphs ~remote;
            };
          (match (host session).save_graph_catalog with
           | Some save -> save response.body
@@ -1450,6 +1465,8 @@ let graph_asset session fields downloaded =
         | _ -> asset_cache_path session uuid kind in
       let response () = Rpc.json_object ["graphId", `String graph_id; "localPath", `String path] in
       if Sys.file_exists path then Ok (response ())
+      else if selected_graph_is_local_only session then
+        Error "The asset file is missing on this device"
       else if not downloaded then
         let request = Api.request config "GET"
           ("/assets/" ^ Api.url_encode graph_id ^ "/" ^ Api.url_encode uuid ^ "." ^ Api.url_encode kind) None in
@@ -2195,6 +2212,9 @@ let publish_sync_transport ?(projection_changed = true) session transport =
       :: pending_sync_fields session))
 
 let begin_sync_transport session _input _fields =
+  if selected_graph_is_local_only session then
+    Rpc.failure "local_graph_sync_disabled" "Local graphs do not sync to a server"
+  else
   match (state session).config with
   | Some config when config.Api.graph_id <> "" ->
     (match Sync_driver.begin_connection config
@@ -2635,7 +2655,12 @@ let rec dispatch session action payload =
         if kind = "download" then session.state := { !(session.state) with bootstrap_generation = (state session).bootstrap_generation + 1 };
         let has_token = match Yojson.Basic.Util.member "hasAccessToken" input with
           | `Bool value -> value | _ -> String.trim config.Api.token <> "" in
-        let sync_allowed = has_token && selected_graph_is_unlocked session && kind <> "locked" in
+        let sync_allowed =
+          has_token
+          && selected_graph_is_unlocked session
+          && kind <> "locked"
+          && not (selected_graph_is_local_only session)
+        in
         (* Interactive graph activation must finish the deferred sidebar load.
            Cold launch still uses openGraph and loads its sidebar afterward. *)
         let response = if kind = "ready" then sidebar_snapshot session else snapshot_visible session in
@@ -2747,10 +2772,13 @@ let rec dispatch session action payload =
     (match s.config with
      | Some config ->
        if String_kit.is_blank config.Api.graph_id then
-         match discover_graphs session config with
-         | Ok () -> snapshot_visible session
-         | Error message ->
-           Rpc.failure "graph_discovery_failed" message
+         if String_kit.is_blank config.Api.token then
+           snapshot_visible session
+         else
+           match discover_graphs session config with
+           | Ok () -> snapshot_visible session
+           | Error message ->
+             Rpc.failure "graph_discovery_failed" message
        else if selected_graph_is_encrypted session then
          if selected_graph_is_unlocked session then
            snapshot_visible session
@@ -2762,6 +2790,8 @@ let rec dispatch session action payload =
   | "prepareGraphCatalog" ->
     (match s.config with
      | None -> graph_catalog_snapshot session
+     | Some config when String_kit.is_blank config.Api.token ->
+       graph_catalog_snapshot session
      | Some config -> success session (Rpc.json_object [
          "baseUrl", `String config.Api.base_url; "token", `String config.token;
          "request", Rpc.request_json 0 (Api.graphs_request config) None "application/json" []]))
@@ -2774,7 +2804,8 @@ let rec dispatch session action payload =
         (if string "error" <> "" then string "error" else "Logseq graphs API returned HTTP " ^ string_of_int status)
       else (try
         let body = string "body" in
-        let graphs = Api.graphs_from_graphs_body body in
+        let remote = Api.graphs_from_graphs_body body in
+        let graphs = Api.merge_graph_catalogs ~local:(state session).local_graphs ~remote in
         let name = List.find_opt (fun (graph : Api.api_graph) -> graph.id = config.graph_id) graphs
           |> Option.map (fun (graph : Api.api_graph) -> graph.name) in
         session.Types.state := { !(session.state) with available_graphs = graphs;
@@ -2807,6 +2838,87 @@ let rec dispatch session action payload =
           debug ("graph catalog refresh failed: " ^ message));
        graph_catalog_snapshot session
      | None -> graph_catalog_snapshot session)
+  | "createLocalGraph" ->
+    (match h.Types.create_local_graph, payload with
+     | None, _ ->
+       Rpc.failure "graph_create_unavailable" "Local graph creation is unavailable"
+     | _, None ->
+       Rpc.failure "invalid_params" "createLocalGraph requires a JSON payload"
+     | Some create_local, Some body ->
+       (match create_local body with
+        | Error message -> Rpc.failure "graph_create_failed" message
+        | Ok (graph_id, name, schema_version) ->
+          let graph : Api.api_graph =
+            {
+              id = graph_id;
+              name;
+              schema_version = Some schema_version;
+              role = None;
+              e2ee = false;
+              ready = true;
+              origin = Api.Local;
+            }
+          in
+          let local =
+            graph
+            :: List.filter (fun (g : Api.api_graph) -> g.id <> graph_id) s.local_graphs
+          in
+          let remote =
+            List.filter (fun (g : Api.api_graph) -> g.origin = Api.Remote) s.available_graphs
+          in
+          let available_graphs = Api.merge_graph_catalogs ~local ~remote in
+          let config =
+            match s.config with
+            | Some config -> { config with Api.graph_id; graph_name = Some name }
+            | None -> { Api.base_url = ""; graph_id; graph_name = Some name; token = "" }
+          in
+          session.Types.state :=
+            {
+              !(session.state) with
+              local_graphs = local;
+              available_graphs;
+              accepted_server_t = None;
+              config = Some config;
+            };
+          Option.iter (fun save -> save (Api.catalog_body_of_graphs local)) h.Types.save_local_graphs;
+          snapshot_visible session))
+  | "recoverLocalGraphs" -> object_action (fun _ fields ->
+    match Rpc.required_string fields "graphsDirectory", h.Types.recover_local_graphs with
+    | Error message, _ -> Rpc.failure "invalid_params" message
+    | _, None -> graph_catalog_snapshot session
+    | Ok graphs_dir, Some recover ->
+      let known_ids =
+        List.map (fun (g : Api.api_graph) -> g.id) s.available_graphs
+        @ s.local_recovery_skipped
+      in
+      let recovered, newly_skipped = recover graphs_dir known_ids in
+      let local_recovery_skipped =
+        if newly_skipped = [] then s.local_recovery_skipped
+        else
+          let existing = Hashtbl.create (List.length s.local_recovery_skipped + List.length newly_skipped) in
+          List.iter (fun id -> Hashtbl.replace existing id ()) s.local_recovery_skipped;
+          let added =
+            List.filter (fun id ->
+              if Hashtbl.mem existing id then false
+              else (Hashtbl.replace existing id (); true)) newly_skipped
+          in
+          let updated = s.local_recovery_skipped @ added in
+          if added <> [] then
+            Option.iter (fun save -> save updated) h.Types.save_local_recovery_skipped;
+          updated
+      in
+      if recovered <> [] || newly_skipped <> [] then begin
+        let local = s.local_graphs @ recovered in
+        let remote =
+          List.filter (fun (g : Api.api_graph) -> g.origin = Api.Remote) s.available_graphs
+        in
+        let available_graphs = Api.merge_graph_catalogs ~local ~remote in
+        session.Types.state :=
+          { !(session.state) with local_graphs = local; local_recovery_skipped; available_graphs };
+        if recovered <> [] then
+          Option.iter (fun save -> save (Api.catalog_body_of_graphs local)) h.Types.save_local_graphs
+      end;
+      graph_catalog_snapshot session)
   | "createSyncGraph" ->
     Rpc.create_sync_graph s.config payload h.send
       h.Types.ensure_user_keys
@@ -3230,6 +3342,8 @@ let rec dispatch session action payload =
            session.state := { (state empty) with
              config = Option.map (fun (config : Api.api_config) ->
                { config with graph_id = ""; graph_name = None }) s.config;
+             local_graphs = s.local_graphs;
+             local_recovery_skipped = s.local_recovery_skipped;
              available_graphs = s.available_graphs;
              bootstrap_generation = s.bootstrap_generation + 1;
              next_pending_request_id = s.next_pending_request_id;
@@ -3242,6 +3356,22 @@ let rec dispatch session action payload =
          snapshot_visible session)
     | Error message, _ -> Rpc.failure "invalid_params" message
     | _, None -> Rpc.failure "graph_close_unavailable" "Graph close is unavailable")
+  | "removeLocalGraph" -> object_action (fun _ fields ->
+    match Rpc.required_string fields "graphId" with
+    | Error message -> Rpc.failure "invalid_params" message
+    | Ok graph_id ->
+      let local =
+        List.filter (fun (graph : Api.api_graph) -> graph.id <> graph_id) s.local_graphs
+      in
+      if List.length local <> List.length s.local_graphs then begin
+        let remote =
+          List.filter (fun (graph : Api.api_graph) -> graph.origin = Api.Remote) s.available_graphs
+        in
+        let available_graphs = Api.merge_graph_catalogs ~local ~remote in
+        session.Types.state := { !(session.state) with local_graphs = local; available_graphs };
+        Option.iter (fun save -> save (Api.catalog_body_of_graphs local)) h.Types.save_local_graphs
+      end;
+      graph_catalog_snapshot session)
   | "openGraph" ->
     Rpc.open_graph payload h.Types.open_graph
       (fun payload -> switch_graph_model session payload)
@@ -3289,6 +3419,13 @@ let rec dispatch session action payload =
         | _ -> false in
       success session (`Assoc ["searchIndexReady", `Bool ready])
     | Error message -> Rpc.failure "invalid_search_maintenance" message)
+  | "maintainStorage" ->
+    let collected =
+      match h.Types.graph_maintain_storage with
+      | Some maintain -> maintain ()
+      | None -> false
+    in
+    success session (`Assoc ["storageCollected", `Bool collected])
   | "composerTags" -> composer_tags session
   | "composerReferences" -> object_action (fun _ fields -> composer_references session fields)
   | "sendTagged" -> object_action (send_tagged session)
@@ -3308,6 +3445,8 @@ let rec dispatch session action payload =
       let before = outliner_context session in
       let previous = (state session).outliner_state in
       fun () ->
+        if selected_graph_is_local_only session then
+          reconcile_authoritative_blocks session;
         let s = state session in
         if s.selected_sidebar_page = None && s.node_routes = [] then
           structural_outliner_patch false session before previous

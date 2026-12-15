@@ -10,6 +10,8 @@ class LogseqApplication : Application() {
         val appearance = getSharedPreferences(AndroidPlatformServices.preferencesName, MODE_PRIVATE)
             .getString("logseq.appearance", "system").orEmpty()
         applyAndroidApplicationAppearance(this, appearance)
-        com.logseq.logseq.runtime.AndroidBackgroundSync.schedule(this)
+        if (com.logseq.logseq.runtime.CLOUD_AUTH_ENABLED) {
+            com.logseq.logseq.runtime.AndroidBackgroundSync.schedule(this)
+        }
     }
 }

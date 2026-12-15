@@ -564,8 +564,452 @@ let invalid_snapshot_does_not_replace_the_open_runtime_or_checkpoint () =
         (expect_ok (Store.restore_db (Filename.concat dir "graph.sqlite"))
          : Ds.db))
 
+let create_local_graph_and_recover_untracked_folders () =
+  with_directory (fun dir ->
+      let graphs_dir = Filename.concat dir "graphs" in
+      Unix.mkdir graphs_dir 0o755;
+      let local_id = "625e5ba9-fa25-4385-ad8b-f47d0f844387" in
+      let local_dir = Filename.concat graphs_dir ("My_Notes-" ^ local_id) in
+      Unix.mkdir local_dir 0o755;
+      let local_active = Filename.concat local_dir "graph.sqlite" in
+      let local_checkpoint = Filename.concat local_dir "sync.checkpoint" in
+      let payload =
+        json_object
+          [
+            ("graphId", `String local_id);
+            ("name", `String "My Notes");
+            ("activePath", `String local_active);
+            ("checkpointPath", `String local_checkpoint);
+          ]
+      in
+      let created_id, created_name, schema_version =
+        expect_ok (Mobile.create_local_graph payload)
+      in
+      check_eq created_id local_id;
+      check_eq created_name "My Notes";
+      check_eq schema_version Bootstrap.schema_version;
+      check (Sys.file_exists local_active);
+      check (Sys.file_exists local_checkpoint);
+      check (not (Sys.file_exists (Store.staging_path local_active)));
+      check_eq
+        (Checkpoint.load_checkpoint local_checkpoint)
+        (Ok (Some (Checkpoint.create local_id Bootstrap.schema_version 0)));
+      let db = expect_ok (Store.restore_db local_active) in
+      check (Mobile.graph_is_local_only db);
+      (* Duplicate creation at the same path fails without leaving a staging file. *)
+      check (error (Mobile.create_local_graph payload));
+      check (not (Sys.file_exists (Store.staging_path local_active)));
+      (* Invalid UUID is rejected. *)
+      check
+        (error
+           (Mobile.create_local_graph
+              (json_object
+                 [
+                   ("graphId", `String "not-a-uuid");
+                   ("name", `String "Bad");
+                   ("activePath", `String (Filename.concat dir "bad.sqlite"));
+                   ("checkpointPath", `String (Filename.concat dir "bad.checkpoint"));
+                 ])));
+      (* A remote synced graph with applied_server_t > 0 must be skipped without reading graph.sqlite. *)
+      let synced_remote_id = "11111111-2222-4333-8444-555555555555" in
+      let synced_dir = Filename.concat graphs_dir ("Cloud_Synced-" ^ synced_remote_id) in
+      Unix.mkdir synced_dir 0o755;
+      let synced_active = Filename.concat synced_dir "graph.sqlite" in
+      let oc = open_out_bin synced_active in
+      output_string oc "not-a-sqlite-db";
+      close_out oc;
+      expect_ok
+        (Checkpoint.save_checkpoint_atomic
+           (Filename.concat synced_dir "sync.checkpoint")
+           (Checkpoint.create synced_remote_id Bootstrap.schema_version 5));
+      (* A remote graph at applied_server_t = 0 is inspected once and marked non-local. *)
+      let fresh_remote_id = "22222222-3333-4444-8555-666666666666" in
+      let fresh_dir = Filename.concat graphs_dir ("Cloud_Fresh-" ^ fresh_remote_id) in
+      Unix.mkdir fresh_dir 0o755;
+      let fresh_active = Filename.concat fresh_dir "graph.sqlite" in
+      let fresh_checkpoint = Filename.concat fresh_dir "sync.checkpoint" in
+      let fresh_db =
+        expect_ok (Bootstrap.database ~remote:true fresh_remote_id false (fun s -> Ok s))
+      in
+      let fresh_rows = expect_ok (Bootstrap.snapshot_rows fresh_db) in
+      expect_ok (Store.begin_import fresh_active);
+      expect_ok (Store.append_rows fresh_active fresh_rows);
+      expect_ok (Store.activate fresh_active);
+      expect_ok
+        (Checkpoint.save_checkpoint_atomic fresh_checkpoint
+           (Checkpoint.create fresh_remote_id Bootstrap.schema_version 0));
+      let recovered, non_local = Mobile.recover_local_graphs graphs_dir [] in
+      check_eq 1 (List.length recovered);
+      let first = List.hd recovered in
+      check_eq first.Api.id local_id;
+      check_eq first.name "My Notes";
+      check_eq first.origin Api.Local;
+      check_eq first.e2ee false;
+      check_eq first.ready true;
+      check_eq (List.sort String.compare non_local)
+        (List.sort String.compare [ synced_remote_id; fresh_remote_id ]);
+      (* Already-known and previously checked non-local graph IDs are skipped cleanly. *)
+      check_eq ([], [])
+        (Mobile.recover_local_graphs graphs_dir
+           [ local_id; synced_remote_id; fresh_remote_id ]))
+
+let local_graph_commits_persist_directly_and_measure_kvs () =
+  with_directory (fun dir ->
+      let local_id = "8c5e5ba9-fa25-4385-ad8b-f47d0f844399" in
+      let active = Filename.concat dir "graph.sqlite" in
+      let checkpoint = Filename.concat dir "sync.checkpoint" in
+      ignore
+        (expect_ok
+           (Mobile.create_local_graph
+              (json_object
+                 [
+                   ("graphId", `String local_id);
+                   ("name", `String "Local Measure");
+                   ("activePath", `String active);
+                   ("checkpointPath", `String checkpoint);
+                 ])));
+      let host = host () in
+      let hook_calls = ref 0 in
+      let hook_datoms = ref 0 in
+      Mobile.set_on_authoritative_commit host
+        (Some
+           (fun ~graph_id ~before ~after tx_data ->
+             check_eq graph_id local_id;
+             ignore (before, after);
+             incr hook_calls;
+             hook_datoms := !hook_datoms + List.length tx_data));
+      expect_ok (Mobile.open_paths host local_id active checkpoint false);
+      (match Mobile.apply_sync_event host {|{"type":"pull/ok","t":44,"txs":[]}|} with
+       | Ok () -> fail "local graph accepted a sync event"
+       | Error _ -> ());
+      let opened = expect_opened !(host.current) in
+      check opened.read_runtime.commit_locally;
+      check_eq (Pending_ops.list active) [];
+      let blocks_initial = Option.value ~default:[] (Mobile.blocks host) in
+      check (blocks_initial <> []);
+      let anchor = List.hd blocks_initial in
+      let rows_before = List.length (Graph_sqlite.list_stored_addresses active) in
+      let initial_hook_calls = !hook_calls in
+      for i = 1 to 100 do
+        let op =
+          Graph_runtime.queued_operation opened.read_runtime
+            ("local-op-" ^ string_of_int i)
+            (Pending_ops.Save_title
+               {
+                 uuid = anchor.uuid;
+                 title = "Local edit #" ^ string_of_int i;
+                 expected_title =
+                   (if i = 1 then anchor.title
+                    else "Local edit #" ^ string_of_int (i - 1));
+               })
+        in
+        expect_ok (Mobile.stage host op)
+      done;
+      let rows_after_100 = List.length (Graph_sqlite.list_stored_addresses active) in
+      check ~msg:"typing hot path defers KVS GC until idle or close"
+        (!(opened.read_runtime.local_kvs_gc_pending) && rows_after_100 > rows_before);
+      let runtime_state = opened.read_runtime.Graph_runtime.state in
+      let settled = !runtime_state in
+      runtime_state :=
+        { settled with Graph_runtime.search_rebuild = Some (Graph_runtime.Pruning None) };
+      check ~msg:"KVS GC waits while a search rebuild still reads an older index"
+        (not (Mobile.collect_local_garbage host)
+         && !(opened.read_runtime.local_kvs_gc_pending));
+      runtime_state := settled;
+      check ~msg:"idle/close KVS GC collects orphaned nodes"
+        (Mobile.collect_local_garbage host);
+      let rows_after_gc = List.length (Graph_sqlite.list_stored_addresses active) in
+      check ~msg:"KVS GC reclaims orphaned nodes back to live floor"
+        (rows_after_gc < rows_after_100 && rows_after_gc <= rows_before + 30);
+      check ~msg:"second KVS GC call without new compaction is a no-op"
+        (not (Mobile.collect_local_garbage host));
+      expect_ok (Mobile.open_paths host local_id active checkpoint false);
+      let reopened = expect_opened !(host.current) in
+      check ~msg:"a new session checks for orphans left by an app kill"
+        !(reopened.read_runtime.local_kvs_gc_pending);
+      check_eq (!hook_calls - initial_hook_calls) 100;
+      check (!hook_datoms >= 100);
+      check_eq (Pending_ops.list active) [];
+      check_eq
+        (Checkpoint.load_checkpoint checkpoint)
+        (Ok (Some (Checkpoint.create local_id Bootstrap.schema_version 0)));
+      (* Reopen in a fresh host to confirm edits survive restart with zero pending ops. *)
+      let fresh = Mobile.create host.crypto in
+      expect_ok (Mobile.open_paths fresh local_id active checkpoint false);
+      check_eq (Pending_ops.list active) [];
+      let reopened_blocks = Option.value ~default:[] (Mobile.blocks fresh) in
+      let updated =
+        List.find_opt (fun (b : Cache_model.block) -> b.uuid = anchor.uuid) reopened_blocks
+      in
+      check_eq (Option.map (fun (b : Cache_model.block) -> b.title) updated)
+        (Some "Local edit #100"))
+
+let failed_local_write_rolls_back_conn_and_storage_tail () =
+  with_directory (fun dir ->
+      let local_id = "7c5e5ba9-fa25-4385-ad8b-f47d0f844377" in
+      let active = Filename.concat dir "graph.sqlite" in
+      let checkpoint = Filename.concat dir "sync.checkpoint" in
+      ignore
+        (expect_ok
+           (Mobile.create_local_graph
+              (json_object
+                 [
+                   ("graphId", `String local_id);
+                   ("name", `String "Rollback Test");
+                   ("activePath", `String active);
+                   ("checkpointPath", `String checkpoint);
+                 ])));
+      let base = Store.storage active in
+      let fail_writes = ref false in
+      let fail_reads = ref false in
+      let flaky_storage =
+        {
+          Ds.storage_store =
+            (fun entries ->
+              if !fail_writes then failwith "disk full";
+              base.storage_store entries);
+          storage_restore =
+            (fun addr ->
+              if !fail_reads then failwith "SQLITE_BUSY";
+              base.storage_restore addr);
+          storage_list_addresses = base.storage_list_addresses;
+          storage_delete = base.storage_delete;
+        }
+      in
+      let conn =
+        match Ds.restore_conn flaky_storage with
+        | Some c -> c
+        | None -> fail "restore_conn returned None"
+      in
+      let runtime =
+        Graph_runtime.create active 0 conn
+          {
+            Graph_runtime.default_options with
+            auto_create_today = true;
+            commit_locally = true;
+          }
+      in
+      let anchor = List.hd (Graph_runtime.blocks runtime) in
+      let title_in_db db uuid =
+        Option.bind (Ds.entid db "block/uuid" (Ds.Uuid uuid)) (fun eid ->
+            match Graph_read.value db eid "block/title" with
+            | Some (Ds.String value) -> Some value
+            | _ -> None)
+      in
+      (* Scenario 1: write fails while restore succeeds -> conn and tail roll back immediately. *)
+      fail_writes := true;
+      let failed_op =
+        Graph_runtime.queued_operation runtime "fail-op-1"
+          (Pending_ops.Save_title
+             { uuid = anchor.uuid; title = "Should never persist"; expected_title = anchor.title })
+      in
+      check (error (Graph_runtime.stage runtime failed_op));
+      check_eq ~msg:"in-memory conn does not retain failed edit"
+        (title_in_db (Ds.conn_db runtime.conn) anchor.uuid)
+        (Some anchor.title);
+      check_eq ~msg:"projected snapshot does not retain failed edit"
+        (title_in_db (Graph_runtime.db runtime) anchor.uuid)
+        (Some anchor.title);
+      (* Subsequent unrelated commit succeeds and must NOT flush the failed edit. *)
+      fail_writes := false;
+      let sibling_uuid = "11111111-aaaa-4aaa-8aaa-111111111111" in
+      let sibling_op =
+        Graph_runtime.queued_operation runtime "ok-op-1"
+          (Pending_ops.Insert_block
+             {
+               uuid = sibling_uuid;
+               title = "Surviving sibling";
+               page_uuid = anchor.page_id;
+               parent_uuid = anchor.page_id;
+               order = "a1";
+               created_at = 1_700_000_000_001;
+             })
+      in
+      expect_ok (Graph_runtime.stage runtime sibling_op);
+      let persisted = expect_ok (Store.restore_db active) in
+      check_eq ~msg:"failed edit did not leak to disk via storage_tail"
+        (title_in_db persisted anchor.uuid)
+        (Some anchor.title);
+      check_eq ~msg:"subsequent commit persisted cleanly"
+        (title_in_db persisted sibling_uuid)
+        (Some "Surviving sibling");
+      (* Scenario 2: both write and rollback-read fail -> next commit reloads before writing. *)
+      fail_writes := true;
+      fail_reads := true;
+      let failed_op_2 =
+        Graph_runtime.queued_operation runtime "fail-op-2"
+          (Pending_ops.Save_title
+             { uuid = anchor.uuid; title = "Also never persists"; expected_title = anchor.title })
+      in
+      check (error (Graph_runtime.stage runtime failed_op_2));
+      check !(runtime.conn_needs_reload);
+      fail_writes := false;
+      fail_reads := false;
+      let sibling_uuid_2 = "22222222-bbbb-4bbb-8bbb-222222222222" in
+      let sibling_op_2 =
+        Graph_runtime.queued_operation runtime "ok-op-2"
+          (Pending_ops.Insert_block
+             {
+               uuid = sibling_uuid_2;
+               title = "Second sibling";
+               page_uuid = anchor.page_id;
+               parent_uuid = anchor.page_id;
+               order = "a2";
+               created_at = 1_700_000_000_002;
+             })
+      in
+      expect_ok (Graph_runtime.stage runtime sibling_op_2);
+      check (not !(runtime.conn_needs_reload));
+      let persisted_2 = expect_ok (Store.restore_db active) in
+      check_eq ~msg:"deferred reload prevented failed edit from leaking"
+        (title_in_db persisted_2 anchor.uuid)
+        (Some anchor.title);
+      check_eq ~msg:"second sibling persisted cleanly after reload"
+        (title_in_db persisted_2 sibling_uuid_2)
+        (Some "Second sibling"))
+
+let throwing_authoritative_hook_does_not_fail_committed_local_edit () =
+  with_directory (fun dir ->
+      let local_id = "7d5e5ba9-fa25-4385-ad8b-f47d0f844378" in
+      let active = Filename.concat dir "graph.sqlite" in
+      let checkpoint = Filename.concat dir "sync.checkpoint" in
+      ignore
+        (expect_ok
+           (Mobile.create_local_graph
+              (json_object
+                 [
+                   ("graphId", `String local_id);
+                   ("name", `String "Hook Isolation");
+                   ("activePath", `String active);
+                   ("checkpointPath", `String checkpoint);
+                 ])));
+      let host = host () in
+      let hook_calls = ref 0 in
+      Mobile.set_on_authoritative_commit host
+        (Some
+           (fun ~graph_id:_ ~before:_ ~after:_ _ ->
+             incr hook_calls;
+             failwith "mirror listener crashed"));
+      expect_ok (Mobile.open_paths host local_id active checkpoint false);
+      let opened = expect_opened !(host.current) in
+      let anchor = List.hd (Option.value ~default:[] (Mobile.blocks host)) in
+      let before_calls = !hook_calls in
+      let op =
+        Graph_runtime.queued_operation opened.read_runtime "hook-fail-op"
+          (Pending_ops.Save_title
+             { uuid = anchor.uuid; title = "Committed despite hook error"; expected_title = anchor.title })
+      in
+      expect_ok (Mobile.stage host op);
+      check_eq (!hook_calls - before_calls) 1;
+      let persisted = expect_ok (Store.restore_db active) in
+      let title =
+        Option.bind (Ds.entid persisted "block/uuid" (Ds.Uuid anchor.uuid)) (fun eid ->
+            match Graph_read.value persisted eid "block/title" with
+            | Some (Ds.String value) -> Some value
+            | _ -> None)
+      in
+      check_eq title (Some "Committed despite hook error"))
+
+let local_graph_kvs_gc_on_large_graph () =
+  with_directory (fun dir ->
+      let local_id = "8e5e5ba9-fa25-4385-ad8b-f47d0f844390" in
+      let active = Filename.concat dir "graph.sqlite" in
+      let checkpoint = Filename.concat dir "sync.checkpoint" in
+      ignore
+        (expect_ok
+           (Mobile.create_local_graph
+              (json_object
+                 [
+                   ("graphId", `String local_id);
+                   ("name", `String "Large Local");
+                   ("activePath", `String active);
+                   ("checkpointPath", `String checkpoint);
+                 ])));
+      (* Seed 3,000 blocks into the local graph to measure realistic GC latency. *)
+      let () =
+        let db = expect_ok (Store.restore_db active) in
+        let page_uuid = "00000001-2026-0101-0000-000000000000" in
+        let page_tx =
+          [
+            Ds.Add (Ds.Temp_id "-1", "block/uuid", Ds.Uuid page_uuid);
+            Ds.Add (Ds.Temp_id "-1", "block/name", Ds.String "large-page");
+            Ds.Add (Ds.Temp_id "-1", "block/title", Ds.String "Large Page");
+            Ds.Add (Ds.Temp_id "-1", "block/created-at", Ds.Int64 1_700_000_000_000L);
+            Ds.Add (Ds.Temp_id "-1", "block/updated-at", Ds.Int64 1_700_000_000_000L);
+          ]
+        in
+        let db = Ds.db_with page_tx db in
+        let page_eid = Option.get (Ds.entid db "block/uuid" (Ds.Uuid page_uuid)) in
+        let block_ops =
+          List.init 3000 (fun idx ->
+              let tid = Ds.Temp_id (Printf.sprintf "-%d" (idx + 10)) in
+              let uuid = Printf.sprintf "99999999-0000-4000-8000-%012d" (idx + 1) in
+              [
+                Ds.Add (tid, "block/uuid", Ds.Uuid uuid);
+                Ds.Add (tid, "block/title", Ds.String (Printf.sprintf "Seeded block #%d" idx));
+                Ds.Add (tid, "block/page", Ds.Ref page_eid);
+                Ds.Add (tid, "block/parent", Ds.Ref page_eid);
+                Ds.Add (tid, "block/order", Ds.String (Printf.sprintf "a%05d" idx));
+                Ds.Add (tid, "block/created-at", Ds.Int64 (Int64.of_int (1_700_000_000_000 + idx)));
+                Ds.Add (tid, "block/updated-at", Ds.Int64 (Int64.of_int (1_700_000_000_000 + idx)));
+              ])
+          |> List.flatten
+        in
+        let storage = Store.storage active in
+        let db = Ds.db_with block_ops db in
+        ignore (Ds.store ~storage db);
+        Ds.collect_garbage storage
+      in
+      let host = host () in
+      expect_ok (Mobile.open_paths host local_id active checkpoint false);
+      let opened = expect_opened !(host.current) in
+      let anchor = List.hd (Option.value ~default:[] (Mobile.blocks host)) in
+      let rows_before = List.length (Graph_sqlite.list_stored_addresses active) in
+      for i = 1 to 100 do
+        let op =
+          Graph_runtime.queued_operation opened.read_runtime
+            ("large-edit-" ^ string_of_int i)
+            (Pending_ops.Save_title
+               {
+                 uuid = anchor.uuid;
+                 title = "Large graph edit #" ^ string_of_int i;
+                 expected_title =
+                   (if i = 1 then anchor.title
+                    else "Large graph edit #" ^ string_of_int (i - 1));
+               })
+        in
+        expect_ok (Mobile.stage host op)
+      done;
+      let rows_after_edits = List.length (Graph_sqlite.list_stored_addresses active) in
+      check !(opened.read_runtime.local_kvs_gc_pending);
+      let collected = Mobile.collect_local_garbage host in
+      let rows_after_gc = List.length (Graph_sqlite.list_stored_addresses active) in
+      check collected;
+      check (rows_after_gc < rows_after_edits);
+      check (rows_after_gc <= rows_before + 30);
+      (* Confirm graph remains readable after GC on the 3,000-block graph. *)
+      let fresh = Mobile.create host.crypto in
+      expect_ok (Mobile.open_paths fresh local_id active checkpoint false);
+      let persisted = Option.get (Mobile.authoritative_db fresh) in
+      check_eq
+        (Option.bind (Ds.entid persisted "block/uuid" (Ds.Uuid anchor.uuid)) (fun eid ->
+             match Graph_read.value persisted eid "block/title" with
+             | Some (Ds.String value) -> Some value
+             | _ -> None))
+        (Some "Large graph edit #100"))
+
 let cases =
   [
+    case "local graph kvs gc runs cleanly off hot path on large graph"
+      local_graph_kvs_gc_on_large_graph;
+    case "throwing authoritative hook does not fail committed local edit"
+      throwing_authoritative_hook_does_not_fail_committed_local_edit;
+    case "failed local write rolls back conn and storage tail"
+      failed_local_write_rolls_back_conn_and_storage_tail;
+    case "local graph commits persist directly and measure kvs"
+      local_graph_commits_persist_directly_and_measure_kvs;
+    case "create local graph and recover untracked folders"
+      create_local_graph_and_recover_untracked_folders;
     case "asset path resolution follows the current graph"
       asset_path_resolution_follows_the_current_graph;
     case "unopened host preserves query and command defaults"

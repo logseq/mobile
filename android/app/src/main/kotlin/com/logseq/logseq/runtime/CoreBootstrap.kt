@@ -21,6 +21,7 @@ internal data class CoreBootstrapResult(
     val catalogResponse: String,
     val graphResponse: String?,
     val localGraphIds: List<String>,
+    val catalogRecoveryResponse: String? = null,
 )
 
 internal class CoreBootstrap(
@@ -32,7 +33,32 @@ internal class CoreBootstrap(
             operation = "open catalog",
             request = request(method = "open", path = state.databasePath),
         )
-        val catalog = successfulResult(catalogResponse, operation = "open catalog")
+        var catalog = successfulResult(catalogResponse, operation = "open catalog")
+        var catalogRecoveryResponse: String? = null
+        val knownRecoveryIds = buildSet {
+            val graphs = catalog.optJSONArray("graphs")
+            for (index in 0 until (graphs?.length() ?: 0)) {
+                graphs?.optJSONObject(index)?.optString("id")?.takeIf(String::isNotBlank)?.let(::add)
+            }
+            val checked = catalog.optJSONArray("recoveryCheckedGraphIds")
+            for (index in 0 until (checked?.length() ?: 0)) {
+                checked?.optString(index)?.takeIf(String::isNotBlank)?.let(::add)
+            }
+        }
+        if (state.graphsDirectory.isNotEmpty() && state.localGraphIds.any { it !in knownRecoveryIds }) {
+            val recovered = call(
+                operation = "recover local graphs",
+                request = request(
+                    method = "dispatch",
+                    action = "recoverLocalGraphs",
+                    payload = JSONObject().put("graphsDirectory", state.graphsDirectory).toString(),
+                ),
+            )
+            if (runCatching { JSONObject(recovered).optBoolean("ok") }.getOrDefault(false)) {
+                catalogRecoveryResponse = recovered
+                catalog = successfulResult(recovered, operation = "recover local graphs")
+            }
+        }
         val configured = successfulResult(
             call(
                 operation = "configure graph",
@@ -81,6 +107,7 @@ internal class CoreBootstrap(
             catalogResponse = catalogResponse,
             graphResponse = graphResponse,
             localGraphIds = state.localGraphIds,
+            catalogRecoveryResponse = catalogRecoveryResponse,
         )
     }
 

@@ -277,10 +277,24 @@ let empty_index_metadata () =
     (fun index -> check_eq [ 0; 0 ] (index_metadata index root))
     [ "eavt"; "aevt"; "avet" ]
 
+let local_only_bootstrap_marks_graph_non_remote () =
+  let db =
+    expect_ok
+      (Bootstrap.database ~remote:false "625e5ba9-fa25-4385-ad8b-f47d0f844387"
+         false (fun _ -> failwith "local graph must not encrypt"))
+  in
+  check_eq (Some (Ds.Bool false)) (kv_value db "logseq.kv/graph-remote?");
+  check_eq (Some (Ds.Bool false)) (kv_value db "logseq.kv/graph-rtc-e2ee?");
+  check_eq
+    (Some (Ds.Uuid "625e5ba9-fa25-4385-ad8b-f47d0f844387"))
+    (kv_value db "logseq.kv/graph-uuid")
+
 let cases =
   [
     case "encryption is optional and stops at first failure"
       encryption_is_optional_and_stops_at_first_failure;
+    case "local-only bootstrap marks graph non-remote"
+      local_only_bootstrap_marks_graph_non_remote;
     case "snapshots roundtrip all datoms and schema"
       snapshots_roundtrip_all_datoms_and_schema;
     case "prepared file has complete frames and checksum"

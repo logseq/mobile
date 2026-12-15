@@ -78,6 +78,8 @@ type host_options =
   ; task_lookback : (unit -> Journal_task_dates.lookback) option
   ; show_notifications : (unit -> bool) option
   ; open_graph : (string -> (unit, string) result) option
+  ; create_local_graph : (string -> (string * string * string, string) result) option
+  ; recover_local_graphs : (string -> string list -> Api.api_graph list * string list) option
   ; close_graph : (string -> (unit, string) result) option
   ; import_snapshot : (string -> (unit, string) result) option
   ; model_for_graph : (string -> Cache_model.model) option
@@ -102,6 +104,7 @@ type host_options =
   ; graph_search : (string -> Search_index.indexed_search_hit list) option
   ; graph_search_page : (?journal_day:int -> offset:int -> limit:int -> string -> Search_index.indexed_search_hit list * bool) option
   ; graph_maintain_search_index : (string -> bool) option
+  ; graph_maintain_storage : (unit -> bool) option
   ; graph_due_flashcards : (int -> Flashcards.due_card list) option
   ; graph_review_flashcard :
       (string -> Flashcards.flashcard_rating -> int -> string -> (unit, string) result)
@@ -118,6 +121,7 @@ type host_options =
   ; ensure_user_keys : (Api.api_config -> string option -> (unit, string) result) option
   ; provision_graph_key : (Api.api_config -> (unit, string) result) option
   ; graph_unlocked : (string -> bool) option
+  ; graph_is_local_only : (string -> bool) option
   ; encrypt_title : (string -> string -> (string, string) result) option
   ; import_asset_file : string -> string -> (string, string) result
   ; resolve_asset_path : string -> string
@@ -138,16 +142,22 @@ type host_options =
   ; load_sync_error : (unit -> string option) option
   ; record_sync_failure : (semantic:bool -> string -> string option -> unit) option
   ; load_graph_catalog : (unit -> string option) option
+  ; load_local_graphs : (unit -> string option) option
+  ; load_local_recovery_skipped : (unit -> string list) option
   ; load_collapsed_nodes : (string -> string list) option
   ; save_collapsed_nodes : (string -> string list -> unit) option
   ; load_recent_pages : (string -> string list) option
   ; save_recent_pages : (string -> string list -> unit) option
   ; save_graph_catalog : (string -> unit) option
+  ; save_local_graphs : (string -> unit) option
+  ; save_local_recovery_skipped : (string list -> unit) option
   }
 
 type session_state =
   { model : Cache_model.model
   ; config : Api.api_config option
+  ; local_graphs : Api.api_graph list
+  ; local_recovery_skipped : string list
   ; available_graphs : Api.api_graph list
   ; related_blocks : Cache_model.block list
   ; selected_sidebar_page : Cache_model.entity_summary option

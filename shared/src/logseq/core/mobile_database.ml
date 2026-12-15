@@ -26,6 +26,7 @@ let close_graph database graph_id =
   Ok ()
 
 let close database =
+  ignore (Graph.collect_local_garbage database.graph);
   (match !(database.catalog) with
    | Some catalog -> Sqlite.close catalog
    | None -> ());

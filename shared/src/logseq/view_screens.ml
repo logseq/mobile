@@ -705,6 +705,9 @@ let open_sync_status model_source send () =
   let current = Signal.sample model_source in
   ignore (send (if current.Model.authentication_state = "signedIn" then Model.OpenSyncDetails else Model.SignIn))
 
+let sync_status_visible current =
+  not (View_base.local_only_mode_ current || View_base.selected_graph_local_only_ current)
+
 let journal_overflow_menu ~android model_source send =
   box ~width:44 ~height:44 [
     menu ~icon:(`app "more-horiz")
@@ -716,11 +719,13 @@ let journal_overflow_menu ~android model_source send =
           ~text:(View_base.tr (Signal.sample model_source) "Go to journal")
           ~accessibility_identifier:"button.journal-calendar"
           ~on_press:(press send Model.OpenJournalCalendar) [];
-        dropdown_menu_item ~icon:(`app "status-dot")
-          ~foreground_signal:(Signal.map View_base.sync_indicator_foreground model_source)
-          ~text_signal:(Signal.map View_base.sync_indicator_label model_source)
-          ~accessibility_identifier_signal:(Signal.map View_base.sync_accessibility_identifier model_source)
-          ~on_press:(open_sync_status model_source send) []
+        if_dropdown_menu_item
+          ~test:(Signal.map sync_status_visible model_source)
+          (dropdown_menu_item ~icon:(`app "status-dot")
+             ~foreground_signal:(Signal.map View_base.sync_indicator_foreground model_source)
+             ~text_signal:(Signal.map View_base.sync_indicator_label model_source)
+             ~accessibility_identifier_signal:(Signal.map View_base.sync_accessibility_identifier model_source)
+             ~on_press:(open_sync_status model_source send) [])
       ]
   ]
 
@@ -734,6 +739,7 @@ let tasks_options_visible current =
 
 let header_sync_visible current =
   View_base.connection_control_visible_ current
+  && sync_status_visible current
   && not (View_base.journal_home_visible_ current || View_collaboration.notification_root current
           || tasks_options_visible current)
 

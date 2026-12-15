@@ -161,6 +161,7 @@ val graph_picker_visible_ : Model.logseq_model -> bool
 val graph_loading_visible_ : Model.logseq_model -> bool
 val graph_loading_message : Model.logseq_model -> string
 val selected_graph_local_ : Model.logseq_model -> bool
+val selected_graph_local_only_ : Model.logseq_model -> bool
 val journal_route_active_ : Model.logseq_model -> bool
 val journal_root_visible_ : Model.logseq_model -> bool
 val selected_page_present_ : Model.logseq_model -> bool
@@ -307,6 +308,7 @@ val empty_graphs_loading_ : Model.logseq_model -> bool
 val empty_graphs_refreshable_ : Model.logseq_model -> bool
 val graph_deletion_pending_ : Model.logseq_model -> bool
 val graph_deletion_message : Model.logseq_model -> string
+val graph_deletion_detail : Model.logseq_model -> string
 val graph_password_empty_ : Model.logseq_model -> bool
 val graph_unlock_disabled_ : Model.logseq_model -> bool
 val effect_error_present_ : Model.logseq_model -> bool
@@ -372,6 +374,7 @@ val active_search_node_routes :
   Model.logseq_model -> Model.node_projection list
 val kotlin_app_root_visible_ : Model.logseq_model -> bool
 val kotlin_search_root_visible_ : Model.logseq_model -> bool
+val local_only_mode_ : Model.logseq_model -> bool
 val authentication_required_ : Model.logseq_model -> bool
 val authentication_screen_visible_ : Model.logseq_model -> bool
 val graph_picker_screen_visible_ : Model.logseq_model -> bool

@@ -84,7 +84,7 @@ internal object AndroidBackgroundSync {
                 NativeCoreSession.gate.lock(owner)
                 try {
                     val saved = updateStoredWidgetTask(context, change)
-                    if (saved) scheduleWidgetSync(context)
+                    if (saved && CLOUD_AUTH_ENABLED) scheduleWidgetSync(context)
                     saved
                 } finally {
                     NativeCoreSession.gate.unlock(owner)
@@ -136,8 +136,6 @@ internal object AndroidBackgroundSync {
         bridge: LogseqNativeBridge,
         expectedGraphId: String? = null,
     ): Boolean {
-        val authentication = CognitoAuthProvider(context)
-        if (!authentication.hasStoredSession()) return false
         val storage = AndroidStorageState.fromPlatformMap(AndroidPlatformServices(context).loadStorageState())
         if (storage.selectedGraphId !in storage.localGraphIds ||
             (expectedGraphId != null && storage.selectedGraphId != expectedGraphId)
@@ -194,6 +192,10 @@ internal object AndroidBackgroundSync {
     }
 
     private suspend fun syncStoredGraph(context: Context): BackgroundSyncResult {
+        if (!CLOUD_AUTH_ENABLED) {
+            log("Background sync skipped reason=cloud-auth-disabled")
+            return BackgroundSyncResult.Skipped
+        }
         val authentication = CognitoAuthProvider(context)
         if (!authentication.hasStoredSession()) {
             log("Background sync skipped reason=no-stored-session")
@@ -220,6 +222,10 @@ internal object AndroidBackgroundSync {
             return BackgroundSyncResult.Skipped
         }
         var lastResponse = JSONObject(restored.graphResponse)
+        if (lastResponse.optJSONObject("result")?.optString("selectedGraphOrigin") == "local") {
+            log("Background sync skipped reason=local-only-graph")
+            return BackgroundSyncResult.Skipped
+        }
         val cursorBefore = lastResponse.optJSONObject("result")?.opt("appliedServerT") as? Number
         val job = currentCoroutineContext().job
         lateinit var pull: AndroidGraphEventsSync

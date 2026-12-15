@@ -180,6 +180,7 @@ let graph_json (graph : Api.api_graph) =
         | None -> `Null )
     ; ("isEncrypted", `Bool graph.e2ee)
     ; ("isReady", `Bool graph.ready)
+    ; ("origin", `String (match graph.origin with Api.Local -> "local" | Api.Remote -> "remote"))
     ]
     @ (match graph.role with None -> [] | Some role -> [ "role", `String role ]))
 

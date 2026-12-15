@@ -16,6 +16,7 @@ type mobile_session =
   }
 
 let graph_catalog_address = "logseq/graph-catalog/v1"
+let local_graphs_catalog_address = "deltos/local-graphs/v1"
 
 let snapshot_request =
   {|{"apiVersion":1,"method":"snapshot","params":{}}|}
@@ -53,6 +54,17 @@ let host_options ?journal_tasks ?show_journal_tasks (database : Database.mobile_
          Some
            (fun () -> Sqlite.restore_string catalog graph_catalog_address)
        | None -> None);
+    load_local_graphs =
+      (match catalog with
+       | Some catalog ->
+         Some
+           (fun () -> Sqlite.restore_string catalog local_graphs_catalog_address)
+       | None -> None);
+    load_local_recovery_skipped =
+      (match catalog with
+       | Some catalog ->
+         Some (fun () -> load_page_uuids "deltos/local-recovery-skipped/" catalog "v1")
+       | None -> None);
     load_collapsed_nodes = Option.map (load_page_uuids "logseq/collapsed-nodes/v1/") catalog;
     save_collapsed_nodes = Option.map (save_page_uuids "logseq/collapsed-nodes/v1/") catalog;
     load_recent_pages = Option.map (load_page_uuids "logseq/recent-pages/v1/") catalog;
@@ -64,7 +76,21 @@ let host_options ?journal_tasks ?show_journal_tasks (database : Database.mobile_
            (fun body ->
              Sqlite.store_string catalog graph_catalog_address body)
        | None -> None);
+    save_local_graphs =
+      (match catalog with
+       | Some catalog ->
+         Some
+           (fun body ->
+             Sqlite.store_string catalog local_graphs_catalog_address body)
+       | None -> None);
+    save_local_recovery_skipped =
+      (match catalog with
+       | Some catalog ->
+         Some (save_page_uuids "deltos/local-recovery-skipped/" catalog "v1")
+       | None -> None);
     open_graph = Some (fun body -> Graph.open_graph graph body);
+    create_local_graph = Some Graph.create_local_graph;
+    recover_local_graphs = Some Graph.recover_local_graphs;
     close_graph = Some (Database.close_graph database);
     import_snapshot = Some (fun body -> Graph.import_snapshot graph body);
     model_for_graph =
@@ -96,6 +122,7 @@ let host_options ?journal_tasks ?show_journal_tasks (database : Database.mobile_
       Some (fun uuid titles -> Graph.normalize_titles graph uuid titles);
     graph_search = Some (fun query -> Graph.search graph query);
     graph_maintain_search_index = Some (Graph.maintain_search_index graph);
+    graph_maintain_storage = Some (fun () -> Graph.collect_local_garbage graph);
     graph_search_page = Some (Graph.search_page graph);
     graph_due_flashcards =
       Some (fun now -> Graph.due_flashcards graph now);
@@ -134,6 +161,7 @@ let host_options ?journal_tasks ?show_journal_tasks (database : Database.mobile_
         match Keyring.graph_key ring graph_id with
         | Ok _ -> true
         | Error _ -> false);
+    graph_is_local_only = Some (Graph.graph_runtime_is_local_only graph);
     encrypt_title =
       Some (fun graph_id title -> Keyring.encrypt_title ring graph_id title);
     import_asset_file = (fun uuid source_path -> Graph.import_asset_file graph uuid source_path);
@@ -179,9 +207,22 @@ let create ?show_journal_tasks ?all_tasks_request ?task_lookback ?show_notificat
   { database; keyring = ring; session = ref session }
 
 let shortcut_graphs catalog =
-  match Sqlite.restore_string catalog graph_catalog_address with
-  | Some body -> Api.graphs_from_graphs_body body
-  | None -> []
+  let remote =
+    match Sqlite.restore_string catalog graph_catalog_address with
+    | Some body -> (try Api.graphs_from_graphs_body body with _ -> [])
+    | None -> []
+  in
+  let local =
+    match Sqlite.restore_string catalog local_graphs_catalog_address with
+    | Some body ->
+      (try
+         List.map
+           (fun (graph : Api.api_graph) -> { graph with Api.origin = Api.Local })
+           (Api.graphs_from_graphs_body body)
+       with _ -> [])
+    | None -> []
+  in
+  Api.merge_graph_catalogs ~local ~remote
 
 let shortcut_action host action payload =
   let module Wire = Rpc_wire in
@@ -221,7 +262,14 @@ let shortcut_action host action payload =
            (if List.for_all Sys.file_exists [path; active_path; checkpoint_path] then Ok ()
             else Error "The selected graph is not downloaded") in
          (* The foreground host may be editing or syncing another graph. *)
-         let database = Database.create (Graph.create host.database.graph.crypto) in
+         let shortcut_graph = Graph.create host.database.graph.crypto in
+         Graph.set_on_authoritative_commit shortcut_graph
+           (Some
+              (fun ~graph_id ~before ~after tx_data ->
+                Option.iter
+                  (fun hook -> hook ~graph_id ~before ~after tx_data)
+                  !(host.database.graph.on_authoritative_commit)));
+         let database = Database.create shortcut_graph in
          Fun.protect ~finally:(fun () -> Database.close database) (fun () ->
            let catalog = Database.open_catalog database path in
            let* graph = checked (Option.to_result ~none:"The selected graph is unavailable"

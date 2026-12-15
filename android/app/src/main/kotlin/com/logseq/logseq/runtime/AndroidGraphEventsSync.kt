@@ -27,11 +27,13 @@ import kotlin.coroutines.resumeWithException
 
 internal class CoreGraphSyncEligibility {
     private var selectedGraphId: String? = null
+    private var selectedGraphIsLocalOnly = false
     private var syncAllowed = false
 
     @Synchronized
     fun update(response: String) {
         if (!response.contains("\"selectedGraphId\"") &&
+            !response.contains("\"selectedGraphOrigin\"") &&
             !response.contains("\"graphBootstrap\"") &&
             !response.contains("\"isGraphUnlocked\"")
         ) return
@@ -41,8 +43,27 @@ internal class CoreGraphSyncEligibility {
                 val nextGraphId = if (result.isNull("selectedGraphId")) null else result.getString("selectedGraphId")
                 if (nextGraphId != selectedGraphId) {
                     selectedGraphId = nextGraphId
+                    selectedGraphIsLocalOnly = false
                     syncAllowed = false
                 }
+            }
+
+            if (result.has("selectedGraphOrigin") && !result.isNull("selectedGraphOrigin")) {
+                selectedGraphIsLocalOnly = result.getString("selectedGraphOrigin") == "local"
+            } else if (selectedGraphId != null && result.has("graphs")) {
+                val graphs = result.optJSONArray("graphs")
+                for (index in 0 until (graphs?.length() ?: 0)) {
+                    val graph = graphs?.optJSONObject(index) ?: continue
+                    if (graph.optString("id") == selectedGraphId) {
+                        selectedGraphIsLocalOnly = graph.optString("origin") == "local"
+                        break
+                    }
+                }
+            }
+
+            if (selectedGraphIsLocalOnly) {
+                syncAllowed = false
+                return
             }
 
             val graphBootstrap = result.optJSONObject("graphBootstrap")
@@ -56,7 +77,7 @@ internal class CoreGraphSyncEligibility {
 
     @Synchronized
     fun canSync(hasAuthenticatedSession: Boolean, hasOpenGraph: Boolean): Boolean =
-        hasAuthenticatedSession && hasOpenGraph && syncAllowed
+        hasAuthenticatedSession && hasOpenGraph && !selectedGraphIsLocalOnly && syncAllowed
 }
 
 // Executes socket commands from the shared core; frames remain opaque here.

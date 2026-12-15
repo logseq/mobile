@@ -26,6 +26,10 @@ type api_file_upload =
   ; headers : (string * string) list
   }
 
+type graph_origin =
+  | Local
+  | Remote
+
 type api_graph =
   { id : string
   ; name : string
@@ -33,6 +37,7 @@ type api_graph =
   ; role : string option
   ; e2ee : bool
   ; ready : bool
+  ; origin : graph_origin
   }
 
 type api_user_keys =
@@ -108,6 +113,8 @@ val bool_member : bool -> string -> Yojson.Basic.t -> bool
 val nonempty_string_member : string -> Yojson.Basic.t -> string option
 val graph_of_json : Yojson.Basic.t -> api_graph option
 val graphs_from_graphs_body : string -> api_graph list
+val catalog_body_of_graphs : api_graph list -> string
+val merge_graph_catalogs : local:api_graph list -> remote:api_graph list -> api_graph list
 val graph_from_graphs_body : string -> (string * string option) option
 val user_keys_from_body : string -> api_user_keys
 val graph_key_from_body : string -> string

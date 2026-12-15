@@ -18,6 +18,21 @@ import java.io.IOException
 // version reached these through MethodChannels; here the Kotlin platform
 // services are called directly — same operations, same SharedPreferences
 // keys, same payloads.
+// Central switch hiding Cognito/Logseq cloud auth in Deltos's local-only mode.
+// Flip to true when self-hosted server authentication is wired up.
+internal const val CLOUD_AUTH_ENABLED = false
+
+internal fun resolveInitialAuthenticationCode(
+    cloudAuthEnabled: Boolean = CLOUD_AUTH_ENABLED,
+    hasStoredSession: () -> Boolean,
+): Int =
+    if (!cloudAuthEnabled) 5
+    else try {
+        if (hasStoredSession()) 3 else 1
+    } catch (_: Throwable) {
+        1
+    }
+
 internal interface AndroidAuthentication {
     fun hasStoredSession(): Boolean
     suspend fun restoreAccessToken(): String?
@@ -176,11 +191,8 @@ internal class AndroidPlatformEffects(
         NativeEffectResolution.Discard(succeeded = false, message = "Journal calendar is unavailable")
     },
 ) : AndroidGraphStorage {
-    suspend fun initialAuthenticationCode(): Int = try {
-        if (authentication.hasStoredSession()) 3 else 1
-    } catch (_: Throwable) {
-        1
-    }
+    suspend fun initialAuthenticationCode(cloudAuthEnabled: Boolean = CLOUD_AUTH_ENABLED): Int =
+        resolveInitialAuthenticationCode(cloudAuthEnabled) { authentication.hasStoredSession() }
 
     suspend fun restoreAccessToken(): String? = authentication.restoreAccessToken()
 

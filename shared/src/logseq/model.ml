@@ -103,6 +103,7 @@ type graph =
   ; name : string
   ; is_encrypted : bool
   ; is_ready : bool
+  ; is_local_only : bool
   ; role : string option
   }
 
@@ -1650,7 +1651,7 @@ let snapshot_autocomplete (current : logseq_model) projection =
 
 let valid_authentication_state_ state =
   state = "restoring" || state = "signedOut" || state = "signingIn"
-  || state = "signedIn" || state = "signingOut"
+  || state = "signedIn" || state = "signingOut" || state = "localOnly"
 
 let normalize_dark_theme = function "solarized" -> "solarized" | _ -> "black"
 
@@ -3603,7 +3604,17 @@ let rec update (current : logseq_model) action =
      | Some previous_id when Some previous_id <> current.selected_graph_id ->
        enqueue_open_graph cancelled previous_id
      | _ -> cancelled)
-  | OpenCreateGraph -> { current with create_graph_open = true }
+  | OpenCreateGraph ->
+    if current.authentication_state = "localOnly" then
+      {
+        current with
+        create_graph_open = true;
+        new_graph_encrypted = false;
+        new_graph_password = "";
+        new_graph_password_confirmation = "";
+        new_graph_password_required = false;
+      }
+    else { current with create_graph_open = true }
   | DismissCreateGraph ->
     {
       current with
@@ -3622,14 +3633,16 @@ let rec update (current : logseq_model) action =
   | ChangeNewGraphPasswordConfirmation password -> { current with new_graph_password_confirmation = password }
   | SubmitCreateGraph ->
     let name = String.trim current.new_graph_name in
+    let local_only = current.authentication_state = "localOnly" in
+    let encrypted = if local_only then false else current.new_graph_encrypted in
     if name = "" || graph_create_active_ current
-       || graph_creation_password_invalid_ current
+       || (not local_only && graph_creation_password_invalid_ current)
     then current
     else begin
       let id = current.next_effect_id in
       enqueue_effect current
-        (CreateGraphEffect (id, name, current.new_graph_encrypted,
-          if current.new_graph_encrypted then current.new_graph_password else ""))
+        (CreateGraphEffect (id, name, encrypted,
+          if encrypted then current.new_graph_password else ""))
     end
   | RequestDeleteGraph graph_id ->
     if

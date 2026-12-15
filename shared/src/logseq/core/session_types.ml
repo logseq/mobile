@@ -85,6 +85,8 @@ type host_options =
   ; task_lookback : (unit -> Journal_task_dates.lookback) option
   ; show_notifications : (unit -> bool) option
   ; open_graph : (string -> (unit, string) result) option
+  ; create_local_graph : (string -> (string * string * string, string) result) option
+  ; recover_local_graphs : (string -> string list -> Api.api_graph list * string list) option
   ; close_graph : (string -> (unit, string) result) option
   ; import_snapshot : (string -> (unit, string) result) option
   ; model_for_graph : (string -> Model.model) option
@@ -109,6 +111,7 @@ type host_options =
   ; graph_search : (string -> Search.indexed_search_hit list) option
   ; graph_search_page : (?journal_day:int -> offset:int -> limit:int -> string -> Search_index.indexed_search_hit list * bool) option
   ; graph_maintain_search_index : (string -> bool) option
+  ; graph_maintain_storage : (unit -> bool) option
   ; graph_due_flashcards : (int -> Cards.due_card list) option
   ; graph_review_flashcard :
       (string -> Cards.flashcard_rating -> int -> string -> (unit, string) result)
@@ -125,6 +128,7 @@ type host_options =
   ; ensure_user_keys : (Api.api_config -> string option -> (unit, string) result) option
   ; provision_graph_key : (Api.api_config -> (unit, string) result) option
   ; graph_unlocked : (string -> bool) option
+  ; graph_is_local_only : (string -> bool) option
   ; encrypt_title : (string -> string -> (string, string) result) option
   ; import_asset_file : string -> string -> (string, string) result
   ; resolve_asset_path : string -> string
@@ -145,16 +149,22 @@ type host_options =
   ; load_sync_error : (unit -> string option) option
   ; record_sync_failure : (semantic:bool -> string -> string option -> unit) option
   ; load_graph_catalog : (unit -> string option) option
+  ; load_local_graphs : (unit -> string option) option
+  ; load_local_recovery_skipped : (unit -> string list) option
   ; load_collapsed_nodes : (string -> string list) option
   ; save_collapsed_nodes : (string -> string list -> unit) option
   ; load_recent_pages : (string -> string list) option
   ; save_recent_pages : (string -> string list -> unit) option
   ; save_graph_catalog : (string -> unit) option
+  ; save_local_graphs : (string -> unit) option
+  ; save_local_recovery_skipped : (string list -> unit) option
   }
 
 type session_state =
   { model : Model.model
   ; config : Api.api_config option
+  ; local_graphs : Api.api_graph list
+  ; local_recovery_skipped : string list
   ; available_graphs : Api.api_graph list
   ; related_blocks : Model.block list
   ; selected_sidebar_page : Model.entity_summary option
@@ -213,6 +223,8 @@ let default_options =
     task_lookback = None;
     show_notifications = None;
     open_graph = None;
+    create_local_graph = None;
+    recover_local_graphs = None;
     close_graph = None;
     import_snapshot = None;
     model_for_graph = None;
@@ -235,6 +247,7 @@ let default_options =
     graph_search = None;
     graph_search_page = None;
     graph_maintain_search_index = None;
+    graph_maintain_storage = None;
     graph_due_flashcards = None;
     graph_review_flashcard = None;
     graph_set_page_favorite = None;
@@ -247,6 +260,7 @@ let default_options =
     ensure_user_keys = None;
     provision_graph_key = None;
     graph_unlocked = None;
+    graph_is_local_only = None;
     encrypt_title = None;
     import_asset_file = (fun _ path -> Ok path);
     resolve_asset_path = (fun path -> path);
@@ -265,7 +279,11 @@ let default_options =
     load_sync_error = None;
     record_sync_failure = None;
     load_graph_catalog = None;
+    load_local_graphs = None;
+    load_local_recovery_skipped = None;
     save_graph_catalog = None;
+    save_local_graphs = None;
+    save_local_recovery_skipped = None;
     load_collapsed_nodes = None;
     save_collapsed_nodes = None;
     load_recent_pages = None;
@@ -320,12 +338,31 @@ let create_session ?(journal_tasks = Journal_task_dates.create_cache ()) options
     | Some load -> load ()
     | None -> None
   in
-  let graphs =
+  let remote_graphs =
     match catalog with
     | Some body ->
       (try Api.graphs_from_graphs_body body with _ -> [])
     | None -> []
   in
+  let local_graphs =
+    match options.load_local_graphs with
+    | Some load ->
+      (match load () with
+       | Some body ->
+         (try
+            List.map
+              (fun (graph : Api.api_graph) -> { graph with Api.origin = Api.Local })
+              (Api.graphs_from_graphs_body body)
+          with _ -> [])
+       | None -> [])
+    | None -> []
+  in
+  let local_recovery_skipped =
+    match options.load_local_recovery_skipped with
+    | Some load -> load ()
+    | None -> []
+  in
+  let graphs = Api.merge_graph_catalogs ~local:local_graphs ~remote:remote_graphs in
   {
     host = options;
     collapsed_nodes = Hashtbl.create 4;
@@ -346,6 +383,8 @@ let create_session ?(journal_tasks = Journal_task_dates.create_cache ()) options
         {
           model = Model.create options.storage;
           config = None;
+          local_graphs;
+          local_recovery_skipped;
           available_graphs = graphs;
           related_blocks = [];
           selected_sidebar_page = None;

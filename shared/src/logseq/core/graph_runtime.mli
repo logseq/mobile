@@ -6,6 +6,9 @@ type runtime_options =
   ; search_index_path : string option
   ; current_creator : unit -> Created_by.identity option
   ; auto_create_today : bool
+  ; commit_locally : bool
+  ; on_authoritative_commit :
+      (before:Datascript.db -> after:Datascript.db -> Datascript.datom list -> unit) option
   }
 
 type read_caches
@@ -26,12 +29,17 @@ type runtime_state =
 
 type graph_runtime =
   { path : string
-  ; conn : Datascript.conn
+  ; mutable conn : Datascript.conn
   ; encrypt_title : string -> (string, string) result
   ; current_creator : unit -> Created_by.identity option
   ; search_index : Search_index.search_index option
   ; state : runtime_state ref
   ; auto_create_today : bool
+  ; commit_locally : bool
+  ; conn_needs_reload : bool ref
+  ; local_kvs_gc_pending : bool ref
+  ; on_authoritative_commit :
+      (before:Datascript.db -> after:Datascript.db -> Datascript.datom list -> unit) option
   }
 
 val default_options : runtime_options
@@ -45,6 +53,7 @@ val trace_stage : string -> float -> string -> unit
 val search_error : string -> exn -> unit
 val refresh_search : graph_runtime -> unit
 val search_index_pending : graph_runtime -> bool
+val collect_local_garbage : ?force:bool -> graph_runtime -> bool
 val refresh_search_affected :
   graph_runtime -> Datascript.db -> Pending_ops.pending_intent -> Datascript.tx_op list -> unit
 val refresh_search_after_rebase :

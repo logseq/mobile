@@ -987,8 +987,472 @@ let cold_launch_favorite_edits_publish_the_sidebar () =
     check_eq ~msg:"a cold-launch favorite edit publishes the current sidebar"
       (favorite_ids (favorite true "cold-favorite")) ["graph-a-page"])
 
+let local_graph_lifecycle_survives_catalog_loss_and_server_refresh () =
+  with_host (fun host dir ->
+      let module U = Yojson.Basic.Util in
+      let catalog_path = Filename.concat dir "logseq.sqlite" in
+      let graphs_dir = Filename.concat dir "graphs" in
+      Unix.mkdir graphs_dir 0o755;
+      let local_id = "625e5ba9-fa25-4385-ad8b-f47d0f844387" in
+      let graph_dir = Filename.concat graphs_dir ("Notizen_Privat-" ^ local_id) in
+      Unix.mkdir graph_dir 0o755;
+      let active = Filename.concat graph_dir "graph.sqlite" in
+      let checkpoint = Filename.concat graph_dir "sync.checkpoint" in
+      let dispatch host action fields =
+        let req =
+          Yojson.Basic.to_string
+            (`Assoc
+               [
+                 ("apiVersion", `Int 1);
+                 ("method", `String "dispatch");
+                 ( "params"
+                 , `Assoc
+                     [
+                       ("action", `String action);
+                       ("payload", `String (Yojson.Basic.to_string (`Assoc fields)));
+                     ] );
+               ])
+        in
+        let raw = Mobile_session.call host req in
+        let parsed = Yojson.Basic.from_string raw in
+        check_eq ~msg:("action " ^ action ^ " failed: " ^ raw) (U.member "ok" parsed) (`Bool true);
+        U.member "result" parsed
+      in
+      ignore (Mobile_session.call host (open_request catalog_path));
+      ignore
+        (dispatch host "configure"
+           [ ("baseUrl", `String "https://sync.example"); ("graphId", `String ""); ("token", `String "tok") ]);
+      let created =
+        dispatch host "createLocalGraph"
+          [
+            ("graphId", `String local_id);
+            ("name", `String "Notizen Privat");
+            ("activePath", `String active);
+            ("checkpointPath", `String checkpoint);
+          ]
+      in
+      check_eq (U.member "selectedGraphId" created) (`String local_id);
+      check_eq (U.member "selectedGraphOrigin" created) (`String "local");
+      (* bootstrapGraph opens the local graph ready and disables sync even with a token. *)
+      let boot =
+        dispatch host "bootstrapGraph"
+          [
+            ("graphId", `String local_id);
+            ("activePath", `String active);
+            ("checkpointPath", `String checkpoint);
+            ("hasAccessToken", `Bool true);
+          ]
+      in
+      let plan = U.member "graphBootstrap" boot in
+      check_eq (U.member "kind" plan) (`String "ready");
+      check_eq (U.member "syncAllowed" plan) (`Bool false);
+      (* Server catalog refresh preserves the local graph alongside remote graphs. *)
+      let after_server =
+        dispatch host "completeGraphCatalog"
+          [
+            ("baseUrl", `String "https://sync.example");
+            ("token", `String "tok");
+            ("status", `Int 200);
+            ("body", `String catalog);
+            ("error", `String "");
+          ]
+      in
+      let graph_ids result =
+        U.member "graphs" result |> U.to_list
+        |> List.map (fun g -> U.member "id" g |> U.to_string)
+      in
+      check_eq (graph_ids after_server) [ local_id; "plain" ];
+      (* shortcutGraphs includes both local and remote graphs. *)
+      let shortcuts =
+        dispatch host "shortcutGraphs" [ ("catalogPath", `String catalog_path) ]
+      in
+      check_eq
+        (shortcuts |> U.to_list |> List.map (fun g -> U.member "id" g |> U.to_string))
+        [ local_id; "plain" ];
+      (* Simulate catalog loss with an uncataloged synced remote folder alongside the local graph. *)
+      let remote_folder_id = "77777777-8888-4999-8aaa-bbbbbbbbbbbb" in
+      let remote_folder = Filename.concat graphs_dir ("Cloud-" ^ remote_folder_id) in
+      Unix.mkdir remote_folder 0o755;
+      let oc = open_out_bin (Filename.concat remote_folder "graph.sqlite") in
+      output_string oc "unopened-remote-db";
+      close_out oc;
+      (match
+         Sync_checkpoint.save_checkpoint_atomic
+           (Filename.concat remote_folder "sync.checkpoint")
+           (Sync_checkpoint.create remote_folder_id Graph_bootstrap.schema_version 9)
+       with
+       | Ok () -> ()
+       | Error message -> fail message);
+      Mobile_database.close host.Mobile_session.database;
+      Sys.remove catalog_path;
+      ignore (Mobile_session.call host (open_request catalog_path));
+      let recovered =
+        dispatch host "recoverLocalGraphs" [ ("graphsDirectory", `String graphs_dir) ]
+      in
+      check_eq (graph_ids recovered) [ local_id ];
+      let checked_ids result =
+        U.member "recoveryCheckedGraphIds" result |> U.to_list |> List.map U.to_string
+      in
+      check_eq (checked_ids recovered) [ remote_folder_id ];
+      let first_graph = U.member "graphs" recovered |> U.to_list |> List.hd in
+      check_eq (U.member "name" first_graph) (`String "Notizen Privat");
+      check_eq (U.member "origin" first_graph) (`String "local");
+      (* Reopen catalog to verify both recovered local graphs and checked remote IDs persist. *)
+      let reopened =
+        Yojson.Basic.from_string (Mobile_session.call host (open_request catalog_path))
+        |> U.member "result"
+      in
+      check_eq (graph_ids reopened) [ local_id ];
+      check_eq (checked_ids reopened) [ remote_folder_id ];
+      (* removeLocalGraph deletes the local entry from catalog. *)
+      let after_remove =
+        dispatch host "removeLocalGraph" [ ("graphId", `String local_id) ]
+      in
+      check_eq (graph_ids after_remove) [])
+
+let local_graph_edits_commit_offline_and_block_sync () =
+  with_host (fun host dir ->
+      let module U = Yojson.Basic.Util in
+      let catalog_path = Filename.concat dir "logseq.sqlite" in
+      let graphs_dir = Filename.concat dir "graphs" in
+      Unix.mkdir graphs_dir 0o700;
+      let local_id = "9d5e5ba9-fa25-4385-ad8b-f47d0f844388" in
+      let graph_dir = Filename.concat graphs_dir ("Offline-" ^ local_id) in
+      Unix.mkdir graph_dir 0o700;
+      let active = Filename.concat graph_dir "graph.sqlite" in
+      let checkpoint = Filename.concat graph_dir "sync.checkpoint" in
+      let call_raw action payload =
+        let req =
+          Yojson.Basic.to_string
+            (`Assoc
+               [
+                 ("apiVersion", `Int 1);
+                 ("method", `String "dispatch");
+                 ( "params"
+                 , `Assoc
+                     ([ ("action", `String action) ]
+                     @ Option.fold ~none:[] ~some:(fun p -> [ ("payload", `String p) ]) payload) );
+               ])
+        in
+        Yojson.Basic.from_string (Mobile_session.call host req)
+      in
+      let dispatch_ok action fields =
+        let parsed = call_raw action (Some (Yojson.Basic.to_string (`Assoc fields))) in
+        check_eq ~msg:("action " ^ action ^ " failed: " ^ Yojson.Basic.to_string parsed)
+          (U.member "ok" parsed) (`Bool true);
+        U.member "result" parsed
+      in
+      ignore (Mobile_session.call host (open_request catalog_path));
+      ignore
+        (dispatch_ok "configure"
+           [ ("baseUrl", `String "https://sync.example"); ("graphId", `String ""); ("token", `String "") ]);
+      ignore
+        (dispatch_ok "createLocalGraph"
+           [
+             ("graphId", `String local_id);
+             ("name", `String "Offline");
+             ("activePath", `String active);
+             ("checkpointPath", `String checkpoint);
+           ]);
+      let boot =
+        dispatch_ok "bootstrapGraph"
+          [
+            ("graphId", `String local_id);
+            ("activePath", `String active);
+            ("checkpointPath", `String checkpoint);
+            ("hasAccessToken", `Bool false);
+          ]
+      in
+      let first_status = U.member "taskStatuses" boot |> U.to_list |> List.hd in
+      (* Capture a message and a task without any token or server. *)
+      let msg_uuid = "aaaaaaaa-1111-4111-8111-111111111111" in
+      let after_send =
+        dispatch_ok "send"
+          [ ("text", `String "Offline note"); ("uuid", `String msg_uuid) ]
+      in
+      check_eq (U.member "hasPendingSemanticOperations" after_send) (`Bool false);
+      check_eq (Pending_ops.list active) [];
+      let task_uuid = "bbbbbbbb-2222-4222-8222-222222222222" in
+      let after_task =
+        dispatch_ok "sendTask"
+          [
+            ("text", `String "Offline task");
+            ("uuid", `String task_uuid);
+            ("status", first_status);
+          ]
+      in
+      check_eq (U.member "hasPendingSemanticOperations" after_task) (`Bool false);
+      check_eq (Pending_ops.list active) [];
+      (* Add an asset and confirm it is marked synced in projection without pending ops. *)
+      let asset_src = Filename.concat dir "sample.png" in
+      let oc = open_out_bin asset_src in
+      output_string oc "PNGDATA";
+      close_out oc;
+      let asset_uuid = "cccccccc-3333-4333-8333-333333333333" in
+      ignore
+        (dispatch_ok "addAsset"
+           [
+             ("uuid", `String asset_uuid);
+             ("title", `String "sample.png");
+             ("assetType", `String "png");
+             ("assetSize", `Int 7);
+             ("assetChecksum", `String "deadbeef");
+             ("localPath", `String asset_src);
+           ]);
+      check_eq (Pending_ops.list active) [];
+      let session = !(host.Mobile_session.session) in
+      check_eq (Cache_model.pending_blocks (Session_types.state session).model) [];
+      (* Missing local asset must error instead of emitting an HTTP download request. *)
+      let missing_asset =
+        call_raw "graphAsset"
+          (Some
+             (Yojson.Basic.to_string
+                (`Assoc
+                   [
+                     ("graphId", `String local_id);
+                     ("uuid", `String "dddddddd-4444-4444-8444-444444444444");
+                     ("assetType", `String "png");
+                   ])))
+      in
+      check_eq (U.member "ok" missing_asset) (`Bool false);
+      (* beginSyncTransport must be rejected for local graphs. *)
+      let sync_attempt = call_raw "beginSyncTransport" (Some "{}") in
+      check_eq (U.member "ok" sync_attempt) (`Bool false);
+      check_eq (U.member "error" sync_attempt |> U.member "code")
+        (`String "local_graph_sync_disabled");
+      (* Restart session and reopen the local graph; all captured blocks must survive. *)
+      ignore (Mobile_session.call host (open_request catalog_path));
+      ignore
+        (dispatch_ok "configure"
+           [ ("baseUrl", `String "https://sync.example"); ("graphId", `String local_id); ("token", `String "") ]);
+      let reopened =
+        dispatch_ok "bootstrapGraph"
+          [
+            ("graphId", `String local_id);
+            ("activePath", `String active);
+            ("checkpointPath", `String checkpoint);
+            ("hasAccessToken", `Bool false);
+          ]
+      in
+      let titles =
+        U.member "blocks" reopened |> U.to_list
+        |> List.map (fun b -> U.member "title" b |> U.to_string)
+      in
+      check (List.mem "Offline note" titles);
+      check (List.mem "Offline task" titles);
+      check_eq (U.member "hasPendingSemanticOperations" reopened) (`Bool false))
+
+let local_runtime_blocks_sync_even_when_catalog_omits_or_overrides_origin () =
+  with_host (fun host dir ->
+      let module U = Yojson.Basic.Util in
+      let catalog_path = Filename.concat dir "logseq.sqlite" in
+      let graph_dir = Filename.concat dir "local-graph" in
+      Unix.mkdir graph_dir 0o700;
+      let local_id = "6f5e5ba9-fa25-4385-ad8b-f47d0f844366" in
+      let active = Filename.concat graph_dir "graph.sqlite" in
+      let checkpoint = Filename.concat graph_dir "sync.checkpoint" in
+      ignore
+        (match
+           Mobile_graph.create_local_graph
+             (Yojson.Basic.to_string
+                (`Assoc
+                   [
+                     ("graphId", `String local_id);
+                     ("name", `String "Local Only");
+                     ("activePath", `String active);
+                     ("checkpointPath", `String checkpoint);
+                   ]))
+         with
+         | Ok value -> value
+         | Error message -> fail message);
+      let call_raw action payload =
+        let req =
+          Yojson.Basic.to_string
+            (`Assoc
+               [
+                 ("apiVersion", `Int 1);
+                 ("method", `String "dispatch");
+                 ( "params"
+                 , `Assoc
+                     ([ ("action", `String action) ]
+                     @ Option.fold ~none:[] ~some:(fun p -> [ ("payload", `String p) ]) payload) );
+               ])
+        in
+        Yojson.Basic.from_string (Mobile_session.call host req)
+      in
+      let dispatch_ok action fields =
+        let parsed = call_raw action (Some (Yojson.Basic.to_string (`Assoc fields))) in
+        check_eq ~msg:("action " ^ action ^ " failed: " ^ Yojson.Basic.to_string parsed)
+          (U.member "ok" parsed) (`Bool true);
+        U.member "result" parsed
+      in
+      (* Scenario 1: Local graph is NOT in the catalog at all, with an active token. *)
+      ignore (Mobile_session.call host (open_request catalog_path));
+      ignore
+        (dispatch_ok "configure"
+           [
+             ("baseUrl", `String "https://sync.example");
+             ("graphId", `String local_id);
+             ("token", `String "valid-token");
+           ]);
+      let boot_missing =
+        dispatch_ok "bootstrapGraph"
+          [
+            ("graphId", `String local_id);
+            ("activePath", `String active);
+            ("checkpointPath", `String checkpoint);
+            ("hasAccessToken", `Bool true);
+          ]
+      in
+      check_eq ~msg:"syncAllowed must be false when runtime commit_locally=true even if absent from catalog"
+        (U.member "graphBootstrap" boot_missing |> U.member "syncAllowed")
+        (`Bool false);
+      check_eq ~msg:"selectedGraphOrigin reports local from runtime even if absent from catalog"
+        (U.member "selectedGraphOrigin" boot_missing)
+        (`String "local");
+      let sync_missing = call_raw "beginSyncTransport" (Some "{}") in
+      check_eq (U.member "ok" sync_missing) (`Bool false);
+      check_eq (U.member "error" sync_missing |> U.member "code")
+        (`String "local_graph_sync_disabled");
+      let after_send_1 =
+        dispatch_ok "send"
+          [ ("text", `String "Uncataloged local edit"); ("uuid", `String "eeeeeeee-1111-4111-8111-111111111111") ]
+      in
+      check_eq (U.member "hasPendingSemanticOperations" after_send_1) (`Bool false);
+      check_eq (U.member "pendingSyncRequest" after_send_1) `Null;
+      check_eq (Pending_ops.list active) [];
+      (* Scenario 2: Server catalog returns a Remote entry with the SAME UUID. *)
+      let conflicting_server_catalog =
+        Printf.sprintf
+          {|{"graphs":[{"graph-id":"%s","graph-name":"Server Copy","graph-e2ee?":false,"graph-ready-for-use?":true}]}|}
+          local_id
+      in
+      let after_server_catalog =
+        dispatch_ok "completeGraphCatalog"
+          [
+            ("baseUrl", `String "https://sync.example");
+            ("token", `String "valid-token");
+            ("status", `Int 200);
+            ("body", `String conflicting_server_catalog);
+            ("error", `String "");
+          ]
+      in
+      check_eq ~msg:"selectedGraphOrigin stays local while local-only runtime is open"
+        (U.member "selectedGraphOrigin" after_server_catalog)
+        (`String "local");
+      let boot_conflict =
+        dispatch_ok "bootstrapGraph"
+          [
+            ("graphId", `String local_id);
+            ("activePath", `String active);
+            ("checkpointPath", `String checkpoint);
+            ("hasAccessToken", `Bool true);
+          ]
+      in
+      check_eq ~msg:"syncAllowed stays false when server catalog overrides UUID of an open local-only graph"
+        (U.member "graphBootstrap" boot_conflict |> U.member "syncAllowed")
+        (`Bool false);
+      let sync_conflict = call_raw "beginSyncTransport" (Some "{}") in
+      check_eq (U.member "ok" sync_conflict) (`Bool false);
+      check_eq (U.member "error" sync_conflict |> U.member "code")
+        (`String "local_graph_sync_disabled");
+      let after_send_2 =
+        dispatch_ok "send"
+          [ ("text", `String "Still local despite server catalog"); ("uuid", `String "ffffffff-2222-4222-8222-222222222222") ]
+      in
+      check_eq (U.member "hasPendingSemanticOperations" after_send_2) (`Bool false);
+      check_eq (U.member "pendingSyncRequest" after_send_2) `Null;
+      check_eq (Pending_ops.list active) [])
+
+let shortcut_capture_in_unopened_local_graph_fires_authoritative_hook () =
+  with_host (fun host dir ->
+      let module U = Yojson.Basic.Util in
+      let catalog_path = Filename.concat dir "logseq.sqlite" in
+      let graph_dir = Filename.concat dir "shortcut-local" in
+      Unix.mkdir graph_dir 0o700;
+      let local_id = "5c5e5ba9-fa25-4385-ad8b-f47d0f844355" in
+      let active = Filename.concat graph_dir "graph.sqlite" in
+      let checkpoint = Filename.concat graph_dir "sync.checkpoint" in
+      let dispatch_ok action fields =
+        let req =
+          Yojson.Basic.to_string
+            (`Assoc
+               [
+                 ("apiVersion", `Int 1);
+                 ("method", `String "dispatch");
+                 ( "params"
+                 , `Assoc
+                     [
+                       ("action", `String action);
+                       ("payload", `String (Yojson.Basic.to_string (`Assoc fields)));
+                     ] );
+               ])
+        in
+        let parsed = Yojson.Basic.from_string (Mobile_session.call host req) in
+        check_eq ~msg:("action " ^ action ^ " failed: " ^ Yojson.Basic.to_string parsed)
+          (U.member "ok" parsed) (`Bool true);
+        U.member "result" parsed
+      in
+      ignore (Mobile_session.call host (open_request catalog_path));
+      ignore
+        (dispatch_ok "configure"
+           [ ("baseUrl", `String "https://sync.example"); ("graphId", `String ""); ("token", `String "") ]);
+      ignore
+        (dispatch_ok "createLocalGraph"
+           [
+             ("graphId", `String local_id);
+             ("name", `String "Shortcut Local");
+             ("activePath", `String active);
+             ("checkpointPath", `String checkpoint);
+           ]);
+      (* Confirm the local graph is NOT open on the foreground host. *)
+      check_eq !(host.Mobile_session.database.Mobile_database.graph.current) None;
+      let hook_calls = ref 0 in
+      let hook_datoms = ref 0 in
+      Mobile_graph.set_on_authoritative_commit
+        host.Mobile_session.database.Mobile_database.graph
+        (Some
+           (fun ~graph_id ~before:_ ~after:_ tx_data ->
+             check_eq ~msg:"hook names the shortcut target graph" graph_id local_id;
+             incr hook_calls;
+             hook_datoms := !hook_datoms + List.length tx_data));
+      let captured_uuid = "12121212-3434-4567-8901-abcdefabcdef" in
+      ignore
+        (dispatch_ok "captureLocalShortcutText"
+           [
+             ("catalogPath", `String catalog_path);
+             ("graphId", `String local_id);
+             ("baseUrl", `String "https://sync.example");
+             ("activePath", `String active);
+             ("checkpointPath", `String checkpoint);
+             ("token", `String "");
+             ("uuid", `String captured_uuid);
+             ("text", `String "Captured into closed local graph");
+           ]);
+      check ~msg:"authoritative commit hook fired for unopened local shortcut capture"
+        (!hook_calls >= 1 && !hook_datoms > 0);
+      check_eq ~msg:"shortcut capture left foreground host closed"
+        !(host.Mobile_session.database.Mobile_database.graph.current) None;
+      check_eq (Pending_ops.list active) [];
+      let persisted =
+        match Graph_store.restore_db active with
+        | Ok db -> db
+        | Error message -> fail message
+      in
+      let eid = Option.get (Datascript.entid persisted "block/uuid" (Datascript.Uuid captured_uuid)) in
+      check_eq (Graph_read.value persisted eid "block/title")
+        (Some (Datascript.String "Captured into closed local graph")))
+
 let cases =
-  [ case "shortcut capture persists in a graph without opening it in the app" shortcut_captures_without_an_open_graph;
+  [ case "shortcut capture in unopened local graph fires authoritative hook"
+      shortcut_capture_in_unopened_local_graph_fires_authoritative_hook;
+    case "local runtime blocks sync even when catalog omits or overrides origin"
+      local_runtime_blocks_sync_even_when_catalog_omits_or_overrides_origin;
+    case "local graph edits commit offline and block sync"
+      local_graph_edits_commit_offline_and_block_sync;
+    case "local graph lifecycle survives catalog loss and server refresh"
+      local_graph_lifecycle_survives_catalog_loss_and_server_refresh;
+    case "shortcut capture persists in a graph without opening it in the app" shortcut_captures_without_an_open_graph;
     case "local graph removal allows redownload in the same session" local_graph_removal_allows_redownload_in_the_same_session;
     case "offline edits survive logout restart and sync with new credentials" offline_edits_survive_logout_restart_and_sync_with_new_credentials;
     case "configured task statuses survive snapshots edits and reopen" configured_task_statuses_survive_snapshots_edits_and_reopen;
