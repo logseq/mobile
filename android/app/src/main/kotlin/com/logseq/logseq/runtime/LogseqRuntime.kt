@@ -1025,7 +1025,10 @@ internal class LogseqRuntime(
             ).restore(state)
             configuredAccessToken = restoredAuthentication.accessToken
             applyCoreResponse(restored.catalogResponse)
-            graphCatalogAutoRefresh?.rememberCatalog(restored.catalogResponse)
+            restored.catalogRecoveryResponse?.let { applyCoreResponse(it) }
+            graphCatalogAutoRefresh?.rememberCatalog(
+                restored.catalogRecoveryResponse ?: restored.catalogResponse,
+            )
             hostUpdate(
                 kind = "local-graph-ids",
                 payload = org.json.JSONArray(restored.localGraphIds).toString(),

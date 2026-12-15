@@ -39,9 +39,9 @@ class CoreBootstrapTest {
                 val action = request.getJSONObject("params").optString("action")
                 actions += if (method == "open") "open" else action
                 val response = when {
-                    method == "open" -> JSONObject("""{"graphs":[]}""")
+                    method == "open" -> JSONObject("""{"revision":7,"graphs":[]}""")
                     action == "recoverLocalGraphs" ->
-                        JSONObject("""{"graphs":[{"id":"local-1","name":"Recovered","isEncrypted":false,"origin":"local"}]}""")
+                        JSONObject("""{"isGraphCatalogPatch":true,"graphs":[{"id":"local-1","name":"Recovered","isEncrypted":false,"origin":"local"}]}""")
                     action == "configure" -> JSONObject("""{"isGraphUnlocked":true}""")
                     action == "openGraph" -> JSONObject("""{"selectedGraphId":"local-1","selectedGraphOrigin":"local"}""")
                     else -> error("unexpected action: $action")
@@ -53,7 +53,9 @@ class CoreBootstrapTest {
             ))
             assertEquals(listOf("open", "recoverLocalGraphs", "configure", "openGraph"), actions)
             assertNotNull(result.graphResponse)
-            assertTrue(result.catalogResponse.contains("Recovered"))
+            assertTrue("full open response is preserved", result.catalogResponse.contains("\"revision\":7"))
+            assertNotNull(result.catalogRecoveryResponse)
+            assertTrue(result.catalogRecoveryResponse!!.contains("Recovered"))
         } finally { directory.deleteRecursively() }
     }
 }

@@ -21,6 +21,7 @@ internal data class CoreBootstrapResult(
     val catalogResponse: String,
     val graphResponse: String?,
     val localGraphIds: List<String>,
+    val catalogRecoveryResponse: String? = null,
 )
 
 internal class CoreBootstrap(
@@ -28,11 +29,12 @@ internal class CoreBootstrap(
     private val trace: (String) -> Unit = {},
 ) {
     suspend fun restore(state: CoreStartupState): CoreBootstrapResult {
-        var catalogResponse = call(
+        val catalogResponse = call(
             operation = "open catalog",
             request = request(method = "open", path = state.databasePath),
         )
         var catalog = successfulResult(catalogResponse, operation = "open catalog")
+        var catalogRecoveryResponse: String? = null
         val catalogIds = buildSet {
             val graphs = catalog.optJSONArray("graphs")
             for (index in 0 until (graphs?.length() ?: 0)) {
@@ -49,7 +51,7 @@ internal class CoreBootstrap(
                 ),
             )
             if (runCatching { JSONObject(recovered).optBoolean("ok") }.getOrDefault(false)) {
-                catalogResponse = recovered
+                catalogRecoveryResponse = recovered
                 catalog = successfulResult(recovered, operation = "recover local graphs")
             }
         }
@@ -101,6 +103,7 @@ internal class CoreBootstrap(
             catalogResponse = catalogResponse,
             graphResponse = graphResponse,
             localGraphIds = state.localGraphIds,
+            catalogRecoveryResponse = catalogRecoveryResponse,
         )
     }
 
