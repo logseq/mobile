@@ -441,6 +441,11 @@ let extension_registry () =
        [Lui_protocol.profile Lui_protocol.IOS Lui_protocol.SwiftUIHost;
         Lui_protocol.profile Lui_protocol.AndroidOS Lui_protocol.KotlinHost]
        true [] [Lui_extension.property "kind" Lui_extension.StringScalar true None] []);
+  Lui_extension.register_component registry
+    (let open Lui_extension in
+     component "background-refresh-control" [Lui_protocol.profile IOS SwiftUIHost] false []
+       [property "label" StringScalar true None; property "message" StringScalar true None;
+        property "dismiss" StringScalar true None; property "settings" StringScalar false None] []);
   Lui_extension.register_component registry (pdf_workspace_schema ());
   Lui_extension.register_component registry (node_icon_schema ());
   Lui_extension.register_component registry (property_row_schema ());

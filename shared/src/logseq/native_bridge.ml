@@ -237,6 +237,10 @@ let apply_host_update kind payload =
   flush_action
     (match kind, payload with
      | "task-notifications-blocked", ("true" | "false") -> Model.SetTaskNotificationsBlocked (payload = "true")
+     | "background-refresh", "available" -> Model.SetBackgroundRefresh Model.RefreshAvailable
+     | "background-refresh", "denied" -> Model.SetBackgroundRefresh Model.RefreshDenied
+     | "background-refresh", "low-power" -> Model.SetBackgroundRefresh Model.RefreshLowPower
+     | "background-refresh", "restricted" -> Model.SetBackgroundRefresh Model.RefreshRestricted
      | _ -> match Host_update.decode kind payload with
      | Ok update -> host_action update
      | Error message -> Model.SyncFailed message)
