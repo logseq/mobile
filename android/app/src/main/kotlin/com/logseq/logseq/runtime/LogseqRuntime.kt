@@ -26,6 +26,7 @@ import dev.lui.LuiBackend
 import dev.lui.LuiEvent
 import dev.lui.LuiPatchBatch
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -66,6 +67,7 @@ internal class LogseqRuntime(
     val audioPlayer = AndroidAudioPlayer(activity)
 
     companion object {
+        private const val STORAGE_MAINTENANCE_DELAY_MS = 30_000L
         private const val LOGO_IMAGE_ID = 1
     }
 
@@ -575,10 +577,15 @@ internal class LogseqRuntime(
             while (activityStopped && widgetRefreshPending) {
                 widgetRefreshPending = false
                 AndroidWidgetContent.refresh(activity.applicationContext, bridge::callCore)
-                runCatching {
-                    bridge.callCore(
-                        """{"apiVersion":1,"method":"dispatch","params":{"action":"maintainStorage"}}""",
-                    )
+                // Storage cleanup reads every index node and cannot be interrupted
+                // once it runs, so a quick app switch must not delay the next input.
+                delay(STORAGE_MAINTENANCE_DELAY_MS)
+                if (activityStopped) {
+                    runCatching {
+                        bridge.callCore(
+                            """{"apiVersion":1,"method":"dispatch","params":{"action":"maintainStorage"}}""",
+                        )
+                    }
                 }
             }
         }
