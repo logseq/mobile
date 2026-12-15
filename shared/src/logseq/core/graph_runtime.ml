@@ -750,6 +750,16 @@ let ensure_clean_local_conn runtime =
        with error ->
          Error ("reload local graph storage: " ^ Printexc.to_string error))
 
+let run_post_commit stage f =
+  try f ()
+  with error ->
+    let line =
+      "LOGSEQ_LOCAL_COMMIT_POST_ERROR stage=" ^ stage ^ " error="
+      ^ Printexc.to_string error
+    in
+    Metric_log.line line;
+    prerr_endline line
+
 let commit_local_report runtime ~journal_tasks ~visible_before ~before
     ~(normalized : Ops.pending_operation) ~operations (report : Ds.tx_report) =
   let ( let* ) = Result.bind in
@@ -767,46 +777,49 @@ let commit_local_report runtime ~journal_tasks ~visible_before ~before
         rollback_local_conn runtime conn_before;
         Error ("commit local graph change: " ^ Printexc.to_string error)
   in
-  try
-    let s = state runtime in
-    if report.Ds.tx_data <> [] then begin
-      incr runtime.local_commits_since_gc;
-      if !(runtime.local_commits_since_gc) >= local_commit_gc_interval then begin
-        runtime.local_commits_since_gc := 0;
-        Option.iter
-          (fun storage -> try Ds.collect_garbage storage with _ -> ())
-          (Ds.conn_db runtime.conn).Ds.storage_ref
-      end
-    end;
-    let after = Ds.conn_db runtime.conn in
-    let projected = Dev_sync.Sync_replay.display_db_from_server after in
-    runtime.state :=
-      {
-        !(runtime.state) with
-        snapshot = { s.snapshot with Projection.db = projected; statuses = [] };
-      };
-    Option.iter
-      (fun cache ->
-        Journal_task_dates.refresh_local_edit cache ~before ~after:projected
-          report.Ds.tx_data)
-      journal_tasks;
-    (match normalized.intent, (state runtime).read_cache, (state runtime).journal_block_limit with
-     | Ops.Save_title _, Some (cached, _), Some limit
-       when cached == visible_before && limit <= initial_journal_block_limit ->
-       let attributes = List.fold_left (fun attributes -> function
-         | Ds.Add (_, attr, _) | Ds.Retract (_, attr, _) ->
-           Option.map (fun attributes -> attr :: attributes) attributes
-         | _ -> None) (Some []) operations in
-       preserve_journal_selection runtime visible_before [] attributes
-         (Ops.affected_uuids before normalized.intent)
-     | _ -> ());
-    refresh_search_affected runtime before normalized.intent operations;
-    refresh_split_page_cache runtime before normalized.intent;
-    Option.iter
-      (fun hook -> hook ~before:conn_before ~after report.Ds.tx_data)
-      runtime.on_authoritative_commit;
-    Ok ()
-  with error -> Error ("commit local graph change: " ^ Printexc.to_string error)
+  let s = state runtime in
+  if report.Ds.tx_data <> [] then begin
+    incr runtime.local_commits_since_gc;
+    if !(runtime.local_commits_since_gc) >= local_commit_gc_interval then begin
+      runtime.local_commits_since_gc := 0;
+      Option.iter
+        (fun storage -> try Ds.collect_garbage storage with _ -> ())
+        (Ds.conn_db runtime.conn).Ds.storage_ref
+    end
+  end;
+  let after = Ds.conn_db runtime.conn in
+  let projected = Dev_sync.Sync_replay.display_db_from_server after in
+  runtime.state :=
+    {
+      !(runtime.state) with
+      snapshot = { s.snapshot with Projection.db = projected; statuses = [] };
+    };
+  run_post_commit "journal-tasks" (fun () ->
+      Option.iter
+        (fun cache ->
+          Journal_task_dates.refresh_local_edit cache ~before ~after:projected
+            report.Ds.tx_data)
+        journal_tasks);
+  run_post_commit "journal-selection" (fun () ->
+      match normalized.intent, (state runtime).read_cache, (state runtime).journal_block_limit with
+      | Ops.Save_title _, Some (cached, _), Some limit
+        when cached == visible_before && limit <= initial_journal_block_limit ->
+        let attributes = List.fold_left (fun attributes -> function
+          | Ds.Add (_, attr, _) | Ds.Retract (_, attr, _) ->
+            Option.map (fun attributes -> attr :: attributes) attributes
+          | _ -> None) (Some []) operations in
+        preserve_journal_selection runtime visible_before [] attributes
+          (Ops.affected_uuids before normalized.intent)
+      | _ -> ());
+  run_post_commit "search-index" (fun () ->
+      refresh_search_affected runtime before normalized.intent operations);
+  run_post_commit "split-page-cache" (fun () ->
+      refresh_split_page_cache runtime before normalized.intent);
+  run_post_commit "authoritative-hook" (fun () ->
+      Option.iter
+        (fun hook -> hook ~before:conn_before ~after report.Ds.tx_data)
+        runtime.on_authoritative_commit);
+  Ok ()
 
 let stage ?journal_tasks runtime (operation : Ops.pending_operation) =
   let previous =

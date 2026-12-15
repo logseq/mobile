@@ -837,8 +837,52 @@ let failed_local_write_rolls_back_conn_and_storage_tail () =
         (title_in_db persisted_2 sibling_uuid_2)
         (Some "Second sibling"))
 
+let throwing_authoritative_hook_does_not_fail_committed_local_edit () =
+  with_directory (fun dir ->
+      let local_id = "7d5e5ba9-fa25-4385-ad8b-f47d0f844378" in
+      let active = Filename.concat dir "graph.sqlite" in
+      let checkpoint = Filename.concat dir "sync.checkpoint" in
+      ignore
+        (expect_ok
+           (Mobile.create_local_graph
+              (json_object
+                 [
+                   ("graphId", `String local_id);
+                   ("name", `String "Hook Isolation");
+                   ("activePath", `String active);
+                   ("checkpointPath", `String checkpoint);
+                 ])));
+      let host = host () in
+      let hook_calls = ref 0 in
+      Mobile.set_on_authoritative_commit host
+        (Some
+           (fun ~before:_ ~after:_ _ ->
+             incr hook_calls;
+             failwith "mirror listener crashed"));
+      expect_ok (Mobile.open_paths host local_id active checkpoint false);
+      let opened = expect_opened !(host.current) in
+      let anchor = List.hd (Option.value ~default:[] (Mobile.blocks host)) in
+      let before_calls = !hook_calls in
+      let op =
+        Graph_runtime.queued_operation opened.read_runtime "hook-fail-op"
+          (Pending_ops.Save_title
+             { uuid = anchor.uuid; title = "Committed despite hook error"; expected_title = anchor.title })
+      in
+      expect_ok (Mobile.stage host op);
+      check_eq (!hook_calls - before_calls) 1;
+      let persisted = expect_ok (Store.restore_db active) in
+      let title =
+        Option.bind (Ds.entid persisted "block/uuid" (Ds.Uuid anchor.uuid)) (fun eid ->
+            match Graph_read.value persisted eid "block/title" with
+            | Some (Ds.String value) -> Some value
+            | _ -> None)
+      in
+      check_eq title (Some "Committed despite hook error"))
+
 let cases =
   [
+    case "throwing authoritative hook does not fail committed local edit"
+      throwing_authoritative_hook_does_not_fail_committed_local_edit;
     case "failed local write rolls back conn and storage tail"
       failed_local_write_rolls_back_conn_and_storage_tail;
     case "local graph commits persist directly and measure kvs"
