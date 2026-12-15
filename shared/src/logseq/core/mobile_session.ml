@@ -252,7 +252,14 @@ let shortcut_action host action payload =
            (if List.for_all Sys.file_exists [path; active_path; checkpoint_path] then Ok ()
             else Error "The selected graph is not downloaded") in
          (* The foreground host may be editing or syncing another graph. *)
-         let database = Database.create (Graph.create host.database.graph.crypto) in
+         let shortcut_graph = Graph.create host.database.graph.crypto in
+         Graph.set_on_authoritative_commit shortcut_graph
+           (Some
+              (fun ~before ~after tx_data ->
+                Option.iter
+                  (fun hook -> hook ~before ~after tx_data)
+                  !(host.database.graph.on_authoritative_commit)));
+         let database = Database.create shortcut_graph in
          Fun.protect ~finally:(fun () -> Database.close database) (fun () ->
            let catalog = Database.open_catalog database path in
            let* graph = checked (Option.to_result ~none:"The selected graph is unavailable"

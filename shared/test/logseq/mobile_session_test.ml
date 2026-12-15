@@ -1346,8 +1346,88 @@ let local_runtime_blocks_sync_even_when_catalog_omits_or_overrides_origin () =
       check_eq (U.member "pendingSyncRequest" after_send_2) `Null;
       check_eq (Pending_ops.list active) [])
 
+let shortcut_capture_in_unopened_local_graph_fires_authoritative_hook () =
+  with_host (fun host dir ->
+      let module U = Yojson.Basic.Util in
+      let catalog_path = Filename.concat dir "logseq.sqlite" in
+      let graph_dir = Filename.concat dir "shortcut-local" in
+      Unix.mkdir graph_dir 0o700;
+      let local_id = "5c5e5ba9-fa25-4385-ad8b-f47d0f844355" in
+      let active = Filename.concat graph_dir "graph.sqlite" in
+      let checkpoint = Filename.concat graph_dir "sync.checkpoint" in
+      let dispatch_ok action fields =
+        let req =
+          Yojson.Basic.to_string
+            (`Assoc
+               [
+                 ("apiVersion", `Int 1);
+                 ("method", `String "dispatch");
+                 ( "params"
+                 , `Assoc
+                     [
+                       ("action", `String action);
+                       ("payload", `String (Yojson.Basic.to_string (`Assoc fields)));
+                     ] );
+               ])
+        in
+        let parsed = Yojson.Basic.from_string (Mobile_session.call host req) in
+        check_eq ~msg:("action " ^ action ^ " failed: " ^ Yojson.Basic.to_string parsed)
+          (U.member "ok" parsed) (`Bool true);
+        U.member "result" parsed
+      in
+      ignore (Mobile_session.call host (open_request catalog_path));
+      ignore
+        (dispatch_ok "configure"
+           [ ("baseUrl", `String "https://sync.example"); ("graphId", `String ""); ("token", `String "") ]);
+      ignore
+        (dispatch_ok "createLocalGraph"
+           [
+             ("graphId", `String local_id);
+             ("name", `String "Shortcut Local");
+             ("activePath", `String active);
+             ("checkpointPath", `String checkpoint);
+           ]);
+      (* Confirm the local graph is NOT open on the foreground host. *)
+      check_eq !(host.Mobile_session.database.Mobile_database.graph.current) None;
+      let hook_calls = ref 0 in
+      let hook_datoms = ref 0 in
+      Mobile_graph.set_on_authoritative_commit
+        host.Mobile_session.database.Mobile_database.graph
+        (Some
+           (fun ~before:_ ~after:_ tx_data ->
+             incr hook_calls;
+             hook_datoms := !hook_datoms + List.length tx_data));
+      let captured_uuid = "12121212-3434-4567-8901-abcdefabcdef" in
+      ignore
+        (dispatch_ok "captureLocalShortcutText"
+           [
+             ("catalogPath", `String catalog_path);
+             ("graphId", `String local_id);
+             ("baseUrl", `String "https://sync.example");
+             ("activePath", `String active);
+             ("checkpointPath", `String checkpoint);
+             ("token", `String "");
+             ("uuid", `String captured_uuid);
+             ("text", `String "Captured into closed local graph");
+           ]);
+      check ~msg:"authoritative commit hook fired for unopened local shortcut capture"
+        (!hook_calls >= 1 && !hook_datoms > 0);
+      check_eq ~msg:"shortcut capture left foreground host closed"
+        !(host.Mobile_session.database.Mobile_database.graph.current) None;
+      check_eq (Pending_ops.list active) [];
+      let persisted =
+        match Graph_store.restore_db active with
+        | Ok db -> db
+        | Error message -> fail message
+      in
+      let eid = Option.get (Datascript.entid persisted "block/uuid" (Datascript.Uuid captured_uuid)) in
+      check_eq (Graph_read.value persisted eid "block/title")
+        (Some (Datascript.String "Captured into closed local graph")))
+
 let cases =
-  [ case "local runtime blocks sync even when catalog omits or overrides origin"
+  [ case "shortcut capture in unopened local graph fires authoritative hook"
+      shortcut_capture_in_unopened_local_graph_fires_authoritative_hook;
+    case "local runtime blocks sync even when catalog omits or overrides origin"
       local_runtime_blocks_sync_even_when_catalog_omits_or_overrides_origin;
     case "local graph edits commit offline and block sync"
       local_graph_edits_commit_offline_and_block_sync;
