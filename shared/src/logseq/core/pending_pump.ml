@@ -227,15 +227,17 @@ let activate_title (session : Types.session) (config : Api.api_config) = functio
     session.state := { s with next_pending_request_id = request_id;
       active_title = Some { request_id; request; download; remaining_titles } }
 
-let activate_semantic_request (session : Types.session) config accepted =
+let activate_semantic_request (session : Types.session) (config : Api.api_config) accepted =
   let s = Types.state session in
+  let download_titles () =
+    activate_title session config ((Types.host session).pending_titles config.graph_id) in
   let caught_up = match Types.projection_server_t session, s.accepted_server_t with
     | Some local, Some latest -> local >= latest | _ -> true in
   (* Drain the file queue before waiting for the graph socket. This also lets
      metadata for a photo selection share one transaction batch. *)
   if s.semantic_active = None && s.pending_sync = None && s.active_title = None && caught_up then
     match s.semantic_queue with
-    | [] -> activate_title session config ((Types.host session).pending_titles config.graph_id)
+    | [] -> download_titles ()
     | first :: _ ->
       let latest = Option.value (Types.submission_server_t session) ~default:first.operation.base_t in
       let before = Option.fold ~none:latest ~some:(max latest) accepted in
@@ -276,7 +278,7 @@ let activate_semantic_request (session : Types.session) config accepted =
         | _ -> List.rev members, List.rev wires in
       let members, wires = pack overhead [] [] candidates prepared in
       match members with
-      | [] -> ()
+      | [] -> download_titles ()
       | pending :: following ->
         let rec drop n values = if n = 0 then values else match values with
           | [] -> [] | _ :: rest -> drop (n - 1) rest in
