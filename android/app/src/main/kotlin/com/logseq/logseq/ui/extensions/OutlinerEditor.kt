@@ -11,6 +11,12 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalCursorBlinkEnabled
+import com.logseq.logseq.LocalEditorAppearance
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
@@ -40,6 +46,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.onPreInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -91,6 +99,8 @@ private sealed interface EditorHandoff {
     data class Return(val title: String, val caret: Int) : EditorHandoff
     data class Paste(val payload: String) : EditorHandoff
 }
+
+private data class EditorToolbarAction(val action: String, val input: TextFieldValue)
 
 private class EditorRef<T>(var value: T)
 
@@ -148,6 +158,7 @@ internal fun OutlinerEditor(
     val selectionRevision = context.int("selection-revision") ?: 0
     val inputPolicy = context.string("input-policy") ?: "{}"
     val focusEnabled = context.bool("focus-enabled") == true
+    val completionActive = context.bool("completion-active") == true
     val numberPrefix = remember(inputPolicy) {
         runCatching { JSONObject(inputPolicy).optString("numberPrefix") }.getOrDefault("")
     }
@@ -156,6 +167,10 @@ internal fun OutlinerEditor(
     val codeLanguage = remember(inputPolicy) { runCatching { org.json.JSONObject(inputPolicy).optString("language") }.getOrDefault("") }
 
     val focusRequester = remember { FocusRequester() }
+    val cursorAppearance = LocalEditorAppearance.current
+    val cursorInteraction = remember { MutableInteractionSource() }
+    val cursorScroll = rememberScrollState()
+    var cursorLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
     val fieldState = remember { TextFieldState(modelTitle, TextRange(modelCaret.coerceIn(0, modelTitle.length))) }
     val nativeValue = remember { EditorFieldValue(fieldState) }
     var value: TextFieldValue by nativeValue
@@ -174,6 +189,9 @@ internal fun OutlinerEditor(
     // Each segment buffers native edits after a structural edit until acknowledgement.
     val handoffSegments = remember { ArrayDeque<PendingEditorInput>() }
     val queuedHandoffs = remember { ArrayDeque<EditorHandoff>() }
+    // Structural moves belong to the segment created by the preceding Return/Paste.
+    val queuedToolbarActions = remember { ArrayDeque<Pair<PendingEditorInput, String>>() }
+    var handoffToolbarEvents: List<EditorToolbarAction> by remember { EditorRef<List<EditorToolbarAction>>(emptyList()) }
     var applyingModel: Boolean by remember { EditorRef(false) }
     var debounceJob: kotlinx.coroutines.Job? by remember { EditorRef<kotlinx.coroutines.Job?>(null) }
     var handoffRevision: Int? by remember { EditorRef<Int?>(null) }
@@ -195,6 +213,15 @@ internal fun OutlinerEditor(
     fun cancelDebounce() {
         debounceJob?.cancel()
         debounceJob = null
+    }
+
+    fun emitToolbarAction(action: EditorToolbarAction) {
+        cancelDebounce()
+        val input = action.input
+        if (publishedTitles.lastOrNull() != input.text) publishedTitles.add(input.text)
+        publishedInput = Triple(input.text, input.selection.start, input.composition != null)
+        context.emit("toolbar-action", "action" to action.action, "title" to input.text,
+            "caret-utf16-offset" to input.selection.start, "composing" to (input.composition != null))
     }
 
     fun applyNativeValue(next: TextFieldValue) {
@@ -231,6 +258,11 @@ internal fun OutlinerEditor(
         val merged = snapshot.text
         val caret = snapshot.selectionStart
         val selection = TextRange(snapshot.selectionStart, snapshot.selectionEnd)
+        val moves = mutableListOf<EditorToolbarAction>()
+        while (queuedToolbarActions.firstOrNull()?.first === pending && pending != null) {
+            moves.add(EditorToolbarAction(queuedToolbarActions.removeFirst().second, TextFieldValue(merged, selection)))
+        }
+        handoffToolbarEvents = moves
         rememberedBlockId = blockId
         rememberedModelTitle = modelTitle
         rememberedSelectionRevision = selectionRevision
@@ -258,7 +290,10 @@ internal fun OutlinerEditor(
             if (merged != modelTitle) needsDebounceAfterReconcile = true
         }
     }
-    LaunchedEffect(blockId, selectionRevision) {
+    LaunchedEffect(blockId, selectionRevision, handoffEvent, handoffToolbarEvents) {
+        val moves = handoffToolbarEvents
+        handoffToolbarEvents = emptyList()
+        moves.forEach(::emitToolbarAction)
         val event = handoffEvent
         handoffEvent = null
         when (event) {
@@ -505,6 +540,29 @@ internal fun OutlinerEditor(
         return true
     }
 
+    fun handleTab(event: ComposeKeyEvent): Boolean {
+        if (event.key != Key.Tab || code || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) return false
+        if (event.type == KeyEventType.KeyDown) {
+            if (!awaitingHandoff && completionActive) {
+                // Enter already accepts the first completion. Keep Shift-Tab from
+                // changing the block underneath an open completion popup.
+                if (!event.isShiftPressed) {
+                    val unconfirmed = hasUnconfirmedComposition()
+                    if (!commitComposition() || !unconfirmed) returnAtSelection()
+                }
+            } else {
+                val action = if (event.isShiftPressed) "outdent" else "indent"
+                if (awaitingHandoff) {
+                    handoffSegments.lastOrNull()?.let { queuedToolbarActions.addLast(it to action) }
+                } else {
+                    emitToolbarAction(EditorToolbarAction(action, value))
+                }
+            }
+        }
+        // Consume both halves of the key press before IME insertion/focus traversal.
+        return true
+    }
+
     fun emitStructuralBackspace() {
         context.emit(
             "backspace",
@@ -671,7 +729,7 @@ internal fun OutlinerEditor(
         }
     }
 
-    CompositionLocalProvider(LocalTextToolbar provides completionToolbar) {
+    CompositionLocalProvider(LocalTextToolbar provides completionToolbar, LocalCursorBlinkEnabled provides false) {
     Box(if (code) Modifier.background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(8.dp))
         .padding(12.dp).testTag("outliner.code-editor.$visibleBlockId") else Modifier) {
     val highlighted = if (code) {
@@ -748,6 +806,7 @@ internal fun OutlinerEditor(
             .testTag("field.outliner.block.$visibleBlockId")
             .semantics { testTagsAsResourceId = true }
             .onPreInterceptKeyBeforeSoftKeyboard { event ->
+                if (handleTab(event)) return@onPreInterceptKeyBeforeSoftKeyboard true
                 if (event.key != Key.Enter && event.key != Key.NumPadEnter) return@onPreInterceptKeyBeforeSoftKeyboard false
                 when (event.type) {
                     KeyEventType.KeyDown -> {
@@ -765,6 +824,7 @@ internal fun OutlinerEditor(
                 }
             }
             .onPreviewKeyEvent { event ->
+                if (handleTab(event)) return@onPreviewKeyEvent true
                 if (event.type == KeyEventType.KeyDown &&
                     ((event.key == Key.V && event.isCtrlPressed) || (event.key == Key.Insert && event.isShiftPressed))) {
                     submitPaste()
@@ -786,7 +846,19 @@ internal fun OutlinerEditor(
             color = MaterialTheme.colorScheme.onSurface,
             fontFamily = if (code) FontFamily.Monospace else outlinerBodyStyle.fontFamily,
         ),
-        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+        cursorBrush = SolidColor(Color.Transparent),
+        interactionSource = cursorInteraction,
+        scrollState = cursorScroll,
+        onTextLayout = { getResult -> cursorLayout = getResult() },
+        decorator = { innerField ->
+            EditorCursorDecoration(fieldState, cursorAppearance, { cursorLayout }, cursorInteraction, cursorScroll,
+                focusEnabled, MaterialTheme.colorScheme.onSurface,
+                visualOffset = {
+                    val source = retainedReturn
+                    if (source != null && !hideHandoffPrefix.value) source.caret
+                    else (fieldState.selection.start - if (hideHandoffPrefix.value) nativeValue.prefix.length else 0)
+                }, content = innerField)
+        },
         keyboardOptions = KeyboardOptions(
             capitalization = if (code) KeyboardCapitalization.None else KeyboardCapitalization.Sentences,
             autoCorrectEnabled = if (code) false else null,

@@ -96,7 +96,8 @@ let with_session ?show_journal_tasks ?all_tasks_request ?show_notifications db f
       let runtime = Runtime.create_base path 42 conn Runtime.default_options in
       host.database.graph.current := Some {
         Mobile_graph.conn; state = Sync_session.create_state graph_id "bench" 42;
-        checkpoint_path; graph_id; e2ee = false; read_runtime = runtime };
+        checkpoint_path; graph_id; e2ee = false; read_runtime = runtime;
+        markdown_mirror = Markdown_mirror.create (Filename.dirname path) };
       let journal_tasks = Journal_task_dates.create_cache () in
       let options =
         Mobile_session.host_options ~journal_tasks ?show_journal_tasks host.database host.keyring None in

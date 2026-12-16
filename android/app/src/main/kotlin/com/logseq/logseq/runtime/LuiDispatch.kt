@@ -1,6 +1,7 @@
 package com.logseq.logseq.runtime
 
 import dev.lui.LuiEvent
+import org.json.JSONObject
 
 internal object NativeEditorInput {
     private var owner: Any? = null
@@ -44,8 +45,16 @@ internal fun dispatchLuiEvent(event: LuiEvent, native: LogseqNativeBridge) {
             event.node,
             event.identifier,
             event.name,
-            extensionText(event.values),
-            if (event.identifier == "outliner-block-row" && event.name == "edit" &&
+            if (event.identifier == "outliner-editor" && event.name == "toolbar-action") {
+                // The native ABI has one string and one integer slot. Preserve the
+                // typed event fields together until the core bridge unpacks them.
+                JSONObject().put("action", event.values["action"]).put("title", event.values["title"])
+                    .put("caret-utf16-offset", event.values["caret-utf16-offset"])
+                    .put("composing", event.values["composing"]).toString()
+            } else extensionText(event.values),
+            if (event.identifier == "outliner-blank-space" && event.name == "edit") {
+                when (event.values["edge"]) { "first" -> 0L; "last" -> 1L; else -> -1L }
+            } else if (event.identifier == "outliner-block-row" && event.name == "edit" &&
                 !event.values.containsKey("caret-utf16-offset")
             ) -1L else extensionValue(event.values),
         )

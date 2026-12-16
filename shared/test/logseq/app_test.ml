@@ -1294,8 +1294,9 @@ let returning_from_profile_preserves_the_sync_server_draft () =
   let edited = Model.update opened (Model.ChangeBaseURL "https://other.example.com") in
   let profile = Model.update edited Model.OpenAccountProfile in
   check (not profile.settings_open);
-  let resumed = Model.update profile Model.ResumeSettings in
+  let resumed = Model.update {profile with runtime_log_open = true} Model.ResumeSettings in
   check resumed.settings_open;
+  check (not resumed.runtime_log_open);
   check_eq "https://other.example.com" resumed.base_url_draft
 
 let settings_render_the_main_branch_navigation_contract () =
@@ -1532,6 +1533,7 @@ let kotlin_runtime_log_actions_fit_phone_width () =
 let kotlin_settings_use_full_width_material_controls () =
   let application = App.create (kotlin_backend ()) in
   start application;
+  send application (Model.ApplyViewportWidth 800);
   send application
     (Model.ApplyCoreSnapshot
        {
@@ -2011,7 +2013,7 @@ let authentication_screen_uses_the_product_name_on_every_host () =
 let outliner_editor_extension_contract_is_pinned () =
   check_eq ~msg:"the native editor registry must match the LG wire schema"
     (Lui_extension.fingerprint (View.outliner_editor_schema ()))
-    "lui-extension-v1|15:outliner-editor|profiles:android/kotlin,ios/swiftui|standard-children:0|children:|properties:12:input-policy:string:required:none,13:focus-enabled:bool:required:none,18:caret-utf16-offset:int:required:none,18:selection-revision:int:required:none,5:title:string:required:none,8:block-id:string:required:none|events:11:text-change[18:caret-utf16-offset:int:required,5:title:string:required],12:caret-change[18:caret-utf16-offset:int:required],13:ime-dismissed[],13:paste-content[5:value:string:required],19:start-numbered-list[18:caret-utf16-offset:int:required,5:title:string:required],21:composing-text-change[18:caret-utf16-offset:int:required,5:title:string:required],5:paste[18:caret-utf16-offset:int:required,5:title:string:required],6:return[18:caret-utf16-offset:int:required,5:title:string:required],9:backspace[16:selection-length:int:required,5:title:string:required]"
+    "lui-extension-v1|15:outliner-editor|profiles:android/kotlin,ios/swiftui|standard-children:0|children:|properties:12:input-policy:string:required:none,13:focus-enabled:bool:required:none,17:completion-active:bool:required:none,18:caret-utf16-offset:int:required:none,18:selection-revision:int:required:none,5:title:string:required:none,8:block-id:string:required:none|events:11:text-change[18:caret-utf16-offset:int:required,5:title:string:required],12:caret-change[18:caret-utf16-offset:int:required],13:ime-dismissed[],13:paste-content[5:value:string:required],14:toolbar-action[18:caret-utf16-offset:int:required,5:title:string:required,6:action:string:required,9:composing:bool:required],19:start-numbered-list[18:caret-utf16-offset:int:required,5:title:string:required],21:composing-text-change[18:caret-utf16-offset:int:required,5:title:string:required],5:paste[18:caret-utf16-offset:int:required,5:title:string:required],6:return[18:caret-utf16-offset:int:required,5:title:string:required],9:backspace[16:selection-length:int:required,5:title:string:required]"
 
 let outliner_block_content_extension_contract_is_pinned () =
   check_eq ~msg:"the rich block renderer must match the LG wire schema"
@@ -6891,6 +6893,59 @@ let android_composing_event_preserves_title_and_caret () =
     check_eq (App.model app).Model.outliner_editing
       (Some {editing with editing_title = "/date"; caret_utf16_offset = 5}))
 
+let android_toolbar_event_crosses_the_native_abi_with_its_current_draft () =
+  List.iter (fun (encoded, action, composing) ->
+    let editing = {Model.editing_uuid = "keyboard-block"; editing_is_task = None;
+      editing_title = "Draft"; caret_utf16_offset = 5} in
+    let model = { (Model.initial ()) with outliner_editing = Some editing } in
+    let app = Lui_app.create_with_extensions (kotlin_backend ()) (View.extension_registry ()) model App.update
+      (fun _ source send ->
+        View_outliner.outliner_editor_view source
+          (Signal.map (fun _ -> editing.editing_uuid) source)
+          (Signal.map View_base.editing_title source)
+          (Signal.map View_base.editing_caret source) send) in
+    ignore (Native_bridge.start_application app);
+    Fun.protect ~finally:(fun () -> ignore (Native_bridge.dispose ())) (fun () ->
+      let editor = extension_node app "outliner-editor" in
+      check ~msg:"the ABI fixture mounts a registered editor" (editor <> -1);
+      (* Match Android's single text slot, with a different integer to ensure
+         the caret is decoded from the complete event payload. *)
+      ignore (Native_bridge.extension_event editor "outliner-editor" "toolbar-action" encoded 99);
+      check_eq ~msg:"the ABI preserves Unicode input and its actual UTF-16 caret"
+        (App.model app).outliner_editing
+        (Some {editing with editing_title = "Draft 中文 📝"; caret_utf16_offset = 8});
+      let input = if composing then Model.ComposeOutlinerTextEffect (1, "keyboard-block", "Draft 中文 📝", 8)
+        else Model.ChangeOutlinerTextEffect (1, "keyboard-block", "Draft 中文 📝", 8) in
+      check_eq ~msg:"the ABI preserves composition and dispatches input before the toolbar move"
+        (App.model app).pending_effects [input; Model.OutlinerToolbarEffect (2, action)]))
+    [ {|{"action":"indent","title":"Draft \u4e2d\u6587 📝","caret-utf16-offset":8,"composing":false}|}, "indent", false;
+      {|{"action":"outdent","title":"Draft \u4e2d\u6587 📝","caret-utf16-offset":8,"composing":true}|}, "outdent", true ]
+
+let android_indentation_does_not_reprocess_unchanged_stored_syntax () =
+  List.iter (fun title ->
+    let editing = {Model.editing_uuid = "keyboard-block"; editing_is_task = None;
+      editing_title = title; caret_utf16_offset = String.length title} in
+    let model = { (Model.initial ()) with outliner_editing = Some editing } in
+    let app = Lui_app.create_with_extensions (kotlin_backend ()) (View.extension_registry ()) model App.update
+      (fun _ source send -> View_outliner.outliner_editor_view source
+        (Signal.map (fun _ -> editing.editing_uuid) source)
+        (Signal.map View_base.editing_title source) (Signal.map View_base.editing_caret source) send) in
+    ignore (Native_bridge.start_application app);
+    Fun.protect ~finally:(fun () -> ignore (Native_bridge.dispose ())) (fun () ->
+      let editor = extension_node app "outliner-editor" in
+      List.iter (fun action ->
+        let encoded = Yojson.Basic.to_string (`Assoc ["action", `String action; "title", `String title;
+          "caret-utf16-offset", `Int editing.caret_utf16_offset; "composing", `Bool false]) in
+        ignore (Native_bridge.extension_event editor "outliner-editor" "toolbar-action" encoded 0))
+        ["indent"; "outdent"];
+      check_eq ~msg:"saved tag/quote text stays unchanged across Tab and Shift-Tab"
+        (App.model app).outliner_editing (Some editing);
+      check_eq ~msg:"structural moves do not open completion for existing syntax"
+        (App.model app).outliner_autocomplete None;
+      check_eq ~msg:"unchanged syntax reaches the core only as structural actions"
+        (App.model app).pending_effects [Model.OutlinerToolbarEffect (1, "indent"); Model.OutlinerToolbarEffect (2, "outdent")]))
+    ["#tag"; ">"]
+
 let retained_panes_mount_only_the_visible_editor () =
   List.iter (fun backend ->
     let application = App.create backend in
@@ -8298,6 +8353,39 @@ let journal_titles_follow_the_graph_format () =
     check_eq (View_base.active_node_title (App.model app)) "Mon, 23-11-2026")
     [ios_backend; kotlin_backend]
 
+let android_blank_space_uses_journal_edges_and_explicit_caret_offsets () =
+  let application = App.create (kotlin_backend ()) in
+  start application;
+  let first = journal_outline_row "first" "page" "First" "December 15th" 20261215 0 in
+  let last = journal_outline_row "last" "page" "Last 📝" "December 15th" 20261215 0 in
+  send application (Model.ApplyCoreSnapshot {
+    (empty_core_projection ()) with selected_graph_id = Some "test-graph";
+    outliner_rows = [first; last] });
+  flush application;
+  let surface = extension_node application "outliner-blank-space" in
+  check ~msg:"the journal has a native blank-space surface" (surface <> -1);
+  check_eq ~msg:"extensions receive no unsupported standard grow property"
+    (property (Lui_app.runtime application) surface Lui_protocol.GrowValue) None;
+  let edges = match extension_property application surface "edges" with
+    | Some (Lui_protocol.StringValue value) -> Yojson.Basic.from_string value
+    | _ -> `Null in
+  check_eq ~msg:"journal mode supplies the actual first and last block IDs" edges
+    (`List [`Assoc ["first", `String "first"; "last", `String "last"]]);
+  List.iter (fun (edge, uuid, caret) ->
+    let values = Lui_protocol.String_map.singleton "uuid" (Lui_protocol.StringValue uuid)
+      |> Lui_protocol.String_map.add "edge" (Lui_protocol.StringValue edge) in
+    dispatch application (Lui_protocol.ExtensionEvent (surface, "outliner-blank-space", "edit", values));
+    flush application;
+    check ~msg:("blank-space " ^ edge ^ " reaches the editor with its UTF-16 offset")
+      (List.exists (function
+        | Model.EditorOutlinerEventEffect (_, payload) ->
+          let open Yojson.Basic.Util in
+          let value = Yojson.Basic.from_string payload in
+          member "type" value = `String "tapBlock" && member "uuid" value = `String uuid
+          && member "caretUTF16Offset" value = `Int caret
+        | _ -> false) (App.model application).pending_effects)
+  ) ["first", "first", 0; "last", "last", 7]
+
 let journal_home_keeps_first_day_viewport_and_later_block_items_flat () =
   let application = App.create (ios_backend ()) in
   let day_a =
@@ -9050,6 +9138,59 @@ let saving_nested_block_preserves_native_row_indentation () =
   apply (R.outliner_event session {|{"type":"toolbar","action":"outdent"}|});
   check_eq ~msg:"structural edits still update indentation"
     (Yojson.Basic.Util.member "depth" (rendered_payload ())) (`Int 0)
+
+let native_editor_indentation_publishes_the_current_draft_before_moving () =
+  List.iter (fun (action, composing) ->
+    let application = App.create (kotlin_backend ()) in
+    Fun.protect ~finally:(fun () -> ignore (Lui_app.dispose application)) (fun () ->
+      start application;
+      let row = outline_row "block-a" "Draft" in
+      let editing = Some {Model.editing_uuid = "block-a"; editing_is_task = None;
+        editing_title = "Draft"; caret_utf16_offset = 5} in
+      send application (apply_core_snapshot None (empty_sidebar_projection ()) [] false "" [] []
+        editing None [] [] [row] false []);
+      flush application;
+      let editor = extension_node application "outliner-editor" in
+      check_eq ~msg:"ordinary editing does not reserve Tab for completion"
+        (extension_property application editor "completion-active")
+        (Some (Lui_protocol.BoolValue false));
+      let emit action = dispatch application (Lui_protocol.ExtensionEvent
+        (editor, "outliner-editor", "toolbar-action", Lui_protocol.String_map.empty
+          |> Lui_protocol.String_map.add "action" (Lui_protocol.StringValue action)
+          |> Lui_protocol.String_map.add "title" (Lui_protocol.StringValue "Draft 中文")
+          |> Lui_protocol.String_map.add "caret-utf16-offset" (Lui_protocol.IntValue 8)
+          |> Lui_protocol.String_map.add "composing" (Lui_protocol.BoolValue composing))) in
+      emit "delete";
+      flush application;
+      check_eq ~msg:"the keyboard contract only permits indentation actions"
+        (App.model application).pending_effects [];
+      emit action;
+      flush application;
+      let change = if composing then Model.ComposeOutlinerTextEffect (1, "block-a", "Draft 中文", 8)
+        else Model.ChangeOutlinerTextEffect (1, "block-a", "Draft 中文", 8) in
+      check_eq ~msg:"the current draft reaches the core before the structural action"
+        (App.model application).pending_effects [change; Model.OutlinerToolbarEffect (2, action)]))
+    ["indent", false; "outdent", true]
+
+let native_editor_reserves_tab_while_completion_is_open () =
+  let application = App.create (kotlin_backend ()) in
+  Fun.protect ~finally:(fun () -> ignore (Lui_app.dispose application)) (fun () ->
+    start application;
+    let row = outline_row "block-a" "/date" in
+    let editing = Some {Model.editing_uuid = "block-a"; editing_is_task = None;
+      editing_title = "/date"; caret_utf16_offset = 5} in
+    let show autocomplete =
+      send application (apply_core_snapshot None (empty_sidebar_projection ()) [] false "" [] []
+        editing autocomplete [] [] [row] false []);
+      flush application in
+    let completion = Some {Model.autocomplete_kind = Model.CommandAutocomplete; autocomplete_query = "date"} in
+    show completion;
+    let editor = extension_node application "outliner-editor" in
+    check_eq ~msg:"the native field sees completion before handling Tab"
+      (extension_property application editor "completion-active") (Some (Lui_protocol.BoolValue true));
+    show None;
+    check_eq ~msg:"closing completion restores the structural Tab action"
+      (extension_property application editor "completion-active") (Some (Lui_protocol.BoolValue false)))
 
 let core_snapshot_renders_keyed_outliner_rows () =
   let application = App.create (ios_backend ()) in
@@ -12073,6 +12214,8 @@ let cases =
     case "authentication-screen-renders-from-lg-state" authentication_screen_renders_from_lg_state;
     case "authentication-screen-uses-the-product-name-on-every-host" authentication_screen_uses_the_product_name_on_every_host;
     case "outliner-editor-extension-contract-is-pinned" outliner_editor_extension_contract_is_pinned;
+    case "native-editor-indentation-publishes-current-draft-before-moving" native_editor_indentation_publishes_the_current_draft_before_moving;
+    case "native-editor-reserves-tab-while-completion-is-open" native_editor_reserves_tab_while_completion_is_open;
     case "outliner-block-content-extension-contract-is-pinned" outliner_block_content_extension_contract_is_pinned;
     case "native-navigation-stack-extension-contract-is-pinned" native_navigation_stack_extension_contract_is_pinned;
     case "native-search-presentation-extension-contract-is-pinned" native_search_presentation_extension_contract_is_pinned;
@@ -12180,6 +12323,8 @@ let cases =
     case "kotlin-selected-pages-retain-the-hidden-journal-pane" kotlin_selected_pages_retain_the_hidden_journal_pane;
     case "editor-pickers-own-focus-without-unmounting-the-block" editor_pickers_own_focus_without_unmounting_the_block;
     case "android composing event preserves title and caret" android_composing_event_preserves_title_and_caret;
+    case "android toolbar event crosses native ABI with current draft" android_toolbar_event_crosses_the_native_abi_with_its_current_draft;
+    case "android indentation does not reprocess unchanged stored syntax" android_indentation_does_not_reprocess_unchanged_stored_syntax;
     case "retained-panes-mount-only-the-visible-editor" retained_panes_mount_only_the_visible_editor;
     case "kotlin-selected-page-navigation-renders-the-opened-node" kotlin_selected_page_navigation_renders_the_opened_node;
     case "native-navigation-retains-the-journal-and-every-node-route" native_navigation_retains_the_journal_and_every_node_route;
@@ -12212,6 +12357,7 @@ let cases =
     case "journal-section-markers-preserve-boundaries-and-stable-pages" journal_section_markers_preserve_boundaries_and_stable_pages;
     case "journal-section-markers-recompute-after-row-splices" journal_section_markers_recompute_after_row_splices;
     case "journal-home-keeps-first-day-viewport-and-later-block-items-flat" journal_home_keeps_first_day_viewport_and_later_block_items_flat;
+    case "android-blank-space-journal-edges-and-caret-offsets" android_blank_space_uses_journal_edges_and_explicit_caret_offsets;
     case "journal-rows-stay-flat-while-retaining-the-first-viewport" journal_rows_stay_flat_while_retaining_the_first_viewport;
     case "selected-pages-do-not-render-journal-home-headings" selected_pages_do_not_render_journal_home_headings;
     case "search-navigation-is-isolated-and-cleared-with-the-presentation" search_navigation_is_isolated_and_cleared_with_the_presentation;

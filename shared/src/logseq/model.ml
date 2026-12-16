@@ -420,6 +420,7 @@ type logseq_effect =
   | DeleteLocalGraphEffect of int * string
   | SaveSettingsEffect of int * settings_projection
   | ExportGraphDatabaseEffect of int
+  | PresentGraphFilesEffect of int
   | OpenExternalURLEffect of int * string
   | RefreshRuntimeLogEffect of int * string * bool * bool
   | ShareRuntimeLogEffect of int
@@ -769,6 +770,7 @@ type logseq_action =
   | ChangeBaseURL of string
   | ApplySettings
   | ExportGraphDatabase
+  | PresentGraphFiles
   | SetTaskNotificationsBlocked of bool
   | SetBackgroundRefresh of background_refresh
   | OpenExternalURL of string
@@ -1124,6 +1126,7 @@ let effect_id eff =
   | DeleteLocalGraphEffect (id, _) -> id
   | SaveSettingsEffect (id, _) -> id
   | ExportGraphDatabaseEffect id -> id
+  | PresentGraphFilesEffect id -> id
   | OpenExternalURLEffect (id, _) -> id
   | RefreshRuntimeLogEffect (id, _, _, _) -> id
   | ShareRuntimeLogEffect id -> id
@@ -3343,6 +3346,7 @@ let rec update (current : logseq_model) action =
     (match graph_by_id current.graphs graph_id with
      | Some graph ->
        if graph.is_ready then begin
+         let current = update current CloseSearch in
          let updated =
            {
              (cancel_outliner_editing (update (return_to_app_root current) DismissComposer)) with
@@ -3363,6 +3367,7 @@ let rec update (current : logseq_model) action =
        else current
      | None -> current)
   | SelectSidebarPage uuid ->
+    let current = update current CloseSearch in
     let reusable = current.selected_page_ready && current.node_routes = []
       && current.app_navigation_path = [] && not current.search_open
       && current.outliner_editing = None && current.outliner_selected_block_ids = []
@@ -3509,6 +3514,7 @@ let rec update (current : logseq_model) action =
        else next in
        update next (RequestAppNode target))
   | ShowJournals | ShowTasks | ShowNotifications ->
+    let current = if current.sidebar_open then update current CloseSearch else current in
     let destination = match action with ShowTasks -> TasksDestination
       | ShowNotifications -> NotificationsDestination | _ -> JournalsDestination in
     let updated =
@@ -3539,6 +3545,7 @@ let rec update (current : logseq_model) action =
   | SelectTasks ->
     { (cancel_outliner_editing current) with tasks_selection_mode = true }
   | ShowFlashcards ->
+    let current = if current.sidebar_open then update current CloseSearch else current in
     let updated =
       {
         (cancel_outliner_editing (return_to_app_root current)) with
@@ -3556,6 +3563,7 @@ let rec update (current : logseq_model) action =
     if loading then cleared
     else enqueue_effect cleared (LoadFlashcardsEffect cleared.next_effect_id)
   | ShowGraphs ->
+    let current = if current.sidebar_open then update current CloseSearch else current in
     {
       (cancel_outliner_editing (return_to_app_root current)) with
       sidebar_open = sidebar_after_navigation current;
@@ -3779,7 +3787,7 @@ let rec update (current : logseq_model) action =
       runtime_log_open = false;
       base_url_draft = current.base_url;
     }
-  | ResumeSettings -> {current with settings_open = true}
+  | ResumeSettings -> {current with settings_open = true; runtime_log_open = false}
   | DismissSettings ->
     {
       current with
@@ -3863,6 +3871,9 @@ let rec update (current : logseq_model) action =
   | ExportGraphDatabase ->
     let id = current.next_effect_id in
     enqueue_effect current (ExportGraphDatabaseEffect id)
+  | PresentGraphFiles ->
+    let id = current.next_effect_id in
+    enqueue_effect current (PresentGraphFilesEffect id)
   | SetTaskNotificationsBlocked blocked -> {current with task_notifications_blocked = blocked}
   | SetBackgroundRefresh status -> {current with background_refresh = status}
   | OpenExternalURL url ->

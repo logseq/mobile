@@ -11,6 +11,8 @@ import android.os.Build
 import android.provider.MediaStore
 import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
+import androidx.core.content.edit
+import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.logseq.logseq.AndroidGraphSnapshotDownloader
@@ -71,33 +73,33 @@ class AndroidPlatformServices(private val context: Context) {
     }
 
     fun persistComposerDraft(draft: String) {
-        preferences.edit().putString("logseq.composerDraft", draft).apply()
+        preferences.edit { putString("logseq.composerDraft", draft) }
     }
 
     fun saveSettings(encoded: String) {
         val settings = JSONObject(encoded)
-        preferences.edit()
-            .putString("logseq.appearance", settings.optString("appearance", "system"))
-            .putString("logseq.darkTheme", normalizedDarkTheme(settings.optString(
+        preferences.edit {
+            putString("logseq.appearance", settings.optString("appearance", "system"))
+            putString("logseq.darkTheme", normalizedDarkTheme(settings.optString(
                 "darkTheme", preferences.getString("logseq.darkTheme", DEFAULT_DARK_THEME),
             )))
-            .putString("logseq.language", settings.optString("language", "system"))
-            .putBoolean("logseq.editor.spellCheck", settings.optBoolean("spellCheck", true))
-            .putBoolean("logseq.automaticTaskReminders", settings.optBoolean("automaticTaskReminders", false))
-            .putBoolean(
+            putString("logseq.language", settings.optString("language", "system"))
+            putBoolean("logseq.editor.spellCheck", settings.optBoolean("spellCheck", true))
+            putBoolean("logseq.automaticTaskReminders", settings.optBoolean("automaticTaskReminders", false))
+            putBoolean(
                 "logseq.editor.autoCorrection",
                 settings.optBoolean("autoCorrection", true),
             )
-            .putString(
+            putString(
                 "logseq.mobile.sidebarTabs",
                 settings.optJSONArray("sidebarTabs")?.toStringList()?.joinToString(",")
                     ?: "journals,flashcards,graphs",
             )
-            .putString(
+            putString(
                 "logseq.baseURL",
                 normalizedBaseUrl(settings.optString("baseURL", DEFAULT_BASE_URL)),
             )
-            .apply()
+        }
         applyAndroidApplicationAppearance(context, settings.optString("appearance", "system"))
     }
 
@@ -106,7 +108,7 @@ class AndroidPlatformServices(private val context: Context) {
             return start(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName))
         }
-        val parsed = Uri.parse(url)
+        val parsed = url.toUri()
         if (parsed.scheme !in setOf("http", "https") || parsed.host.isNullOrBlank()) return false
         return start(Intent(Intent.ACTION_VIEW, parsed))
     }
@@ -310,7 +312,7 @@ class AndroidPlatformServices(private val context: Context) {
     }
 
     fun persistSelectedGraphId(graphId: String) {
-        preferences.edit().putString("logseq.selectedGraphId", graphId).apply()
+        preferences.edit { putString("logseq.selectedGraphId", graphId) }
     }
 
     // Asset paths the core emits are files-directory-relative; absolute

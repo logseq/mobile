@@ -149,8 +149,14 @@ let outliner_editor_schema () =
       Lui_extension.property "selection-revision" IntScalar true None;
       Lui_extension.property "input-policy" StringScalar true None;
       Lui_extension.property "focus-enabled" BoolScalar true None;
+      Lui_extension.property "completion-active" BoolScalar true None;
     ]
     [
+      Lui_extension.event "toolbar-action"
+        [Lui_extension.event_field "action" StringScalar true;
+         Lui_extension.event_field "title" StringScalar true;
+         Lui_extension.event_field "caret-utf16-offset" IntScalar true;
+         Lui_extension.event_field "composing" BoolScalar true];
       Lui_extension.event "text-change"
         [
           Lui_extension.event_field "title" StringScalar true;
@@ -415,6 +421,23 @@ let task_date_sheet_schema () =
     [event "clear" []; event "choose" [event_field "value" StringScalar true];
       event "submit" [event_field "value" StringScalar true]; event "dismiss" []]
 
+let native_settings_host_schema () =
+  let open Lui_protocol in
+  let open Lui_extension in
+  component "native-settings-host"
+    [profile AndroidOS KotlinHost]
+    true []
+    [
+      property "title" StringScalar true None;
+      property "layout-tag" StringScalar true None;
+      property "body-tag" StringScalar false None;
+      property "primary-id" IntScalar true None;
+      property "secondary-id" IntScalar false None;
+      property "actions-id" IntScalar true None;
+      property "scroll-body" BoolScalar true None;
+    ]
+    [event "dismiss" []]
+
 let pdf_workspace_schema () =
   let open Lui_protocol in
   let open Lui_extension in
@@ -436,6 +459,7 @@ let extension_registry () =
   Lui_extension.register_tweak registry
     (Lui_extension.tweak "settings-material-surface"
        [Lui_protocol.profile Lui_protocol.AndroidOS Lui_protocol.KotlinHost] []);
+  Lui_extension.register_component registry (native_settings_host_schema ());
   Lui_extension.register_component registry
     (Lui_extension.component "native-auth-input"
        [Lui_protocol.profile Lui_protocol.IOS Lui_protocol.SwiftUIHost;
@@ -488,6 +512,16 @@ let extension_registry () =
   Lui_extension.register_component registry (task_filter_strip_schema ());
   Lui_extension.register_component registry (task_filter_label_schema ());
   Lui_extension.register_component registry (outliner_bottom_spacer_schema ());
+  Lui_extension.register_component registry (let open Lui_protocol in let open Lui_extension in
+    component "outliner-blank-space" [profile AndroidOS KotlinHost] true []
+      [property "edges" StringScalar true None]
+      [event "edit" [event_field "edge" StringScalar true; event_field "uuid" StringScalar true]]);
+  Lui_extension.register_component registry (let open Lui_protocol in let open Lui_extension in
+    component "outliner-blank-marker" [profile AndroidOS KotlinHost] true []
+      [property "kind" StringScalar true None] []);
+  Lui_extension.register_component registry (let open Lui_protocol in let open Lui_extension in
+    component "outliner-blank-row" [profile AndroidOS KotlinHost] true []
+      [property "block-id" StringScalar true None] []);
   Lui_extension.register_component registry (journal_task_chevron_schema ());
   Lui_extension.register_component registry (outliner_continuation_schema ());
   Lui_extension.register_component registry (outliner_editor_schema ());

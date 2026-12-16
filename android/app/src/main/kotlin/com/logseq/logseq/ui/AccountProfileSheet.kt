@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.scale
 import com.logseq.logseq.AccountProfile
 import com.logseq.logseq.R
 import com.logseq.logseq.ProfileAvatarCache
@@ -153,7 +154,7 @@ private fun compressPhoto(resolver: ContentResolver, uri: Uri): ByteArray {
 internal fun compressProfilePhoto(photo: Bitmap): ByteArray {
     val longest = maxOf(photo.width, photo.height)
     for (size in listOf(512, 448, 384)) {
-        val resized = if (size >= longest) photo else Bitmap.createScaledBitmap(photo,
+        val resized = if (size >= longest) photo else photo.scale(
             maxOf(1, photo.width * size / longest), maxOf(1, photo.height * size / longest), true)
         for (quality in listOf(90, 82, 74)) {
             val bytes = ByteArrayOutputStream()

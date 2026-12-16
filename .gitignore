@@ -1,5 +1,8 @@
 ## User settings
 
+# Local working notes and verification artifacts
+/.local-work/
+
 # vi
 .*.swp
 .*.swo

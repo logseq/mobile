@@ -159,7 +159,7 @@ let handle_native_search_event input_event send =
   | _ -> true
 
 
-let handle_outliner_editor_event input_event block_id_source send =
+let handle_outliner_editor_event input_event block_id_source model_source send =
   match input_event with
   | ExtensionEvent (_node, _identifier, name, values) ->
     let uuid = Signal.sample block_id_source in
@@ -174,6 +174,21 @@ let handle_outliner_editor_event input_event block_id_source send =
       let caret = extension_int values "caret-utf16-offset" in
       send (if name = "composing-text-change" then Model.ComposeOutlinerText (uuid, title, caret)
             else Model.ChangeOutlinerText (uuid, title, caret))
+    else if name = "toolbar-action" then
+      let action = extension_string values "action" in
+      if action = "indent" || action = "outdent" then (
+        let title = extension_string values "title" in
+        let caret = extension_int values "caret-utf16-offset" in
+        let composing = String_map.find_opt "composing" values = Some (BoolValue true) in
+        (match (Signal.sample model_source).Model.outliner_editing with
+         | Some editing when editing.editing_uuid = uuid && editing.editing_title = title ->
+           if editing.caret_utf16_offset <> caret then
+             ignore (send (Model.MoveOutlinerCaret (uuid, caret)))
+         | _ ->
+           ignore (send (if composing then Model.ComposeOutlinerText (uuid, title, caret)
+                         else Model.ChangeOutlinerText (uuid, title, caret))));
+        send (Model.PerformOutlinerToolbarAction action))
+      else true
     else if name = "return" then
       send
         (Model.ReturnOutlinerEditor

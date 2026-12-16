@@ -467,6 +467,7 @@ let root_outliner_view ?scroll_to_top (context : Lui_ui.ui_context) model_source
           [Option.value ~default:"local" current.selected_graph_id]) model_source)
         ~key:Fun.id ~cmp:String.compare
         ~mount:(fun _ -> View_outliner.with_result_page ~root:true context model_source send
+        (View_outliner.with_outliner_blank_space model_source send
         (View_outliner.with_outliner_scroll_retention
         (View_base.with_selected_signal visible_source
         (View_base.with_string_prop_signal StyleClass list_style
@@ -499,6 +500,7 @@ let root_outliner_view ?scroll_to_top (context : Lui_ui.ui_context) model_source
                    (Signal.map (fun (model : Model.logseq_model) -> View_property.has_properties model.properties_json) model_source);
                ]);
           View_outliner.node_properties ~root:true context model_source send;
+          View_outliner.outliner_blank_start ();
           View_outliner.outliner_entries ~prefetch_history ?reset_key:scroll_to_top context model_source
             ~source:
               (Signal.map View_rows.retained_outliner_rows
@@ -522,7 +524,7 @@ let root_outliner_view ?scroll_to_top (context : Lui_ui.ui_context) model_source
             ];
           View_outliner.page_loading_view model_source;
           View_outliner.outliner_bottom_spacer model_source;
-          ])))));
+          ]))))));
     ])
 
 let retained_journal_pane (context : Lui_ui.ui_context) model_source send

@@ -38,7 +38,7 @@ val handle_native_search_event :
   Lui_protocol.event -> (Model.logseq_action -> bool) -> bool
 val handle_outliner_editor_event :
   Lui_protocol.event ->
-  string Signal.signal -> (Model.logseq_action -> bool) -> bool
+  string Signal.signal -> Model.logseq_model Signal.signal -> (Model.logseq_action -> bool) -> bool
 val optional_string : string option -> string
 val outliner_row_youtube_target : Model.outline_row -> string
 val outliner_row_asset_type : Model.outline_row -> string

@@ -2787,6 +2787,34 @@ let rec dispatch session action payload =
              "Unlock the encrypted graph first"
        else snapshot_visible session
      | None -> snapshot_visible session)
+  | "flushMarkdownMirror" -> object_action (fun _ fields ->
+    let force = List.assoc_opt "force" fields = Some (`Bool true) in
+    match (host session).graph_flush_markdown_mirror with
+    | None -> Rpc.failure "unsupported" "Markdown history requires a local graph host"
+    | Some flush ->
+      let asset_path uuid = match Model.read_block (state session).model uuid with
+        | Some block ->
+          let cached = Option.map (asset_cache_relative_path uuid) block.asset_type in
+          let candidates = List.filter_map Fun.id [block.local_path; cached] in
+          List.find_map (fun path -> let path = (host session).locate_asset_path path in if Sys.file_exists path then Some path else None) candidates
+        | None -> None in
+      let mirror_root = match List.assoc_opt "mirrorRoot" fields with Some (`String path) when path <> "" -> Some path | _ -> None in
+      (match flush ~force ~mirror_root ~asset_path with
+       | Error message -> Rpc.failure "markdown_mirror_failed" message
+       | Ok (graph_id,(report:Markdown_mirror.report)) -> Rpc.success (`Assoc [
+          "graphId",`String graph_id; "path",`String report.path;
+          "hasChanges",`Bool report.has_changes;
+          "changed",`List (if List.assoc_opt "includeInventory" fields=Some (`Bool false) then [] else List.map (fun s -> `String s) report.changed);
+          "files",`List (if List.assoc_opt "includeInventory" fields=Some (`Bool false) then [] else List.map (fun s -> `String s) report.files);
+          "errors",`List (List.map (fun s -> `String s) report.errors);
+          "revision",`Int report.revision; "pending",`Bool report.pending])))
+  | "acknowledgeMarkdownMirror" -> object_action (fun _ fields ->
+    match (host session).graph_acknowledge_markdown_mirror,
+      List.assoc_opt "graphId" fields, List.assoc_opt "revision" fields with
+    | Some acknowledge, Some (`String graph_id), Some (`Int revision) ->
+      (match acknowledge ~graph_id ~revision with Ok () -> Rpc.success (`Assoc [])
+       | Error message -> Rpc.failure "markdown_mirror_failed" message)
+    | _ -> Rpc.failure "invalid_params" "History acknowledgement requires graphId and revision")
   | "prepareGraphCatalog" ->
     (match s.config with
      | None -> graph_catalog_snapshot session

@@ -25,6 +25,8 @@ import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.runtime.CompositionLocalProvider
+import com.logseq.logseq.LocalEditorAppearance
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -97,6 +99,7 @@ internal fun LogseqApp(runtime: LogseqRuntime) {
             applyAndroidSystemBarAppearance(window, dark, colorScheme.background.toArgb())
         }
     }
+    CompositionLocalProvider(LocalEditorAppearance provides runtime.editorAppearance.value) {
     MaterialExpressiveTheme(
         colorScheme = colorScheme,
         typography = LogseqTheme.typography,
@@ -137,6 +140,7 @@ internal fun LogseqApp(runtime: LogseqRuntime) {
                     AndroidRuntimeLogs.errors.collect { LogseqDialogs.notifyError(it) }
                 }
             }
+            if (runtime.graphFilesOpen) GraphFilesDialog(runtime)
             if (runtime.accountProfileOpen) AccountProfileSheet(
                 readProfile = runtime.authentication::readProfile,
                 updateProfile = { name, photo ->
@@ -156,7 +160,7 @@ internal fun LogseqApp(runtime: LogseqRuntime) {
                         CircularProgressIndicator(Modifier.testTag("spinner.graph-loading"))
                     }
                 } else if (rootId != null) {
-                    Box(host.padding(padding).consumeWindowInsets(padding).logseqContentHostInsets()) {
+                    Box(host.padding(padding).consumeWindowInsets(padding).logseqContentHostInsets().editorSizeShortcuts(runtime)) {
                         runtime.backend.Content(rootId)
                         DeleteConfirmationDialog()
                     }
@@ -171,12 +175,14 @@ internal fun LogseqApp(runtime: LogseqRuntime) {
                     confirmButton = { TextButton(onClick = LogseqDialogs::clearError) { Text("OK") } },
                 )
             }
+            if (runtime.editorAppearanceOpen) EditorAppearanceDialog(runtime)
             AudioRecordingDialog(runtime.audioRecorder)
             JournalCalendarDialog()
             ImageGalleryHost()
             GraphProgressDialog(runtime.graphProgress)
         }
     }
+}
 }
 
 @Composable

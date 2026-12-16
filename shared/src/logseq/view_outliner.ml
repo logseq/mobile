@@ -251,6 +251,9 @@ let outliner_editor_view model_source block_id_source title_source caret_source 
        (current.task_date_editor = None && match current.outliner_autocomplete with
         | Some {autocomplete_kind = Model.PickerAutocomplete _; _} -> false
         | _ -> true)) model_source))));
+   Lui_ui.extension_property_signal context node "completion-active"
+     (own (Signal.cutoff (=) (own (Signal.map (fun (current : Model.logseq_model) ->
+       BoolValue (current.outliner_autocomplete <> None)) model_source))));
    Lui_ui.extension_property_signal context node "selection-revision"
      (own (Signal.cutoff (=) (own (Signal.map (fun (current : Model.logseq_model) ->
        IntValue current.outliner_selection_revision) model_source))));
@@ -263,7 +266,7 @@ let outliner_editor_view model_source block_id_source title_source caret_source 
    Lui_ui.on_event context node (fun input_event ->
        ignore
          (View_base.handle_outliner_editor_event input_event
-            block_id_source send));
+            block_id_source model_source send));
    node
 
 let row_metadata (row : Model.outline_row) =
@@ -1165,14 +1168,34 @@ let render_result_block context model_source row_source send =
     let scope = Some ("result." ^ string_of_int (Option.value ~default:0 parent) ^ "." ^ uuid) in
     mount mount_context ?parent (render_result_block_in_scope context model_source scope row_source send))
 
+let outliner_blank_marker kind content : t = custom (fun context parent ->
+  if Lui_ui.host context <> KotlinHost then mount context ?parent content else
+  let node = Lui_ui.extension context "outliner-blank-marker" in
+  attach context parent node;
+  Lui_ui.extension_property context node "kind" (StringValue kind);
+  ignore (mount context ~parent:node content);
+  node)
+
+let outliner_blank_start () = outliner_blank_marker "start" (box [])
+
+let outliner_blank_row row_source content : t = custom (fun context parent ->
+  if Lui_ui.host context <> KotlinHost then mount context ?parent content else
+  let node = Lui_ui.extension context "outliner-blank-row" in
+  attach context parent node;
+  Lui_ui.extension_property_signal context node "block-id"
+    (Signal.map View_base.outliner_row_id_wire_value row_source);
+  ignore (mount context ~parent:node content);
+  node)
+
 let node_properties ?(root = false) context model_source send =
-  View_property.view ~render_block:(render_result_block_in_scope context model_source None) model_source
-    (Signal.map (fun (model : Model.logseq_model) -> if root then model.properties_json else match View_base.active_node_projection model with
-      | Some route -> route.node_properties_json | None -> model.properties_json) model_source) send
+  outliner_blank_marker "protected"
+    (View_property.view ~render_block:(render_result_block_in_scope context model_source None) model_source
+      (Signal.map (fun (model : Model.logseq_model) -> if root then model.properties_json else match View_base.active_node_projection model with
+        | Some route -> route.node_properties_json | None -> model.properties_json) model_source) send)
 
 let page_title_spacer ?(has_properties = false) () =
   box ~height:(if has_properties then 24 else 20)
-    ~accessibility_identifier:"spacer.page-title" []
+    ~accessibility_identifier:"spacer.page-title" [outliner_blank_start ()]
 
 let outliner_entry_inset = 8
 let android_bullet_center_inset = 12
@@ -1349,7 +1372,7 @@ let outliner_entry' ?payload_model_source ?marker_model_source ?active_route_sou
               if_
                 ~test:divider_visible
                 (with_ios_trailing_padding inset (column ~gap:0
-                   [ box ~height:26 [];
+                   [ outliner_blank_marker "stop" (box []); box ~height:26 [];
                      separator ~accessibility_identifier:"journal.divider" [] ]));
               if_
                 ~test:heading_visible
@@ -1374,10 +1397,12 @@ let outliner_entry' ?payload_model_source ?marker_model_source ?active_route_sou
                                  View_base.node_icon current (View_base.outliner_journal_page_id current row))
                                  model_source row_source))));
                              page_heading_text ~tracks_scroll_title:false title];
-                             page_title_spacer ();
+                             (if Lui_ui.host context = KotlinHost then box [] else page_title_spacer ());
                            ];
                        ])));
-            ] @ row_children)))
+            ] @ (if Lui_ui.host context = KotlinHost then
+              [column ~gap:0 [if_ ~test:heading_visible (page_title_spacer ());
+                outliner_blank_row row_source (column ~gap:0 row_children)]] else row_children))))
 
 let outliner_entry context model_source retained_row_source row_source send : t =
   outliner_entry' context model_source retained_row_source row_source send
@@ -2031,7 +2056,8 @@ let reference_entry context model_source entry_source send : t =
         in
         column ~gap:0 ~padding_horizontal:8
           ~accessibility_identifier:identifier
-          [ box ~height:26 []; related_section_heading (View_base.tr (Signal.sample model_source) title); box ~height:8 [] ]
+          [outliner_blank_marker "stop" (box []);
+           box ~height:26 []; related_section_heading (View_base.tr (Signal.sample model_source) title); box ~height:8 [] ]
       | View_rows.Empty_tag ->
         box ~padding_horizontal:16
           [ text ~foreground:"muted-foreground" ~value:(View_base.tr (Signal.sample model_source) "No tagged nodes") [] ]
@@ -2060,7 +2086,8 @@ let placeholder_block context model_source (value : View_rows.placeholder) show_
   let label = View_base.tr (Signal.sample model_source) "Add block" in
   let placeholder : t = custom @@ fun mount_context parent ->
     let node = mount mount_context ?parent (box
-      ?height:(if android then None else Some height) ~min_height:height
+      ?width:(if android then Some 48 else None)
+      ?height:(if android then Some 48 else Some height) ~min_height:height
       ~accessibility_identifier:("button.outliner.placeholder." ^ value.parent_uuid)
       [row ~cross:`center ~gap:0 ~padding_vertical:vertical_padding
         [box ?opacity:(if android then None else Some 0.35)
@@ -2079,7 +2106,8 @@ let placeholder_block context model_source (value : View_rows.placeholder) show_
   | Some (title, day, divider) ->
     let title = Signal.map (fun current -> View_base.journal_display_title current (Some day) title) model_source in
     column ~padding_horizontal:8 ~gap:0 [
-      (if divider then column ~gap:0 [box ~height:26 []; separator ~accessibility_identifier:"journal.divider" []; box ~height:26 []]
+      (if divider then column ~gap:0 [outliner_blank_marker "stop" (box []);
+         box ~height:26 []; separator ~accessibility_identifier:"journal.divider" []; box ~height:26 []]
        else box []);
       (custom @@ fun mount_context parent ->
         let node = mount mount_context ?parent (View_base.with_label_signal
@@ -2269,6 +2297,57 @@ let outliner_bottom_spacer model_source =
         | _ -> height) model_source in
       mount context ?parent (View_base.with_int_prop_signal HeightValue spacer_height (box []))
     | _ -> mount context ?parent (box ~height [])
+
+let blank_space_edges (current : Model.logseq_model) =
+  if not (View_base.current_content_active_ current || View_base.journal_home_visible_ current)
+     || View_base.current_content_is_tag_ current || View_base.current_content_is_property_ current
+     || current.outliner_selected_block_ids <> [] || current.search_open then [] else
+  let rec group acc (first : Model.outline_row) (last : Model.outline_row) = function
+    | [] -> List.rev ((first, last) :: acc)
+    | (row : Model.outline_row) :: rest when row.page_id = first.Model.page_id ->
+      group acc first row rest
+    | row :: rest -> group ((first, last) :: acc) row row rest in
+  match current.outliner_rows with [] -> [] | first :: rest -> group [] first first rest
+
+let with_outliner_blank_space model_source send content : t =
+  custom (fun outer parent ->
+    if Lui_ui.host outer <> KotlinHost then mount outer ?parent content else
+    mount outer ?parent (box ~grow:1.0 [custom (fun context parent ->
+    let node = Lui_ui.extension context "outliner-blank-space" in
+    attach context parent node;
+    let inputs = Signal.cutoff (fun (left : Model.logseq_model) (right : Model.logseq_model) ->
+      left.outliner_rows == right.outliner_rows
+      && left.outliner_selected_block_ids == right.outliner_selected_block_ids
+      && left.search_open = right.search_open
+      && View_base.current_content_active_ left = View_base.current_content_active_ right
+      && View_base.journal_home_visible_ left = View_base.journal_home_visible_ right
+      && View_base.current_content_is_tag_ left = View_base.current_content_is_tag_ right
+      && View_base.current_content_is_property_ left = View_base.current_content_is_property_ right) model_source in
+    Lui_ui.extension_property_signal context node "edges"
+      (Signal.map (fun current -> StringValue (Yojson.Basic.to_string
+        (`List (List.map (fun (first, last) -> `Assoc [
+          "first", `String first.Model.row_uuid; "last", `String last.Model.row_uuid])
+          (blank_space_edges current))))) inputs);
+    Lui_ui.on_event context node (function
+      | ExtensionEvent (_, _, "edit", values) ->
+        let current = Signal.sample model_source in
+        (match String_map.find_opt "uuid" values, String_map.find_opt "edge" values with
+         | Some (StringValue uuid), Some (StringValue edge) when edge = "first" || edge = "last" ->
+           let row = List.find_map (fun (first, last) ->
+             let row = if edge = "first" then first else last in
+             if row.Model.row_uuid = uuid then Some row else None) (blank_space_edges current) in
+           (match row with
+            | Some row when (row.row_loaded || row.row_cached) && not row.is_asset && not row.opens_as_page ->
+              let title = match current.outliner_editing with
+                | Some editing when editing.editing_uuid = uuid -> editing.editing_title
+                | _ -> row.row_title in
+              let caret = if edge = "first" then 0 else String_kit.utf16_length title in
+              ignore (send (Model.BeginOutlinerEditAt (uuid, caret)))
+            | _ -> ())
+         | _ -> ())
+      | _ -> ());
+    ignore (mount context ~parent:node content);
+    node)]))
 
 let update_tasks_view model_source send change =
   let current : Model.logseq_model = Signal.sample model_source in
@@ -2588,6 +2667,7 @@ let node_screen (context : Lui_ui.ui_context) model_source send : t =
     ~grow:(if Lui_ui.host context = KotlinHost then 1.0 else 0.0)
     [
       with_result_page context model_source send
+      (with_outliner_blank_space model_source send
       (with_outliner_scroll_retention
       (View_base.with_selected_signal (Signal.constant context.Lui_ui.ui_scheduler true)
       (View_base.with_string_prop_signal StyleClass list_style
@@ -2614,9 +2694,10 @@ let node_screen (context : Lui_ui.ui_context) model_source send : t =
             match View_base.active_node_projection model with
             | Some route -> route.node_uuid = route.node_page_uuid | None -> false) model_source)
             (node_properties context model_source send);
+          outliner_blank_start ();
           outliner_entries context model_source
             ~source:(Signal.map View_rows.retained_outliner_rows
               (Signal.cutoff View_rows.retained_rows_inputs_equal model_source)) send;
           outliner_bottom_spacer model_source;
-        ]))));
+        ])))));
     ])

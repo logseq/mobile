@@ -4,6 +4,7 @@ import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.core.content.edit
 import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.security.KeyStore
@@ -166,7 +167,7 @@ internal class CognitoAuthProvider(context: Context, transport: CognitoUserPool?
                 Base64.encodeToString(cipher.doFinal(encoded), Base64.NO_WRAP)
             )
             .toString()
-        preferences().edit().putString(tokenPreference, encrypted).apply()
+        preferences().edit { putString(tokenPreference, encrypted) }
     }
 
     private fun loadTokens(): StoredTokens? {
@@ -203,7 +204,7 @@ internal class CognitoAuthProvider(context: Context, transport: CognitoUserPool?
     }
 
     private fun clearTokens() {
-        preferences().edit().remove(tokenPreference).apply()
+        preferences().edit { remove(tokenPreference) }
     }
 
     private fun preferences() = applicationContext.getSharedPreferences(

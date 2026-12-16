@@ -54,6 +54,8 @@ val nativeCoreRequired =
     providers.gradleProperty("logseqRequireNativeCore").map(String::toBoolean).orElse(true)
 android {
     namespace = "com.logseq.logseq"
+    // The in-app language choice must work without Play language downloads.
+    bundle { language { enableSplit = false } }
     testBuildType = providers.gradleProperty("logseqTestBuildType").getOrElse("debug")
     compileSdk { version = release(37) { minorApiLevel = 0 } }
     ndkVersion = "27.0.12077973"
@@ -160,6 +162,25 @@ tasks.named("preBuild") {
     }
 }
 
+fun verifyGitRuntimeArtifacts(directory: File, extension: String) {
+    val artifacts = directory.listFiles().orEmpty().filter { it.isFile && it.extension == extension }
+    check(artifacts.isNotEmpty()) { "No release $extension artifacts to verify in $directory" }
+    providers.exec {
+        commandLine("python3", File(repoRoot, "scripts/verify_android_git_runtime.py").path,
+            *artifacts.map { it.path }.toTypedArray())
+    }.result.get().assertNormalExitValue()
+}
+
+val verifyReleaseGitApk = tasks.register("verifyReleaseGitApk") {
+    dependsOn("packageRelease")
+    doLast { verifyGitRuntimeArtifacts(layout.buildDirectory.dir("outputs/apk/release").get().asFile, "apk") }
+}
+tasks.matching { it.name == "assembleRelease" }.configureEach { dependsOn(verifyReleaseGitApk) }
+val verifyReleaseGitBundle = tasks.register("verifyReleaseGitBundle") {
+    doLast { verifyGitRuntimeArtifacts(layout.buildDirectory.dir("outputs/bundle/release").get().asFile, "aab") }
+}
+tasks.matching { it.name == "bundleRelease" }.configureEach { finalizedBy(verifyReleaseGitBundle) }
+
 
 
 dependencies {
@@ -177,6 +198,7 @@ dependencies {
     implementation("androidx.compose.runtime:runtime")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.activity:activity-compose:1.13.0")
+    implementation("androidx.exifinterface:exifinterface:1.4.2")
     implementation("androidx.lifecycle:lifecycle-runtime-compose")
     implementation("androidx.pdf:pdf-compose:1.0.0-beta01")
     implementation("androidx.pdf:pdf-document-service:1.0.0-beta01")
@@ -186,6 +208,10 @@ dependencies {
     // Installs src/main/baseline-prof.txt on sideloaded and Play installs.
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // This security-patched Java 8 release supports our Android 9+ local writer.
+    // JGit 7.8.1 reads config through InputStream.readNBytes (Android API 33).
+    implementation("org.eclipse.jgit:org.eclipse.jgit:5.13.5.202508271544-r")
+    runtimeOnly("org.slf4j:slf4j-nop:1.7.30")
     implementation("ru.noties:jlatexmath-android:0.2.0")
     implementation("dev.chrisbanes.haze:haze:2.1.0")
     implementation("dev.chrisbanes.haze:haze-glass:2.1.0")

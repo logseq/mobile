@@ -54,7 +54,7 @@ class AndroidEditorKeyboardTest {
                 .put("fingerprint", registry.registration("outliner-editor")!!.fingerprint))
             .put(JSONObject().put("op", "insert-child").put("parent", 1).put("child", 2).put("index", 0))
         mapOf("block-id" to "keyboard-block", "title" to title, "caret-utf16-offset" to title.length,
-            "selection-revision" to 0, "focus-enabled" to true, "input-policy" to inputPolicy).forEach { (name, value) ->
+            "selection-revision" to 0, "focus-enabled" to true, "completion-active" to false, "input-policy" to inputPolicy).forEach { (name, value) ->
             ops.put(JSONObject().put("op", "set-extension-prop").put("id", 2).put("property", name).put("value", value))
         }
         assertTrue(backend.lastError, backend.applyJson(JSONObject().put("generation", 1).put("ops", ops).toString()))
@@ -533,6 +533,163 @@ class AndroidEditorKeyboardTest {
             assertEquals(title.length, split.values["caret-utf16-offset"])
         }
     }
+
+    @Test fun tabAndShiftTabMoveBlocksWithoutChangingLocalTextOrSelection() {
+        val editor = render("Hello 中文 📝 world")
+        editor.performTextInputSelection(TextRange(11, 6))
+        // Compare with the selection actually established by the native test action,
+        // including its direction, before either structural key is dispatched.
+        val before = editor.fetchSemanticsNode().config[SemanticsProperties.TextSelectionRange]
+        assertEquals(TextRange(6, 11), TextRange(before.min, before.max))
+        editor.performKeyInput { pressKey(Key.Tab) }
+        editor.assertIsFocused().assertTextEquals("Hello 中文 📝 world")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, before))
+        editor.performKeyInput { keyDown(Key.ShiftLeft); pressKey(Key.Tab); keyUp(Key.ShiftLeft) }
+        editor.assertIsFocused().assertTextEquals("Hello 中文 📝 world")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, before))
+        ui.runOnIdle {
+            val moves = toolbarEvents()
+            assertEquals(listOf("indent", "outdent"), moves.map { it.values["action"] })
+            assertTrue(moves.all { it.values["title"] == "Hello 中文 📝 world" && it.values["caret-utf16-offset"] == before.start })
+        }
+    }
+
+    @Test fun preImeTabPreservesUnpublishedTextAndActiveComposition() {
+        val editor = render("Draft ")
+        ui.runOnIdle {
+            val view = requireNotNull(findEditorView())
+            val connection = requireNotNull(view.onCreateInputConnection(EditorInfo()))
+            assertTrue(connection.setComposingText("nihao", 1))
+            assertTrue(view.dispatchKeyEventPreIme(AndroidKeyEvent(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_TAB)))
+            assertTrue(view.dispatchKeyEventPreIme(AndroidKeyEvent(AndroidKeyEvent.ACTION_UP, AndroidKeyEvent.KEYCODE_TAB)))
+            val event = toolbarEvents().single()
+            assertEquals("Draft nihao", event.values["title"])
+            assertEquals(11, event.values["caret-utf16-offset"])
+            assertEquals(true, event.values["composing"])
+        }
+        acknowledge("keyboard-block", "Draft nihao", 11)
+        editor.assertIsFocused().assertTextEquals("Draft nihao")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextCompositionRange, TextRange(6, 11)))
+    }
+
+    @Test fun tabWaitsForEnterHandoffAndRunsBeforeTheFollowingEnter() {
+        val editor = render("First")
+        editor.performKeyInput { pressKey(Key.Enter) }
+        editor.performTextInput("Second")
+        editor.performKeyInput { pressKey(Key.Tab); pressKey(Key.Enter) }
+        editor.performTextInput("Third")
+        ui.runOnIdle { assertTrue(toolbarEvents().isEmpty()) }
+        acknowledge("second-block", "", 0)
+        ui.runOnIdle {
+            val structural = events.filterIsInstance<LuiEvent.Extension>().filter { it.name == "return" || it.name == "toolbar-action" }
+            assertEquals(listOf("return", "toolbar-action", "return"), structural.map { it.name })
+            assertEquals(listOf("First", "Second", "Second"), structural.map { it.values["title"] })
+            assertEquals("indent", structural[1].values["action"])
+        }
+        acknowledge("third-block", "", 0)
+        ui.onNodeWithTag("field.outliner.block.third-block").assertIsFocused().assertTextEquals("Third")
+    }
+
+    @Test fun tabAfterAnEnterHandoffKeepsTypingInTheAcknowledgedBlock() {
+        val editor = render("First")
+        editor.performKeyInput { pressKey(Key.Enter); pressKey(Key.Tab) }
+        editor.performTextInput("Next")
+        acknowledge("next-block", "", 0)
+        val next = ui.onNodeWithTag("field.outliner.block.next-block").assertIsFocused().assertTextEquals("Next")
+        ui.runOnIdle {
+            val action = toolbarEvents().single()
+            assertEquals("Next", action.values["title"])
+            assertEquals(4, action.values["caret-utf16-offset"])
+        }
+        next.performTextInput(" text")
+        next.assertTextEquals("Next text")
+    }
+
+    @Test fun openCompletionUsesTheExistingReturnActionBeforeIndenting() {
+        val editor = render("/date")
+        ui.runOnIdle {
+            val ops = JSONArray().put(JSONObject().put("op", "set-extension-prop").put("id", 2)
+                .put("property", "completion-active").put("value", true))
+            assertTrue(backend.lastError, backend.applyJson(JSONObject().put("generation", ++generation).put("ops", ops).toString()))
+        }
+        editor.performKeyInput { keyDown(Key.ShiftLeft); pressKey(Key.Tab); keyUp(Key.ShiftLeft) }
+        editor.assertIsFocused().assertTextEquals("/date")
+        ui.runOnIdle { assertTrue(toolbarEvents().isEmpty()) }
+        editor.performKeyInput { pressKey(Key.Tab) }
+        assertSplit("/date")
+        ui.runOnIdle { assertTrue(toolbarEvents().isEmpty()) }
+    }
+
+    @Test fun completionWithoutResultsKeepsTextTypedImmediatelyBeforeTab() {
+        val editor = render("/zzzzzz")
+        ui.runOnIdle {
+            val ops = JSONArray().put(JSONObject().put("op", "set-extension-prop").put("id", 2)
+                .put("property", "completion-active").put("value", true))
+            assertTrue(backend.lastError, backend.applyJson(JSONObject().put("generation", ++generation).put("ops", ops).toString()))
+        }
+        ui.runOnIdle {
+            val view = requireNotNull(findEditorView())
+            val connection = requireNotNull(view.onCreateInputConnection(EditorInfo()))
+            assertTrue(connection.commitText("x", 1))
+            assertTrue(view.dispatchKeyEventPreIme(AndroidKeyEvent(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_TAB)))
+            assertTrue(view.dispatchKeyEventPreIme(AndroidKeyEvent(AndroidKeyEvent.ACTION_UP, AndroidKeyEvent.KEYCODE_TAB)))
+            val returned = events.filterIsInstance<LuiEvent.Extension>().single { it.name == "return" }
+            assertEquals("/zzzzzzx", returned.values["title"])
+            assertEquals(8, returned.values["caret-utf16-offset"])
+        }
+        // A no-result core response acknowledges the same editor with its atomic draft.
+        acknowledge("keyboard-block", "/zzzzzzx", 8, selectionRevision = 1)
+        editor.assertIsFocused().assertTextEquals("/zzzzzzx")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(8)))
+        ui.runOnIdle { assertTrue(toolbarEvents().isEmpty()) }
+    }
+
+    @Test fun tabDuringHandoffDoesNotHideAnUnobservedImeCandidateFromPreImeEnter() {
+        val editor = render("First")
+        editor.performKeyInput { pressKey(Key.Enter) }
+        ui.runOnIdle {
+            val view = requireNotNull(findEditorView())
+            val connection = requireNotNull(view.onCreateInputConnection(EditorInfo()))
+            // No frame/snapshot observer runs between composition, Tab and Enter.
+            assertTrue(connection.setComposingText("ni", 1))
+            assertTrue(view.dispatchKeyEventPreIme(AndroidKeyEvent(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_TAB)))
+            assertTrue(view.dispatchKeyEventPreIme(AndroidKeyEvent(AndroidKeyEvent.ACTION_UP, AndroidKeyEvent.KEYCODE_TAB)))
+            assertFalse(view.dispatchKeyEventPreIme(AndroidKeyEvent(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_ENTER)))
+            assertFalse(view.dispatchKeyEventPreIme(AndroidKeyEvent(AndroidKeyEvent.ACTION_UP, AndroidKeyEvent.KEYCODE_ENTER)))
+            assertEquals(1, events.filterIsInstance<LuiEvent.Extension>().count { it.name == "return" })
+            assertTrue(connection.commitText("你", 1))
+        }
+        acknowledge("next-block", "", 0)
+        ui.onNodeWithTag("field.outliner.block.next-block").assertIsFocused().assertTextEquals("你")
+        ui.runOnIdle { assertEquals("你", toolbarEvents().single().values["title"]) }
+    }
+
+    @Test fun codeAndModifiedTabsDoNotRequestStructuralMoves() {
+        render("code", """{"code":true,"multiline":true}""")
+        ui.runOnIdle {
+            val view = requireNotNull(findEditorView())
+            for (modifier in listOf(0, AndroidKeyEvent.META_SHIFT_ON, AndroidKeyEvent.META_CTRL_ON,
+                AndroidKeyEvent.META_ALT_ON, AndroidKeyEvent.META_META_ON)) {
+                assertFalse(view.dispatchKeyEventPreIme(AndroidKeyEvent(0, 0, AndroidKeyEvent.ACTION_DOWN,
+                    AndroidKeyEvent.KEYCODE_TAB, 0, modifier)))
+            }
+            assertTrue(toolbarEvents().isEmpty())
+        }
+    }
+
+    @Test fun controlAltAndMetaTabPassThroughInOrdinaryBlocks() {
+        render("Draft")
+        ui.runOnIdle {
+            val view = requireNotNull(findEditorView())
+            for (modifier in listOf(AndroidKeyEvent.META_CTRL_ON, AndroidKeyEvent.META_ALT_ON, AndroidKeyEvent.META_META_ON)) {
+                assertFalse(view.dispatchKeyEventPreIme(AndroidKeyEvent(0, 0, AndroidKeyEvent.ACTION_DOWN,
+                    AndroidKeyEvent.KEYCODE_TAB, 0, modifier)))
+            }
+            assertTrue(toolbarEvents().isEmpty())
+        }
+    }
+
+    private fun toolbarEvents() = events.filterIsInstance<LuiEvent.Extension>().filter { it.name == "toolbar-action" }
 
     @Test fun shiftEnterInsertsANewlineWithoutSplittingTheBlock() {
         val editor = render("Draft 中文 📝")

@@ -1,12 +1,14 @@
 package com.logseq.logseq
 
 import android.content.Intent
+import android.view.KeyEvent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Build
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.edit
 import androidx.activity.compose.setContent
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.doOnPreDraw
@@ -42,11 +44,20 @@ class MainActivity : ComponentActivity() {
 
     internal suspend fun requestNotificationPermission(): Boolean =
         kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
+            if (Build.VERSION.SDK_INT < 33) { continuation.resumeWith(Result.success(true)); return@suspendCancellableCoroutine }
             check(notificationPermission == null)
             notificationPermission = continuation
-            getPreferences(MODE_PRIVATE).edit().putBoolean("requestedNotifications", true).apply()
+            getPreferences(MODE_PRIVATE).edit { putBoolean("requestedNotifications", true) }
             requestNotifications.launch(android.Manifest.permission.POST_NOTIFICATIONS)
         }
+
+    override fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean {
+        // Unhandled shortcuts also reach a reading view with no focused field.
+        // Focused editors consume theirs in the Compose pre-IME path first.
+        val action = editorShortcutAction(event)
+        if (::runtime.isInitialized && action != null && runtime.handleEditorShortcut(action)) return true
+        return super.onKeyShortcut(keyCode, event)
+    }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)

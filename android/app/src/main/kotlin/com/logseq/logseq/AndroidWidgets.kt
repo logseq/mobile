@@ -18,6 +18,7 @@ import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import android.widget.Toast
+import androidx.core.net.toUri
 import androidx.core.os.BundleCompat
 import com.logseq.logseq.runtime.AndroidBackgroundSync
 import com.logseq.logseq.runtime.NativeCoreSession
@@ -40,7 +41,7 @@ private fun entryPointIntent(
 ): PendingIntent {
     val intent = Intent(context, MainActivity::class.java).apply {
         action = Intent.ACTION_VIEW
-        data = Uri.parse(deepLink)
+        data = deepLink.toUri()
         flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
     }
     return PendingIntent.getActivity(

@@ -224,6 +224,7 @@ let host_action (update : Host_update.host_update) =
   | Open_quick_action kind -> Model.OpenQuickAction kind
   | Confirm_outliner_delete -> Model.ConfirmOutlinerDelete
   | Open_capture -> Model.ExpandComposer
+  | Open_settings -> Model.OpenSettings
   | Resume_settings -> Model.ResumeSettings
   | Open_pushed_discussion (graph, id) -> Model.OpenPushedDiscussion (graph, id)
   | Push_preference (enabled, comments, reactions) ->
@@ -572,6 +573,9 @@ let encode_effect ?(model : Model.logseq_model option) (eff : Model.logseq_effec
   | ExportGraphDatabaseEffect id ->
     "{\"id\":" ^ string_of_int id
     ^ ",\"kind\":\"export-graph-database\",\"text\":\"\"}"
+  | PresentGraphFilesEffect id ->
+    "{\"id\":" ^ string_of_int id
+    ^ ",\"kind\":\"present-graph-files\",\"text\":\"\"}"
   | OpenExternalURLEffect (id, url) ->
     "{\"id\":" ^ string_of_int id
     ^ ",\"kind\":\"open-external-url\",\"text\":" ^ Lui_wire.quoted url
@@ -718,6 +722,8 @@ let extension_event node identifier name text value =
     | "composer-input", "text-change" -> ["title", StringValue text]
     | "native-pdf-workspace", "event" -> ["payload", StringValue text]
     | "outliner-block-row", "set-priority" -> ["priority", StringValue text]
+    | "outliner-blank-space", "edit" when value = 0 || value = 1 ->
+      ["uuid", StringValue text; "edge", StringValue (if value = 0 then "first" else "last")]
     | ("outliner-block-row" | "outliner-block-content"), "set-status" -> ["uuid", StringValue text; "count", IntValue value]
     | "outliner-block-row", "drop" -> ["uuid", StringValue text; "placement", StringValue
         (match value with 0 -> "before" | 1 -> "inside" | _ -> "after")]
@@ -741,6 +747,17 @@ let extension_event node identifier name text value =
              | 1 -> "inside"
              | _ -> "after") );
       ]
+    | "outliner-editor", "toolbar-action" ->
+      (try match Yojson.Basic.from_string text with
+       | `Assoc fields ->
+         (match List.assoc_opt "action" fields, List.assoc_opt "title" fields,
+                List.assoc_opt "caret-utf16-offset" fields, List.assoc_opt "composing" fields with
+          | Some (`String action), Some (`String title), Some (`Int caret), Some (`Bool composing) ->
+            ["action", StringValue action; "title", StringValue title;
+             "caret-utf16-offset", IntValue caret; "composing", BoolValue composing]
+          | _ -> [])
+       | _ -> []
+       with Yojson.Json_error _ -> [])
     | _, "paste-content" -> ["value", StringValue text]
     | _, ("text-change" | "start-numbered-list" | "composing-text-change" | "paste" | "return") ->
       [

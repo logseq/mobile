@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="video_playback_back">返回</string>
+    <string name="video_playback_failed">无法播放此视频</string>
+    <string name="audio_recording">录音</string>
+    <string name="audio_transcribe">转录录音</string>
+    <string name="audio_language">转录语言</string>
+    <string name="audio_preparing">正在准备转录…</string>
+    <string name="audio_listening">正在聆听…</string>
+    <string name="audio_start">开始录音</string>
+    <string name="audio_stop">停止录音</string>
+    <string name="audio_notification_title">正在录制语音笔记</string>
+    <string name="audio_notification_body">点按以返回录音</string>
+    <string name="shortcut_capture">速记</string>
+    <string name="shortcut_capture_long">快速记录笔记</string>
+    <string name="shortcut_task">记录任务</string>
+    <string name="shortcut_task_long">在今日日记中记录任务</string>
+    <string name="shortcut_camera">拍照</string>
+    <string name="shortcut_journal">日记</string>
+    <string name="shortcut_journal_long">打开今日日记</string>
+    <string name="widget_open_journal">打开日记 →</string>
+    <string name="widget_capture_title">速记</string>
+    <string name="widget_capture_subtitle">添加到今日日记</string>
+    <string name="widget_journal_description">打开 Deltos 今日日记</string>
+    <string name="widget_capture_description">在 Deltos 今日日记中记录内容块</string>
+    <string name="widget_tasks">任务</string>
+    <string name="widget_random_blocks">随机内容块</string>
+    <string name="widget_tasks_description">向今日日记添加任务并更改任务状态</string>
+    <string name="widget_random_blocks_description">重新发现图谱中的内容，最多显示 10 个内容块</string>
+    <string name="widget_refresh_random_blocks">刷新随机内容块</string>
+    <string name="widget_add_task">添加任务</string>
+    <string name="widget_set_status_for">为 %1$s 选择状态，当前为 %2$s</string>
+    <string name="widget_status_update_failed">无法更新任务状态。</string>
+    <string name="widget_graph_required">请在 Deltos 中打开一个图谱。</string>
+    <string name="widget_graph_locked">请在 Deltos 中解锁图谱。</string>
+    <string name="widget_no_tasks">暂无任务。</string>
+    <string name="widget_no_random_blocks">没有长度至少为五个字符的内容块。</string>
+    <string name="record_audio">录音</string>
+</resources>

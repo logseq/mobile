@@ -21,6 +21,7 @@ type mobile_graph_runtime =
   ; checkpoint_path : string
   ; graph_id : string
   ; e2ee : bool
+  ; mutable markdown_mirror : Markdown_mirror.t
   ; read_runtime : Runtime.graph_runtime
   }
 
@@ -289,6 +290,7 @@ let open_paths (host : mobile_graph) graph_id active_path checkpoint_path
   let state =
     Sync.create_state graph_id saved.schema_version saved.applied_server_t
   in
+  let markdown_mirror = Markdown_mirror.create (Filename.dirname active_path) in
   let options =
     {
       Runtime.default_options with
@@ -303,6 +305,11 @@ let open_paths (host : mobile_graph) graph_id active_path checkpoint_path
       on_authoritative_commit =
         Some
           (fun ~before ~after tx_data ->
+            if local_only && not e2ee then (
+              let mirror = match !(host.current) with
+                | Some current when current.graph_id = graph_id -> current.markdown_mirror
+                | _ -> markdown_mirror in
+              Markdown_mirror.mark_changed mirror ~before ~after tx_data);
             Option.iter
               (fun hook -> hook ~graph_id ~before ~after tx_data)
               !(host.on_authoritative_commit));
@@ -328,6 +335,7 @@ let open_paths (host : mobile_graph) graph_id active_path checkpoint_path
         checkpoint_path;
         graph_id;
         e2ee;
+        markdown_mirror;
         read_runtime;
       };
   report_open started "complete";
@@ -523,3 +531,22 @@ let search_page host ?journal_day ~offset ~limit query =
   match !(host.current) with
   | Some opened -> Runtime.search_page opened.read_runtime ?journal_day ~offset ~limit query
   | None -> [], false
+
+let flush_markdown_mirror host ~force ~mirror_root ~asset_path =
+  match !(host.current) with
+  | None -> Error "Open a local graph before exporting Markdown"
+  | Some opened when opened.e2ee || not (graph_is_local_only (Ds.conn_db opened.read_runtime.conn)) ->
+    Error "Markdown history is available for local graphs"
+  | Some opened ->
+    let desired = match mirror_root with Some root -> Filename.concat (Filename.concat root (Api.url_encode opened.graph_id)) "markdown"
+      | None -> Filename.concat (Filename.dirname opened.read_runtime.path) "mirror/markdown" in
+    if (Markdown_mirror.current_path opened.markdown_mirror) <> desired then
+      opened.markdown_mirror <- Markdown_mirror.create ?mirror_root ~graph_id:opened.graph_id (Filename.dirname opened.read_runtime.path);
+    Markdown_mirror.flush ~force ~asset_path opened.markdown_mirror
+      (Ds.conn_db opened.read_runtime.conn) |> Result.map (fun report -> opened.graph_id,report)
+
+let acknowledge_markdown_mirror host ~graph_id ~revision =
+  match !(host.current) with
+  | Some opened when opened.graph_id = graph_id ->
+    (try Markdown_mirror.acknowledge opened.markdown_mirror ~revision; Ok () with exn -> Error (Printexc.to_string exn))
+  | _ -> Error "The active graph changed before history acknowledgement"

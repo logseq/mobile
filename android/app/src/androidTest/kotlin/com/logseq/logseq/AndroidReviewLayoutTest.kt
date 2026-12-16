@@ -3,6 +3,7 @@ package com.logseq.logseq
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -10,13 +11,19 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.FontScale
+import androidx.compose.ui.test.WindowSize
+import androidx.compose.ui.test.then
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -34,6 +41,7 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.DpSize
 import androidx.test.espresso.Espresso.pressBack
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.logseq.logseq.runtime.EffectDispatch
@@ -54,12 +62,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlin.math.roundToInt
 
 @RunWith(AndroidJUnit4::class)
 class AndroidReviewLayoutTest {
     @get:Rule val ui = createComposeRule()
     private var bridge: LogseqNativeBridge? = null
     private val events = mutableListOf<LuiEvent>()
+    private var configuredDensity = 1f
+    private var configuredFontScale = 1f
 
     @After fun closeBridge() { bridge?.let { ui.runOnIdle { it.close() } } }
 
@@ -67,6 +78,8 @@ class AndroidReviewLayoutTest {
         error: String? = null,
         projection: JSONObject? = null,
         hapticFeedback: HapticFeedback? = null,
+        configuration: DeviceConfigurationOverride? = null,
+        hostSettings: JSONObject? = null,
     ): (JSONObject) -> Unit {
         lateinit var native: LogseqNativeBridge
         val backend = LuiBackend(onEvent = { events.add(it); dispatchLuiEvent(it, native) },
@@ -83,12 +96,19 @@ class AndroidReviewLayoutTest {
             filter.applyJson(native.applySnapshot(JSONObject().put("ok", true).put("result", result).toString()))
         }
         applyProjection(projection ?: JSONObject())
+        hostSettings?.let { filter.applyJson(native.applyHostUpdate("settings", it.toString())) }
         ui.setContent {
-            MaterialExpressiveTheme(colorScheme = LogseqTheme.lightScheme, typography = LogseqTheme.typography) {
-                CompositionLocalProvider(LocalHapticFeedback provides (hapticFeedback ?: LocalHapticFeedback.current)) {
-                    Box(Modifier.fillMaxSize()) { backend.Content(root) }
+            val content: @Composable () -> Unit = {
+                configuredDensity = LocalDensity.current.density
+                configuredFontScale = LocalDensity.current.fontScale
+                MaterialExpressiveTheme(colorScheme = LogseqTheme.lightScheme, typography = LogseqTheme.typography) {
+                    CompositionLocalProvider(LocalHapticFeedback provides (hapticFeedback ?: LocalHapticFeedback.current)) {
+                        Box(Modifier.fillMaxSize()) { backend.Content(root) }
+                    }
                 }
             }
+            if (configuration == null) content()
+            else DeviceConfigurationOverride(configuration) { content() }
         }
         return ::applyProjection
     }
@@ -176,46 +196,51 @@ class AndroidReviewLayoutTest {
         }
         app(projection = JSONObject().put("favorites", pages("favorite")).put("recentPages", pages("recent")))
         ui.onNodeWithTag("button.sidebar").performClick()
+        val rowHeight = (48 * configuredDensity).roundToInt()
+        val rowGap = (2 * configuredDensity).roundToInt()
         for (prefix in listOf("favorite", "recent")) {
-            val first = ui.onNodeWithTag("link.sidebar.page.$prefix-0").getUnclippedBoundsInRoot()
-            val second = ui.onNodeWithTag("link.sidebar.page.$prefix-1").getUnclippedBoundsInRoot()
-            assertTrue("Adjacent $prefix rows stay compact", second.top - first.top <= 50.dp)
-            assertTrue("Page rows retain a 48 dp height", first.bottom - first.top >= 48.dp)
+            val first = ui.onNodeWithTag("link.sidebar.page.$prefix-0").fetchSemanticsNode().boundsInRoot
+            val second = ui.onNodeWithTag("link.sidebar.page.$prefix-1").fetchSemanticsNode().boundsInRoot
+            assertTrue("Adjacent $prefix rows retain a 48 dp row and 2 dp gap rounded to physical pixels",
+                second.top - first.top <= rowHeight + rowGap)
+            assertTrue("Page rows retain a 48 dp height", first.height >= rowHeight)
         }
     }
 
     @Test fun sidebarOverlaysTheStationaryPageAndClosesFromTheBackdrop() {
         val hapticEvents = mutableListOf<HapticFeedbackType>()
-        app(hapticFeedback = object : HapticFeedback {
+        app(configuration = DeviceConfigurationOverride.WindowSize(DpSize(320.dp, 640.dp)),
+            hapticFeedback = object : HapticFeedback {
             override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
                 hapticEvents.add(hapticFeedbackType)
             }
         })
         val toolbar = ui.onNodeWithTag("header.main", useUnmergedTree = true)
         val initial = toolbar.getUnclippedBoundsInRoot()
-        ui.onRoot().performTouchInput {
+        val shellNode = ui.onNodeWithTag("application.shell")
+        shellNode.performTouchInput {
             val y = height * 0.55f
             down(Offset(width * 0.08f, y))
-            moveTo(Offset(width * 0.36f, y), delayMillis = 450)
+            moveTo(Offset(width * 0.26f, y), delayMillis = 450)
         }
         val homeLabel = ui.onNodeWithText("Home", useUnmergedTree = true).getUnclippedBoundsInRoot()
         assertTrue("The sidebar label becomes visible before the gesture reaches its opening threshold", homeLabel.right > 0.dp)
-        ui.onRoot().performTouchInput {
+        shellNode.performTouchInput {
             advanceEventTime(200)
             up()
         }
         ui.onNodeWithTag("button.sidebar").assertIsDisplayed()
         ui.runOnIdle { assertTrue("A cancelled swipe is silent", hapticEvents.isEmpty()) }
-        ui.onRoot().performTouchInput {
+        shellNode.performTouchInput {
             swipeRight(startX = width * 0.08f, endX = width * 0.78f, durationMillis = 350)
         }
         ui.onNodeWithTag("link.sidebar.home").assertIsDisplayed()
         assertEquals(initial, toolbar.getUnclippedBoundsInRoot())
-        ui.onRoot().performTouchInput { click(Offset(width * 0.94f, height * 0.60f)) }
+        shellNode.performTouchInput { click(Offset(width * 0.94f, height * 0.60f)) }
         ui.runOnIdle {
             assertEquals(listOf("open", "close"), events.filterIsInstance<LuiEvent.Extension>()
                 .filter { it.identifier == "sidebar-overlay" }.map { it.name })
-            assertEquals(listOf(HapticFeedbackType.SegmentTick, HapticFeedbackType.SegmentTick), hapticEvents)
+            assertEquals(listOf(HapticFeedbackType.Confirm, HapticFeedbackType.Confirm), hapticEvents)
         }
         ui.onNodeWithTag("button.sidebar").assertIsDisplayed().performTouchInput { click(center) }
         ui.onNodeWithTag("link.sidebar.home").assertIsDisplayed()
@@ -233,7 +258,8 @@ class AndroidReviewLayoutTest {
         val recent = JSONArray().apply {
             repeat(40) { put(JSONObject().put("uuid", "recent-$it").put("title", "Recent page $it")) }
         }
-        app(projection = JSONObject().put("recentPages", recent))
+        app(configuration = DeviceConfigurationOverride.WindowSize(DpSize(320.dp, 640.dp)),
+            projection = JSONObject().put("recentPages", recent))
         ui.onRoot().performTouchInput {
             swipeRight(startX = width * 0.08f, endX = width * 0.78f, durationMillis = 350)
         }
@@ -286,7 +312,7 @@ class AndroidReviewLayoutTest {
     }
 
     @Test fun sidebarStaysClosedAfterAReleasePositionReversal() {
-        app()
+        app(configuration = DeviceConfigurationOverride.WindowSize(DpSize(320.dp, 640.dp)))
         ui.onNodeWithTag("button.sidebar").performClick()
         val backdrop = ui.onNodeWithTag("button.sidebar.dismiss").assertIsDisplayed()
         val panelWidth = backdrop.fetchSemanticsNode().boundsInRoot.left
@@ -312,7 +338,7 @@ class AndroidReviewLayoutTest {
     }
 
     @Test fun sidebarKeepsClosingWhenATouchInterruptsTheSwipePastHalfway() {
-        app()
+        app(configuration = DeviceConfigurationOverride.WindowSize(DpSize(320.dp, 640.dp)))
         ui.onNodeWithTag("button.sidebar").performClick()
         val backdrop = ui.onNodeWithTag("button.sidebar.dismiss").assertIsDisplayed()
         ui.onRoot().performTouchInput {
@@ -339,7 +365,8 @@ class AndroidReviewLayoutTest {
         val graphs = JSONArray()
             .put(JSONObject().put("id", "review-layout").put("name", "Review graph").put("isReady", true))
             .put(JSONObject().put("id", "preparing").put("name", "Preparing graph").put("isReady", false))
-        app(projection = JSONObject().put("graphs", graphs))
+        app(projection = JSONObject().put("graphs", graphs),
+            configuration = DeviceConfigurationOverride.WindowSize(DpSize(320.dp, 640.dp)))
         val graphSwitch = hasTestTag("button.graph-switch")
         ui.onNode(graphSwitch and hasAnyAncestor(hasTestTag("header.main")))
             .assertIsDisplayed().performTouchInput { click(center) }
@@ -362,7 +389,7 @@ class AndroidReviewLayoutTest {
     }
 
     @Test fun sidebarSettingsAndRowsSlideTogether() {
-        app()
+        app(configuration = DeviceConfigurationOverride.WindowSize(DpSize(320.dp, 640.dp)))
         val home = ui.onNodeWithTag("link.sidebar.home")
         val settings = ui.onNodeWithTag("button.sidebar.settings")
         ui.mainClock.autoAdvance = false
@@ -414,6 +441,80 @@ class AndroidReviewLayoutTest {
         assertTrue("Settings actions align to the trailing inset", sheet.right - apply.right <= 32.dp)
     }
 
+    @Test fun compactGermanSettingsKeepTheirBodyAndFullActionsVisibleAtDoubleFontScale() {
+        val settings = JSONObject().put("appearance", "light").put("darkTheme", "black")
+            .put("language", "de").put("systemLanguage", "de").put("spellCheck", true)
+            .put("autoCorrection", true).put("automaticTaskReminders", false)
+            .put("sidebarTabs", JSONArray()).put("baseURL", "https://example.invalid")
+            .put("version", "Review").put("revision", "layout-test")
+        app(configuration = DeviceConfigurationOverride.WindowSize(DpSize(320.dp, 640.dp))
+            then DeviceConfigurationOverride.FontScale(2f), hostSettings = settings)
+        ui.onNodeWithTag("button.sidebar").performClick()
+        ui.onNodeWithTag("button.sidebar.settings").performClick()
+        val sheet = ui.onNodeWithTag("layout.settings.sheet").assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        val widthDp = sheet.width / configuredDensity
+        assertTrue("The actual dialog must have compact width, was $widthDp dp", widthDp in 250f..320.5f)
+        assertTrue("The actual dialog fits the compact window height", sheet.height / configuredDensity <= 640.5f)
+        assertEquals(2f, configuredFontScale, 0.01f)
+        ui.onNodeWithTag("layout.settings.general-card").assertIsDisplayed()
+        ui.onNodeWithText("Design", useUnmergedTree = true).assertIsDisplayed()
+        for ((tag, label) in listOf("button.connection.cancel" to "Abbrechen", "button.connection.apply" to "Anwenden")) {
+            val button = ui.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            assertTrue("$label is fully inside the actual dialog", button.left >= sheet.left - 1f &&
+                button.right <= sheet.right + 1f && button.top >= sheet.top - 1f && button.bottom <= sheet.bottom + 1f)
+            val layouts = mutableListOf<TextLayoutResult>()
+            ui.onNodeWithText(label, useUnmergedTree = true).assertIsDisplayed()
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertTrue("$label exposes its actual text layout", layouts.isNotEmpty())
+            layouts.forEach { layout ->
+                assertEquals("$label uses the overridden dialog density", configuredDensity, layout.layoutInput.density.density, 0.01f)
+                assertEquals("$label really renders at double font scale", 2f, layout.layoutInput.density.fontScale, 0.01f)
+            }
+            layouts.forEach { layout ->
+                // A centered paragraph can reserve more width than its painted label.
+                // Check the actual characters rather than that unused paragraph width.
+                val glyphs = layout.layoutInput.text.indices.map(layout::getBoundingBox)
+                assertTrue("$label fits its text box ${layout.size}: $glyphs", glyphs.all {
+                    it.left >= -0.5f && it.right <= layout.size.width + 0.5f &&
+                        it.top >= -0.5f && it.bottom <= layout.size.height + 0.5f
+                })
+                assertTrue("$label is not clipped vertically or ellipsized",
+                    !layout.didOverflowHeight && (0 until layout.lineCount).none(layout::isLineEllipsized))
+            }
+        }
+    }
+
+    @Test fun wideSidebarAndMainContentStaySeparateAndUsable() {
+        val graphs = JSONArray().put(JSONObject().put("id", "review-layout").put("name", "Review graph").put("isReady", true))
+        app(configuration = DeviceConfigurationOverride.WindowSize(DpSize(800.dp, 640.dp)),
+            projection = JSONObject().put("graphs", graphs))
+        ui.onNodeWithTag("button.sidebar").performClick()
+        val sidebar = ui.onNodeWithTag("sidebar.navigation").assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        val header = ui.onNodeWithTag("header.main").assertIsDisplayed()
+            .fetchSemanticsNode().boundsInRoot
+        assertTrue("The main header is to the right of the sidebar", header.left >= sidebar.right - 1f)
+        assertTrue("Main content retains usable width", header.width / configuredDensity >= 400f)
+        ui.onNodeWithTag("link.sidebar.home").performClick()
+        ui.onNodeWithTag("sidebar.navigation").assertIsDisplayed()
+        ui.onNodeWithTag("button.graph-switch").assertIsDisplayed().performClick()
+        ui.onNodeWithTag("menu.graph.review-layout").assertIsDisplayed()
+        pressBack()
+        ui.onNodeWithTag("sidebar.navigation").performTouchInput {
+            swipe(Offset(width * 0.9f, centerY), Offset(width * 0.1f, centerY), durationMillis = 350)
+        }
+        ui.onNodeWithTag("link.sidebar.home").assertIsNotDisplayed()
+        val expandedHeader = ui.onNodeWithTag("header.main").fetchSemanticsNode().boundsInRoot
+        assertTrue("Closing the sidebar gives its width back to the main content", expandedHeader.left < header.left - 100f)
+        ui.onRoot().performTouchInput {
+            swipeRight(startX = width * 0.08f, endX = width * 0.78f, durationMillis = 350)
+        }
+        ui.onNodeWithTag("link.sidebar.home").assertIsDisplayed()
+        val reopenedHeader = ui.onNodeWithTag("header.main").fetchSemanticsNode().boundsInRoot
+        assertEquals("Swiping right reopens the sidebar beside the main content", header.left, reopenedHeader.left, 1f)
+    }
+
     @Test fun settingsMenuSelectionSurvivesItsOwnDismissal() {
         settings()
         ui.onNodeWithTag("picker.settings.appearance").performClick()
@@ -424,6 +525,7 @@ class AndroidReviewLayoutTest {
 
     @Test fun syncLabelsAndValuesHaveNativeRowSpacing() {
         app("Server unavailable")
+        ui.onNodeWithTag("button.journals.more").performClick()
         ui.onNodeWithTag("sync.failed").performClick()
         val label = ui.onNodeWithText("Status", useUnmergedTree = true).getUnclippedBoundsInRoot()
         val value = ui.onNodeWithText("Sync failed", useUnmergedTree = true).getUnclippedBoundsInRoot()
@@ -444,6 +546,7 @@ class AndroidReviewLayoutTest {
 
     @Test fun longSyncErrorsScrollWithoutHidingActions() {
         app((1..24).joinToString("\n") { "Network error line $it: server is unavailable" })
+        ui.onNodeWithTag("button.journals.more").performClick()
         ui.onNodeWithTag("sync.failed").performClick()
         ui.onNodeWithText("Sync status").assertIsDisplayed()
         ui.onNodeWithTag("button.sync-now").assertIsDisplayed()

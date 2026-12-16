@@ -1,12 +1,12 @@
 package com.logseq.logseq.ui.extensions
 
-import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -14,14 +14,19 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -29,6 +34,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -38,17 +44,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.BlurEffect
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -56,8 +60,6 @@ import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.core.view.HapticFeedbackConstantsCompat
-import androidx.core.view.ViewCompat
 import dev.lui.LocalLuiScrollingEnabled
 import dev.lui.LocalLuiThemeDark
 import dev.lui.LuiExtensionContext
@@ -73,7 +75,11 @@ import kotlin.math.pow
 import kotlin.math.sqrt
 
 internal val LocalSidebarBlocksMain = compositionLocalOf { false }
+internal val LocalSidebarViewportWidth = compositionLocalOf<Float?> { null }
 private val LocalSidebarScroll = compositionLocalOf<ScrollState?> { null }
+private val DOCKED_SIDEBAR_BREAKPOINT = 600.dp
+private val DOCKED_MAIN_MIN_WIDTH = 360.dp
+private val DOCKED_SIDEBAR_MIN_WIDTH = 240.dp
 
 internal fun LuiExtensionRegistry.registerSidebarOverlay() {
     register(
@@ -114,7 +120,7 @@ private fun SidebarOverlay(context: LuiExtensionContext) {
     val scope = rememberCoroutineScope()
     val motion = remember { SidebarMotion(open, scope) }
     val sidebarScroll = rememberScrollState()
-    val view = LocalView.current
+    val hapticFeedback = LocalHapticFeedback.current
     val latestOpen by rememberUpdatedState(open)
     val latestCanOpen by rememberUpdatedState(canOpen)
     val latestContext by rememberUpdatedState(context)
@@ -127,104 +133,192 @@ private fun SidebarOverlay(context: LuiExtensionContext) {
     LaunchedEffect(open) {
         motion.settle(open)
         if (motion.lastOpen != open) {
-            ViewCompat.performHapticFeedback(view, HapticFeedbackConstantsCompat.CONFIRM)
+            hapticFeedback.performHapticFeedback(HapticFeedbackType.Confirm)
             motion.lastOpen = open
         }
     }
 
     val colors = MaterialTheme.colorScheme
     val dark = LocalLuiThemeDark.current ?: androidx.compose.foundation.isSystemInDarkTheme()
-    val supportsBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val blocksMain by remember(open) { derivedStateOf { open || motion.progress > 0.001f } }
-    // Change the input tree with the target state so it stays stable during the spring.
-    val panelInteractive = open
-    BackHandler(enabled = blocksMain) { select(false, 0f) }
+    val backdropColor = if (dark) colors.background else Color.White
+    val dividerColor = colors.onSurface.copy(alpha = 0.16f)
+    val mainContent = remember(main) { movableContentOf { latestContext.child(main) } }
+    val panelContent = remember(panel) { movableContentOf { latestContext.child(panel) } }
+    val settingsContent = remember(settings) { movableContentOf { latestContext.child(settings) } }
 
     BoxWithConstraints(Modifier.fillMaxSize().clipToBounds().testTag("application.shell")) {
-        val width = minOf((context.int("width") ?: 320).dp, maxWidth * 0.80f)
-        val density = LocalDensity.current
-        val widthPx = with(density) { width.toPx() }.coerceAtLeast(1f)
-        val blurPx = with(density) { 26.dp.toPx() }
-        val panelBlurPx = with(density) { 12.dp.toPx() }
-        val viewportWidthPx = with(density) { maxWidth.toPx() }
-        val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
-        val glassTint = remember(colors, dark, viewportWidthPx, direction) {
-            Brush.horizontalGradient(
-                0f to (if (dark) colors.surfaceContainer else colors.background).copy(alpha = if (dark) 0.68f else 0.78f),
-                0.65f to colors.background.copy(alpha = if (dark) 0.58f else 0.68f),
-                1f to colors.background.copy(alpha = if (dark) 0.36f else 0.47f),
-                startX = if (direction > 0f) 0f else viewportWidthPx,
-                endX = if (direction > 0f) viewportWidthPx else 0f,
+        val shellWidth = maxWidth.value
+        val dockedMode = maxWidth >= DOCKED_SIDEBAR_BREAKPOINT
+        val requestedWidth = (context.int("width") ?: 320).dp
+        val overlayBlocksMain by remember(open) { derivedStateOf { open || motion.progress > 0.001f } }
+        val blocksMain = !dockedMode && overlayBlocksMain
+        // Change the input tree with the target state so it stays stable during the spring.
+        val panelInteractive = open
+        BackHandler(enabled = if (dockedMode) open else blocksMain) { select(false, 0f) }
+
+        if (dockedMode) {
+            val dockedWidth = minOf(
+                requestedWidth,
+                (maxWidth - DOCKED_MAIN_MIN_WIDTH).coerceAtLeast(DOCKED_SIDEBAR_MIN_WIDTH),
             )
-        }
-        Box(
-            Modifier.fillMaxSize()
-                .sidebarPan(
-                    motion, widthPx, direction,
-                    { latestCanOpen }, { latestOpen }, { value, velocity -> latestSelect(value, velocity) },
-                )
-                // Drags on the backdrop and Settings use the same viewport as drags on the panel.
-                .scrollable(sidebarScroll, Orientation.Vertical, enabled = open, reverseDirection = true),
-        ) {
-            CompositionLocalProvider(
-                LocalLuiScrollingEnabled provides !blocksMain,
-                LocalSidebarBlocksMain provides blocksMain,
-            ) {
-                Box(
-                    Modifier.fillMaxSize().graphicsLayer {
-                        val radius = blurPx * motion.progress
-                        renderEffect = if (supportsBlur && radius > 0f) BlurEffect(radius, radius, TileMode.Clamp) else null
-                    }.then(if (blocksMain) Modifier.semantics { hideFromAccessibility() } else Modifier),
-                ) { context.child(main) }
-            }
-            Canvas(Modifier.matchParentSize()) {
-                val progress = motion.progress
-                if (progress > 0f) {
-                    if (supportsBlur) drawRect(brush = glassTint, alpha = progress)
-                    else drawRect(color = colors.background, alpha = progress)
+            val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
+            val density = LocalDensity.current
+            val dockedWidthPx = with(density) { dockedWidth.toPx() }
+            Row(Modifier.fillMaxSize()) {
+                if (open) {
+                    Box(
+                        Modifier
+                            .width(dockedWidth)
+                            .fillMaxHeight()
+                            .background(backdropColor)
+                            .dockedSidebarDismissSwipe(direction) { latestSelect(false, 0f) },
+                    ) {
+                        Column(Modifier.fillMaxSize()) {
+                            MaterialTheme(colorScheme = colors.copy(
+                                surface = Color.Transparent,
+                                secondaryContainer = Color.Transparent,
+                                onSecondaryContainer = colors.onSurface,
+                            )) {
+                                Box(Modifier.weight(1f).fillMaxWidth()) {
+                                    CompositionLocalProvider(LocalSidebarScroll provides sidebarScroll) {
+                                        panelContent()
+                                    }
+                                }
+                            }
+                            HorizontalDivider(thickness = 1.dp, color = dividerColor)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                settingsContent()
+                            }
+                        }
+                        Box(
+                            Modifier
+                                .align(Alignment.CenterEnd)
+                                .fillMaxHeight()
+                                .width(1.dp)
+                                .background(dividerColor),
+                        )
+                    }
+                }
+                Box(Modifier.weight(1f).fillMaxHeight().then(
+                    if (!open) Modifier.sidebarPan(motion, dockedWidthPx, direction,
+                        { latestCanOpen }, { latestOpen }, { value, velocity -> latestSelect(value, velocity) })
+                    else Modifier,
+                )) {
+                    CompositionLocalProvider(
+                        LocalLuiScrollingEnabled provides true,
+                        LocalSidebarBlocksMain provides false,
+                        LocalSidebarViewportWidth provides shellWidth,
+                    ) {
+                        mainContent()
+                    }
                 }
             }
-            if (blocksMain) {
-                // Keep the drawer's leading region modal even while the panel animates.
-                SidebarHitShield(Modifier.fillMaxHeight().width(width))
-                Box(Modifier.matchParentSize().padding(start = width)
-                    // Cancel a pending click even when a horizontal drag stays within the backdrop.
-                    .draggable(rememberDraggableState {}, Orientation.Horizontal)
-                    .clickable(interactionSource = null, indication = null, role = Role.Button) { select(false, 0f) }
-                    .testTag("button.sidebar.dismiss").semantics {
-                        contentDescription = dismissLabel
-                        if (!open) hideFromAccessibility()
-                    })
-            }
-            if (motion.hasOpened) {
-                Box(Modifier.matchParentSize().graphicsLayer {
+        } else {
+            val width = minOf(requestedWidth, maxWidth * 0.80f)
+            val density = LocalDensity.current
+            val widthPx = with(density) { width.toPx() }.coerceAtLeast(1f)
+            val viewportWidthPx = with(density) { maxWidth.toPx() }
+            val direction = if (LocalLayoutDirection.current == LayoutDirection.Ltr) 1f else -1f
+            Box(
+                Modifier.fillMaxSize()
+                    .sidebarPan(
+                        motion, widthPx, direction,
+                        { latestCanOpen }, { latestOpen }, { value, velocity -> latestSelect(value, velocity) },
+                    )
+                    // Drags on the backdrop and Settings use the same viewport as drags on the panel.
+                    .scrollable(sidebarScroll, Orientation.Vertical, enabled = open, reverseDirection = true),
+            ) {
+                CompositionLocalProvider(
+                    LocalLuiScrollingEnabled provides !blocksMain,
+                    LocalSidebarBlocksMain provides blocksMain,
+                    LocalSidebarViewportWidth provides shellWidth,
+                ) {
+                    Box(
+                        Modifier.fillMaxSize()
+                            .then(if (blocksMain) Modifier.semantics { hideFromAccessibility() } else Modifier),
+                    ) { mainContent() }
+                }
+                Canvas(Modifier.matchParentSize()) {
                     val progress = motion.progress
-                    alpha = progress
-                    translationX = direction * (if (blocksMain) (progress - 1f) * widthPx else -viewportWidthPx)
-                    val radius = panelBlurPx * sqrt(1f - progress)
-                    renderEffect = if (supportsBlur && progress > 0f && radius > 0f) {
-                        BlurEffect(radius, radius, TileMode.Decal)
-                    } else null
-                }.then(if (!panelInteractive) Modifier.semantics { hideFromAccessibility() } else Modifier)) {
-                    // Content stays mounted across transitions, as on iOS.
-                    MaterialTheme(colorScheme = colors.copy(
-                        surface = Color.Transparent,
-                        secondaryContainer = Color.Transparent,
-                        onSecondaryContainer = colors.onSurface,
-                    )) {
-                        Box(Modifier.width(width).fillMaxHeight()) {
-                            CompositionLocalProvider(LocalSidebarScroll provides sidebarScroll) {
-                                context.child(panel)
+                    if (progress > 0f) {
+                        drawRect(color = backdropColor, alpha = progress)
+                    }
+                }
+                if (blocksMain) {
+                    // Keep the drawer's leading region modal even while the panel animates.
+                    SidebarHitShield(Modifier.fillMaxHeight().width(width))
+                    Box(Modifier.matchParentSize().padding(start = width)
+                        // Cancel a pending click even when a horizontal drag stays within the backdrop.
+                        .draggable(rememberDraggableState {}, Orientation.Horizontal)
+                        .clickable(interactionSource = null, indication = null, role = Role.Button) { select(false, 0f) }
+                        .testTag("button.sidebar.dismiss").semantics {
+                            contentDescription = dismissLabel
+                            if (!open) hideFromAccessibility()
+                        })
+                }
+                if (motion.hasOpened) {
+                    Box(Modifier.matchParentSize().graphicsLayer {
+                        val progress = motion.progress
+                        alpha = progress
+                        translationX = direction * (if (blocksMain) (progress - 1f) * widthPx else -viewportWidthPx)
+                    }.then(if (!panelInteractive) Modifier.semantics { hideFromAccessibility() } else Modifier)) {
+                        // Content stays mounted across transitions, as on iOS.
+                        MaterialTheme(colorScheme = colors.copy(
+                            surface = Color.Transparent,
+                            secondaryContainer = Color.Transparent,
+                            onSecondaryContainer = colors.onSurface,
+                        )) {
+                            Box(Modifier.width(width).fillMaxHeight()) {
+                                CompositionLocalProvider(LocalSidebarScroll provides sidebarScroll) {
+                                    panelContent()
+                                }
+                                if (!panelInteractive) SidebarHitShield(Modifier.matchParentSize())
                             }
+                        }
+                        Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp)) {
+                            settingsContent()
                             if (!panelInteractive) SidebarHitShield(Modifier.matchParentSize())
                         }
                     }
-                    Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp)) {
-                        context.child(settings)
-                        if (!panelInteractive) SidebarHitShield(Modifier.matchParentSize())
-                    }
                 }
             }
+        }
+    }
+}
+
+private fun Modifier.dockedSidebarDismissSwipe(
+    direction: Float,
+    onDismiss: () -> Unit,
+): Modifier = pointerInput(direction) {
+    val thresholdPx = 64.dp.toPx()
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        var tracking = false
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (event.changes.count { it.pressed } > 1) break
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            if (!change.pressed) {
+                if (tracking && (change.position.x - down.position.x) * direction <= -thresholdPx) {
+                    change.consume()
+                    onDismiss()
+                }
+                break
+            }
+            val travel = change.position - down.position
+            val horizontal = travel.x * direction
+            if (!tracking) {
+                if (travel.getDistance() < viewConfiguration.touchSlop) continue
+                if (horizontal >= 0f || abs(horizontal) <= 2f * abs(travel.y)) break
+                tracking = true
+            }
+            change.consume()
         }
     }
 }

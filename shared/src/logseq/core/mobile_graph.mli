@@ -14,6 +14,7 @@ type mobile_graph_runtime =
   ; checkpoint_path : string
   ; graph_id : string
   ; e2ee : bool
+  ; mutable markdown_mirror : Markdown_mirror.t
   ; read_runtime : Graph_runtime.graph_runtime
   }
 
@@ -103,3 +104,6 @@ val search_page : mobile_graph -> ?journal_day:int -> offset:int -> limit:int ->
 val node_icon : mobile_graph -> string -> Yojson.Basic.t option
 
 val empty_journals : mobile_graph -> (Cache_model.entity_summary * int) list
+
+val flush_markdown_mirror : mobile_graph -> force:bool -> mirror_root:string option -> asset_path:(string -> string option) -> (string * Markdown_mirror.report, string) result
+val acknowledge_markdown_mirror : mobile_graph -> graph_id:string -> revision:int -> (unit,string) result

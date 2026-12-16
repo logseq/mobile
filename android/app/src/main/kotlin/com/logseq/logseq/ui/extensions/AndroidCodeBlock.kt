@@ -97,6 +97,8 @@ internal fun rememberHighlightedCode(code: String, language: String): AnnotatedS
 @Composable
 internal fun AndroidCodeBlock(code: String, language: String) {
     val annotated = rememberHighlightedCode(code, language)
+    val style = MaterialTheme.typography.bodySmall
+    val scale = com.logseq.logseq.LocalEditorAppearance.current.scale
     Surface(
         shape = RoundedCornerShape(8.dp),
         color = if (LocalShowCodeLanguage.current) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
@@ -110,7 +112,8 @@ internal fun AndroidCodeBlock(code: String, language: String) {
             Text(
                 annotated,
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                style = style.copy(fontFamily = FontFamily.Monospace,
+                    fontSize = style.fontSize * scale, lineHeight = style.lineHeight * scale),
                 softWrap = false,
             )
         }
