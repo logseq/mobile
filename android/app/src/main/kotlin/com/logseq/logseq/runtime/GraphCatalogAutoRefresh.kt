@@ -5,7 +5,8 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 
 // Kotlin port of the former graph_catalog_auto_refresh.dart +
@@ -24,7 +25,7 @@ internal class GraphCatalogAutoRefresh(
 ) {
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
     private var periodicTask: ScheduledFuture<*>? = null
-    private var activeRefresh: Job? = null
+    private var activeRefresh: Deferred<Boolean>? = null
     private var catalogFingerprint: String? = null
 
     fun rememberCatalog(response: String) {
@@ -48,25 +49,24 @@ internal class GraphCatalogAutoRefresh(
         trace("periodic.stop")
     }
 
-    suspend fun refresh(): Boolean {
-        activeRefresh?.let {
-            it.join()
-            return true
+    suspend fun refresh(retryTransient: Boolean = false): Boolean {
+        activeRefresh?.let { current ->
+            val success = current.await()
+            // A background request may belong to the previous session.
+            if (success || !retryTransient) return success
         }
-        val job = scope.launch {
-            run()
+        val request = scope.async { run(retryTransient) }
+        activeRefresh = request
+        return try {
+            request.await()
+        } finally {
+            if (activeRefresh === request) activeRefresh = null
         }
-        activeRefresh = job
-        job.join()
-        activeRefresh = null
-        return lastRefreshResult
     }
 
-    @Volatile private var lastRefreshResult: Boolean = false
-
-    private suspend fun run() {
+    private suspend fun run(retryTransient: Boolean): Boolean {
         trace("refresh.start")
-        val response = GraphCatalogClient(callCore).refresh()
+        val response = GraphCatalogClient(callCore).refresh(retryTransient)
         val decoded = try {
             JSONObject(response)
         } catch (_: Throwable) {
@@ -78,19 +78,17 @@ internal class GraphCatalogAutoRefresh(
                 "refresh.rejected code=${error?.optString("code") ?: "unknown"} " +
                     "message=${error?.optString("message") ?: "Unknown core response"}"
             )
-            lastRefreshResult = false
-            return
+            return false
         }
         val fingerprint = fingerprintFromEnvelope(decoded)
         if (fingerprint != null && fingerprint == catalogFingerprint) {
             trace("refresh.unchanged")
-            lastRefreshResult = true
-            return
+            return true
         }
         applyCoreResponse(response)
         catalogFingerprint = fingerprint
         trace("refresh.complete")
-        lastRefreshResult = true
+        return true
     }
 
     private fun fingerprint(response: String): String? = try {

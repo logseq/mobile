@@ -19,6 +19,7 @@ internal data class CoreStartupState(
 
 internal data class CoreBootstrapResult(
     val catalogResponse: String,
+    val catalogEmpty: Boolean,
     val graphResponse: String?,
     val localGraphIds: List<String>,
 )
@@ -79,6 +80,7 @@ internal class CoreBootstrap(
 
         return CoreBootstrapResult(
             catalogResponse = catalogResponse,
+            catalogEmpty = (catalog.optJSONArray("graphs")?.length() ?: 0) == 0,
             graphResponse = graphResponse,
             localGraphIds = state.localGraphIds,
         )

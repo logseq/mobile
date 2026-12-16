@@ -5,14 +5,19 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 // Network waits happen between short core calls, leaving native UI events available.
-internal class GraphCatalogClient(private val callCore: suspend (String) -> String) {
-    suspend fun refresh(): String {
+internal class GraphCatalogClient(
+    private val callCore: suspend (String) -> String,
+    private val send: (AndroidPendingSyncRequest) -> AndroidPendingSyncResult = AndroidPendingSyncTransport::send,
+) {
+    suspend fun refresh(retryTransient: Boolean = false): String {
         val prepared = JSONObject(call("prepareGraphCatalog", JSONObject()))
         if (!prepared.optBoolean("ok")) return prepared.toString()
         val result = prepared.getJSONObject("result")
         val request = result.optJSONObject("request") ?: return prepared.toString()
         val response = withContext(Dispatchers.IO) {
-            AndroidPendingSyncTransport.send(AndroidPendingSyncRequest.fromJson(request))
+            val pending = AndroidPendingSyncRequest.fromJson(request)
+            val first = send(pending)
+            if (retryTransient && (first.status == null || first.status in 500..599)) send(pending) else first
         }
         return call("completeGraphCatalog", JSONObject()
             .put("baseUrl", result.getString("baseUrl")).put("token", result.getString("token"))

@@ -799,9 +799,18 @@ let reconcile_authoritative_blocks session =
        Rpc.reconcile_authoritative_blocks (state session).model blocks
      | None -> ())
 
-let discover_graphs session (config : Api.api_config) =
+let discover_graphs_with_retry ?(retry_transient = false) session
+    (config : Api.api_config) =
   debug "graph discovery started";
-  match (host session).send (Api.graphs_request config) with
+  let request = Api.graphs_request config in
+  let send () = (host session).send request in
+  let response =
+    match send () with
+    | Error _ when retry_transient -> send ()
+    | Ok { status; _ } when retry_transient && status >= 500 && status < 600 -> send ()
+    | response -> response
+  in
+  match response with
   | Error message -> Error message
   | Ok response ->
     if response.status < 200 || response.status >= 300 then begin
@@ -827,6 +836,8 @@ let discover_graphs session (config : Api.api_config) =
          Error
            ("Could not parse Logseq graphs response: "
             ^ Printexc.to_string error))
+
+let discover_graphs session config = discover_graphs_with_retry session config
 
 let resolve_graph (config : Api.api_config) =
   if not (String_kit.is_blank config.graph_id) then begin
@@ -2748,7 +2759,10 @@ let rec dispatch session action payload =
     (match s.config with
      | Some config ->
        if String_kit.is_blank config.Api.graph_id then
-         match discover_graphs session config with
+         let retry_transient =
+           not (String_kit.is_blank config.Api.token) && s.available_graphs = []
+         in
+         match discover_graphs_with_retry ~retry_transient session config with
          | Ok () -> snapshot_visible session
          | Error message ->
            Rpc.failure "graph_discovery_failed" message
