@@ -49,6 +49,7 @@ let request ~now ~fresh_id payload =
     | "recording-transcribed" -> let* uuid = string fields "uuid" in let* text = text () in
       json "completeAssetTranscription" ["parentId", `String uuid; "text", `String text]
     | "load-page-references" -> raw "loadPageReferences"
+    | "document-titles" -> raw "documentTitles"
     | "hydrate-outliner-rows" -> raw "hydrateOutlinerRows"
     | "search-nodes" -> (match List.assoc_opt "value" fields with
       | Some (`Int day) -> let* query = text () in

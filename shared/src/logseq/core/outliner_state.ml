@@ -93,6 +93,8 @@ type outliner_priority =
 type outliner_message =
   | Tap_block of string
   | Tap_block_at of string * int
+  | Keyboard_edit of string * int
+  | Select_blocks of string list
   | Long_press_block of string
   | Toggle_block_selection of string
   | Block_toolbar of string * outliner_toolbar
@@ -1605,8 +1607,20 @@ let rec update context (state : outliner_state) message =
     }
   in
   match message with
-  | Tap_block uuid | Tap_block_at (uuid, _) ->
-    if not (Sset.is_empty state.selected) then
+  | Select_blocks ids ->
+    let selected = Sset.of_list ids in
+    let missing = List.fold_left (fun set (block : Model.block) ->
+      Sset.remove block.uuid set) selected context.blocks in
+    if Sset.is_empty selected || not (Sset.is_empty missing) then step state []
+    else step {state with editing = None; selected; autocomplete = None}
+      (commit_effect ~trim:true context state.editing)
+  | Keyboard_edit (uuid, offset) when Option.fold ~none:false ~some: (fun (draft : editor_draft) -> draft.uuid = uuid) state.editing ->
+    let title = (Option.get state.editing).title in
+    let caret = if offset < 0 then utf16_length title else utf16_length (prefix_at title (min (utf16_length title) offset)) in
+    update context state (Caret_moved caret)
+  | Keyboard_edit (uuid, _) | Tap_block uuid | Tap_block_at (uuid, _) ->
+    let keyboard = match message with Keyboard_edit _ -> true | _ -> false in
+    if not keyboard && not (Sset.is_empty state.selected) then
       step { state with selected = toggle_member state.selected uuid } [ Haptic Selection ]
     else
       (match find_block context uuid with
@@ -1618,6 +1632,9 @@ let rec update context (state : outliner_state) message =
               {
                 (start_editing_content context state block content
                    (match message with
+                    | Keyboard_edit (_, caret) when caret >= 0 ->
+                      let text = display_block_title context content in
+                      utf16_length (prefix_at text (min (utf16_length text) caret))
                     | Tap_block_at (_, caret) ->
                       (* Native taps use stored title offsets; editor text resolves UUID references. *)
                       let caret = max 0 (min (utf16_length content.title) caret) in

@@ -66,6 +66,7 @@ internal fun GraphFilesDialog(runtime: LogseqRuntime) {
         confirmLabel = strings.close,
         confirmEnabled = !runtime.graphFilesBusy,
         onConfirm = runtime::closeGraphFiles,
+        onToggleShortcutHelp = { ShortcutHelp.visible = !ShortcutHelp.visible },
     ) {
         // 1. ZIP backups section
         Column(

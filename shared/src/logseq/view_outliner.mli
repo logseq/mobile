@@ -1,6 +1,7 @@
 val with_outliner_scroll_retention : ?collapsed:string list Signal.signal -> Lui_elements.t -> Lui_elements.t
 
 val outliner_bottom_spacer : Model.logseq_model Signal.signal -> Lui_elements.t
+val keyboard_move : Model.logseq_model -> string option ref -> string -> string -> int -> Model.logseq_action option
 val with_outliner_blank_space : Model.logseq_model Signal.signal ->
   (Model.logseq_action -> bool) -> Lui_elements.t -> Lui_elements.t
 val outliner_blank_start : unit -> Lui_elements.t

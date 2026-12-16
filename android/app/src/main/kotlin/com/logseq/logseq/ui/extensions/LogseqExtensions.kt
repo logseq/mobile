@@ -45,6 +45,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -644,7 +649,14 @@ private fun SearchPresentation(context: LuiExtensionContext) {
     BackHandler {
         if (depth > 0) context.emit("back", "count" to 1) else context.emit("dismiss")
     }
-    Surface(modifier = Modifier.fillMaxSize().testTag("native-search-presentation"),
+    Surface(modifier = Modifier.fillMaxSize().testTag("native-search-presentation")
+        .onPreviewKeyEvent { event ->
+            if (event.key != Key.Escape || event.type != KeyEventType.KeyDown) false
+            else {
+                if (depth > 0) context.emit("back", "count" to 1) else dismiss()
+                true
+            }
+        },
         color = MaterialTheme.colorScheme.background) {
         Column {
             Column(Modifier.weight(1f)) {

@@ -1,5 +1,14 @@
 package com.logseq.logseq.ui.extensions
 
+import androidx.compose.foundation.focusable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import com.logseq.logseq.runtime.NativeEditorInput
+import com.logseq.logseq.ui.DocumentFind
+import org.json.JSONObject
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
@@ -85,12 +94,19 @@ internal fun LuiExtensionRegistry.registerOutlinerBlankSpace() {
     register(
         "outliner-blank-space",
         "lui-extension-v1|20:outliner-blank-space|profiles:android/kotlin|standard-children:1|children:|" +
-            "properties:5:edges:string:required:none|events:4:edit[4:edge:string:required,4:uuid:string:required]",
+            "properties:5:edges:string:required:none,8:document:string:required:none,8:selected:bool:required:none|" +
+            "events:4:edit[4:edge:string:required,4:uuid:string:required],8:keyboard[5:value:string:required]",
         acceptsStandardChildren = true,
-        properties = listOf(LuiExtensionProperty("edges", LuiExtensionValueKind.STRING, required = true)),
+        properties = listOf(
+            LuiExtensionProperty("edges", LuiExtensionValueKind.STRING, required = true),
+            LuiExtensionProperty("selected", LuiExtensionValueKind.BOOLEAN, required = true),
+            LuiExtensionProperty("document", LuiExtensionValueKind.STRING, required = true),
+        ),
         events = listOf(LuiExtensionEventSchema("edit", listOf(
             LuiExtensionProperty("edge", LuiExtensionValueKind.STRING, required = true),
             LuiExtensionProperty("uuid", LuiExtensionValueKind.STRING, required = true),
+        )), LuiExtensionEventSchema("keyboard", listOf(
+            LuiExtensionProperty("value", LuiExtensionValueKind.STRING, required = true)
         ))),
     ) { OutlinerBlankSpace(this) }
     register(
@@ -113,7 +129,10 @@ internal fun LuiExtensionRegistry.registerOutlinerBlankSpace() {
         properties = listOf(LuiExtensionProperty("block-id", LuiExtensionValueKind.STRING, required = true)),
         events = emptyList(),
     ) {
-        Box(Modifier.fillMaxWidth().then(outlinerBlankSpaceRow(string("block-id").orEmpty(), true))) { Children() }
+        val uuid = string("block-id").orEmpty()
+        val keys = LocalOutlineKeys.current
+        Box(Modifier.fillMaxWidth().then(outlinerBlankSpaceRow(uuid, true))
+            .onKeyEvent { keys?.blockKey(it, uuid) == true }) { Children() }
     }
 }
 
@@ -136,8 +155,29 @@ private fun OutlinerBlankSpace(context: LuiExtensionContext) {
     val currentEdges by rememberUpdatedState(edges)
     val currentContext by rememberUpdatedState(context)
     val blocked by rememberUpdatedState(LocalSidebarBlocksMain.current)
-    CompositionLocalProvider(LocalBlankSpaceRows provides registry) {
-        Box(Modifier.fillMaxSize().onGloballyPositioned { registry.surface = it }.pointerInput(registry) {
+    val surface = remember {
+        DocumentFind.Surface { command, source, offset ->
+            NativeEditorInput.flush()
+            val payload = JSONObject().put("command", command).put("source", source).put("offset", offset)
+            currentContext.emit("keyboard", "value" to payload.toString())
+        }
+    }
+    val selected = context.bool("selected") == true
+    val focus = remember { FocusRequester() }
+    DisposableEffect(surface) {
+        DocumentFind.attach(surface)
+        onDispose { DocumentFind.detach(surface) }
+    }
+    val document = context.string("document").orEmpty()
+    LaunchedEffect(document) { DocumentFind.receive(surface, document) }
+    LaunchedEffect(selected, blocked, DocumentFind.visible) {
+        if (selected && !blocked && !DocumentFind.visible) focus.requestFocus()
+    }
+    CompositionLocalProvider(LocalBlankSpaceRows provides registry, LocalOutlineKeys provides surface) {
+        Box(Modifier.fillMaxSize().focusRequester(focus)
+            .onPreviewKeyEvent { selected && !blocked && surface.blockKey(it) }
+            .focusable(enabled = selected && !blocked)
+            .onGloballyPositioned { registry.surface = it }.pointerInput(registry) {
             awaitEachGesture {
                 // Observe after children: links, controls, text selection and scrolling take priority.
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)

@@ -28,6 +28,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import com.logseq.logseq.ui.LocalAppUnscaledDensity
+import com.logseq.logseq.ui.ProvideForwardedAppDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.draw.alpha
@@ -355,13 +357,17 @@ private data class OpenedPdf(val document: PdfDocument, val file: File)
                     modifier = Modifier.testTag("pdf.highlight")) { Text("Highlight") }
             }
             Box {
+                val appDensity = LocalDensity.current
+                val unscaledDensity = LocalAppUnscaledDensity.current
                 TextButton(onClick = { colorsOpen = true }) { Text(color.replaceFirstChar { it.uppercase() }) }
                 DropdownMenu(expanded = colorsOpen, onDismissRequest = { colorsOpen = false }) {
-                    colors.forEach { choice -> DropdownMenuItem(text = { Text(choice.replaceFirstChar { it.uppercase() }) }, onClick = {
-                        color = choice
-                        colorsOpen = false
-                        selectedID?.let { latestSend(JSONObject().put("action", "recolor").put("id", it).put("color", choice)) }
-                    }) }
+                    ProvideForwardedAppDensity(appDensity, unscaledDensity) {
+                        colors.forEach { choice -> DropdownMenuItem(text = { Text(choice.replaceFirstChar { it.uppercase() }) }, onClick = {
+                            color = choice
+                            colorsOpen = false
+                            selectedID?.let { latestSend(JSONObject().put("action", "recolor").put("id", it).put("color", choice)) }
+                        }) }
+                    }
                 }
             }
             TextButton(onClick = { latestSend(JSONObject().put("action", "open-annotations")) }) { Text("Notes") }

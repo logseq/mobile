@@ -53,7 +53,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onKeyShortcut(keyCode: Int, event: KeyEvent): Boolean {
         // Unhandled shortcuts also reach a reading view with no focused field.
-        // Focused editors consume theirs in the Compose pre-IME path first.
         val action = editorShortcutAction(event)
         if (::runtime.isInitialized && action != null && runtime.handleEditorShortcut(action)) return true
         return super.onKeyShortcut(keyCode, event)

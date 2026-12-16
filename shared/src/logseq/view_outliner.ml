@@ -2309,6 +2309,94 @@ let blank_space_edges (current : Model.logseq_model) =
     | row :: rest -> group ((first, last) :: acc) row row rest in
   match current.outliner_rows with [] -> [] | first :: rest -> group [] first first rest
 
+(* The projection already contains the displayed order, including folded subtrees
+   and journal boundaries. Never use UUID order or mounted rows for navigation. *)
+let keyboard_row (row : Model.outline_row) =
+  not (row.is_asset || row.opens_as_page || row.row_is_embed)
+
+let keyboard_move (current : Model.logseq_model) anchor command source offset =
+  let rows = current.outliner_rows in
+  let selected = current.outliner_selected_block_ids in
+  let editing = Option.map (fun (e : Model.outliner_editing) -> e.editing_uuid) current.outliner_editing in
+  let id (row : Model.outline_row) = row.row_uuid in
+  let lookup uuid = List.find_opt (fun row -> id row = uuid && keyboard_row row) rows in
+  let block_mode = selected <> [] || source <> "" || command = "extendUp" || command = "extendDown" in
+  let eligible row = block_mode || keyboard_row row in
+  let neighbour up uuid =
+    let rec loop previous = function
+      | [] -> None
+      | row :: rest when id row = uuid ->
+        if up then previous else List.find_opt eligible rest
+      | row :: rest -> loop (if eligible row then Some row else previous) rest in
+    loop None rows in
+  let selected_rows () =
+    let ids = Outliner_state.Sset.of_list selected in
+    List.filter (fun row -> Outliner_state.Sset.mem (id row) ids) rows in
+  let edge up rows = if up then List.nth_opt rows 0 else Model.last_opt rows in
+  let edit caret row = Model.KeyboardEdit (id row, caret) in
+  let select row = anchor := Some (id row); Model.SelectOutlinerBlocks [id row] in
+  let up = List.mem command ["up"; "left"; "extendUp"; "first"; "collapse"] in
+  let origin = if source <> "" then Some source else editing in
+  let endpoint () = if selected = [] then Option.bind origin lookup else edge up (selected_rows ()) in
+  match command with
+  | "search" -> Some Model.OpenSearch
+  | "dismiss" -> Some (Model.EditorCompletion ("dismissAutocomplete", ""))
+  | "open" -> Option.map (edit offset) (lookup source)
+  | "first" | "last" ->
+    let target = if up then List.find_opt keyboard_row rows
+      else List.fold_left (fun last row -> if keyboard_row row then Some row else last) None rows in
+    Option.map (edit (if up then 0 else -1)) target
+  | "collapse" | "expand" ->
+    Option.bind (endpoint ()) (fun row ->
+      if row.has_children && row.is_collapsed <> up then Some (Model.ToggleOutlinerCollapsed (id row)) else None)
+  | "selectAll" ->
+    (match List.map id rows with
+     | [] -> None | first :: _ as ids -> anchor := Some first; Some (Model.SelectOutlinerBlocks ids))
+  | "select" -> Option.map select (endpoint ())
+  | "extendUp" | "extendDown" ->
+    (match selected_rows () with
+     | [] -> Option.map select (Option.bind origin lookup)
+     | first :: _ as members ->
+       let last = Option.value ~default:first (Model.last_opt members) in
+       let fixed = match !anchor with
+         | Some uuid when uuid = id first || uuid = id last -> uuid
+         | _ -> if up then id last else id first in
+       anchor := Some fixed;
+       let active = if fixed = id first then last else first in
+       Option.map (fun target ->
+         let rec range acc started = function
+           | [] -> List.rev acc
+           | row :: rest ->
+             let uuid = id row in
+             let boundary = uuid = fixed || uuid = id target in
+             let acc = if started || boundary then uuid :: acc else acc in
+             if boundary && (started || fixed = id target) then List.rev acc
+             else range acc (started || boundary) rest in
+         Model.SelectOutlinerBlocks (range [] false rows))
+         (neighbour up (id active)))
+  | "unselect" | "left" | "right" when selected <> [] || source <> "" ->
+    let members = List.filter keyboard_row (selected_rows ()) in
+    let target = if selected = [] then Option.bind origin lookup
+      else if command = "unselect" then
+        (match !anchor with Some uuid when List.mem uuid selected ->
+           (match lookup uuid with Some _ as row -> row | None -> edge true members)
+         | _ -> edge true members)
+      else edge up members in
+    Option.map (edit (if up then 0 else -1)) target
+  | "up" | "down" | "left" | "right" ->
+    let target = match endpoint () with
+      | Some row -> neighbour up (id row)
+      | None when origin = None && selected = [] -> edge (not up) (List.filter keyboard_row rows)
+      | None -> None in
+    (match target, current.outliner_editing with
+     | None, Some draft when not block_mode ->
+       (* An explicit acknowledgement also releases typing at a document boundary. *)
+       Some (Model.KeyboardEdit (draft.editing_uuid, draft.caret_utf16_offset))
+     | _ -> Option.map (if block_mode then select else edit offset) target)
+  | ("indent" | "outdent" | "moveUp" | "moveDown" | "copy" | "cut" | "delete" | "unselect" | "task")
+    when editing <> None || selected <> [] -> Some (Model.PerformOutlinerToolbarAction command)
+  | _ -> None
+
 let with_outliner_blank_space model_source send content : t =
   custom (fun outer parent ->
     if Lui_ui.host outer <> KotlinHost then mount outer ?parent content else
@@ -2328,7 +2416,29 @@ let with_outliner_blank_space model_source send content : t =
         (`List (List.map (fun (first, last) -> `Assoc [
           "first", `String first.Model.row_uuid; "last", `String last.Model.row_uuid])
           (blank_space_edges current))))) inputs);
+    let anchor = ref None in
+    Lui_ui.extension_property_signal context node "document" (Signal.map
+      (fun (model : Model.logseq_model) -> StringValue (match model.document_find with
+        | None -> "" | Some (_, titles) -> titles)) model_source);
+    Lui_ui.extension_property_signal context node "selected" (Signal.map
+      (fun (model : Model.logseq_model) -> BoolValue (model.outliner_selected_block_ids <> [])) inputs);
     Lui_ui.on_event context node (function
+      | ExtensionEvent (_, _, "keyboard", fields) ->
+        let current = Signal.sample model_source in
+        (try
+           let open Yojson.Basic.Util in
+           let event = Yojson.Basic.from_string (View_base.extension_string fields "value") in
+           let command = member "command" event |> to_string in
+           let source = member "source" event |> to_string_option |> Option.value ~default:"" in
+           let offset = member "offset" event |> to_int_option |> Option.value ~default:0 in
+           if command = "read" then begin
+             let ids = List.filter_map (fun row ->
+               if keyboard_row row then Some row.Model.row_uuid else None) current.outliner_rows in
+             ignore (send (Model.ReadDocument ids))
+           end else if command = "release" then ignore (send Model.ReleaseDocument)
+           else Option.iter (fun action -> ignore (send action))
+             (keyboard_move current anchor command source offset)
+         with Yojson.Json_error _ | Yojson.Basic.Util.Type_error _ -> ())
       | ExtensionEvent (_, _, "edit", values) ->
         let current = Signal.sample model_source in
         (match String_map.find_opt "uuid" values, String_map.find_opt "edge" values with

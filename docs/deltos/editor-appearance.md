@@ -5,26 +5,41 @@ Markdown-Spiegel werden durch Darstellungsänderungen nicht verändert.
 
 ## Bedienung
 
-Die Seitenleiste enthält das Zahnrad für die allgemeinen Einstellungen.
-`Strg` + `,` öffnet dieselben Einstellungen direkt. Unter »Schrift und Cursor«
-stehen Textgröße, Cursorform und Blinken zur Verfügung.
+Das Zahnrad in der Seitenleiste öffnet die allgemeinen Einstellungen. Unter
+»Schrift und Cursor« lassen sich Notiztext, Oberfläche, Cursorform und Blinken
+getrennt einstellen. Die gespeicherte Notizgröße bleibt bei einem Update erhalten.
+Die Oberfläche startet bei 100 Prozent.
 
-| Tastenkürzel | Wirkung |
+Für die folgenden Befehle funktionieren Strg und die Mac-Befehlstaste ⌘ (Meta)
+gleichzeitig ohne Profilwechsel.
+
+| Taste mit Strg oder ⌘ | Wirkung |
 | --- | --- |
-| `Strg` + `+` oder `Strg` + `=` | Notiztext um zehn Prozentpunkte vergrößern |
-| `Strg` + `−` | Notiztext um zehn Prozentpunkte verkleinern |
-| `Strg` + `0` | Notiztext auf 100 Prozent zurücksetzen |
-| `Strg` + `,` | Allgemeine Einstellungen öffnen |
+| `+` oder `=` | Oberfläche um zehn Prozentpunkte vergrößern |
+| `−` | Oberfläche um zehn Prozentpunkte verkleinern |
+| `0` | Oberfläche auf 100 Prozent zurücksetzen |
+| `,` | Allgemeine Einstellungen öffnen |
+| `F` | Im aktuellen Dokument suchen |
+| `K` | Im Graphen suchen |
+| `/` oder `?` | Tastenkürzel nachschlagen |
 
-Die Textgröße reicht von 70 bis 200 Prozent, zusätzlich zur Android-Systemschriftgröße.
-Sie gilt für Notiztext, Überschriften, Code und Formeln in Leseansicht und Editor.
-Die Seitenleiste und die übrigen Bedienelemente behalten ihre Größe. Die Auswahl
-bleibt beim Ändern der Schriftgröße erhalten. Die Ziffernblock-Tasten werden
-unterstützt. Ein deutsches `Strg` + `ß` wird nicht als Minus interpretiert.
+Der Zoom reicht von 80 bis 160 Prozent und umfasst Notizfläche, Seitenleiste,
+Menüs und Dialoge. Die zusätzliche Notizgröße von 70 bis 200 Prozent betrifft
+Notiztext, Überschriften, Code und Formeln. Die Android-Systemschriftgröße gilt
+weiterhin. Auch die Ziffernblocktasten lassen sich zum Zoomen verwenden.
 
-Die Erkennung verwendet das Zeichenlayout des Android-Tastenereignisses. Bei
-externen Tastaturen müssen das Android-Layout und eine etwaige Weiterleitung
-durch die Eingabemethode dazu passen.
+Die Dokumentensuche berücksichtigt die aufgeklappten Blöcke der aktuellen
+Ansicht, auch außerhalb des Bildschirms. Eingabe und Umschalt+Eingabe springen
+zum nächsten oder vorherigen Treffer. Esc schließt die Suche.
+
+Deltos wertet die von Android übermittelten Tasten und Zeichen aus. Bei einer
+abweichenden Android-Belegung kann Plektra die Kürzel nach dem gewählten
+Tastaturlayout übersetzen. Wer in Plektra zusätzlich Mac-Kurzbefehle aktiviert
+hat, kann Deltos als App mit nativer Mac-Unterstützung auswählen. Android kann
+Meta-Kürzel schon vor der Weitergabe an die App abfangen. In diesem Fall
+kann der optionale Command-Tastenfilter in Plektra die unterstützten Kürzel
+an das aktive Textfeld weiterleiten. Dafür ist eine gesonderte Freigabe in den
+Android-Bedienungshilfen erforderlich. Strg funktioniert unabhängig davon.
 
 Registrierte Einstellungsziele sind `logseq://settings/general` und
 `logseq://settings/editor`. Das Zahnrad und der Host-Einstieg verwenden gemeinsam
@@ -64,6 +79,17 @@ Ohne Fokus, bei einer Textauswahl und bei deaktiviertem Eingabefeld wird sie nic
 gezeichnet. Bei ausgeschaltetem Blinken läuft kein Blinktimer.
 
 ## Outliner mit Tastatur und Touch
+
+Die Pfeiltasten bewegen den Cursor im Text und wechseln an den Rändern zum
+benachbarten editierbaren Block. Umschalt+↑ oder Umschalt+↓ wählt am oberen
+oder unteren Zeilenrand zuerst den aktuellen Block aus. Weitere Tastendrücke
+erweitern die Auswahl oder verkleinern sie in Gegenrichtung. Bilder und
+eingebettete Blöcke innerhalb des Bereichs gehören zur Auswahl.
+
+Esc wechselt aus dem Text zur Blockauswahl. Bei ausgewählten Blöcken öffnet
+← den Textanfang, → oder Eingabe das Textende. Strg+↑ und Strg+↓ klappen
+Unterblöcke ein und aus. Alt+Umschalt+↑/↓ oder ⌘+Umschalt+↑/↓ verschieben
+Blöcke. Strg+Pos1/Ende und ⌘+↑/↓ springen zum Dokumentanfang oder -ende.
 
 Tab rückt normale Listenblöcke ein, Shift-Tab rückt sie aus. In Codeblöcken bleibt
 Tab eine Texteingabe. Bei geöffneter Vervollständigung bestätigt Tab den Vorschlag

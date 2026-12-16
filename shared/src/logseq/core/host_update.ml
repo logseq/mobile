@@ -67,6 +67,7 @@ type host_update =
   | Confirm_outliner_delete
   | Open_capture
   | Open_settings
+  | Open_search
   | Resume_settings
   | Open_pushed_discussion of string * string
   | Push_preference of bool * bool * bool
@@ -177,6 +178,7 @@ let decode kind payload =
     | "confirm-outliner-delete" -> Ok Confirm_outliner_delete
     | "open-capture" -> Ok Open_capture
     | "open-settings" -> Ok Open_settings
+    | "open-search" -> Ok Open_search
     | "resume-settings" -> Ok Resume_settings
     | "open-pushed-discussion" -> Ok (Open_pushed_discussion (string_field "graphId" value, string_field "eventId" value))
     | "push-preference" -> Ok (Push_preference

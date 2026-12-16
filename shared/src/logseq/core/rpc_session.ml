@@ -854,7 +854,7 @@ let outliner_action_context session context message =
   let current = (state session).outliner_state in
   let targets = Outliner.interaction_targets current |> Outliner.Sset.elements in
   let targets = match message with
-    | Outliner.Tap_block uuid | Tap_block_at (uuid, _) | Long_press_block uuid
+    | Outliner.Tap_block uuid | Tap_block_at (uuid, _) | Keyboard_edit (uuid, _) | Long_press_block uuid
     | Toggle_block_selection uuid | Block_toolbar (uuid, _) | Toggle_collapsed uuid | Zoom_in uuid -> uuid :: targets
     | Drop_blocks value -> value.target_uuid :: targets
     | Set_task_status value -> value.status_uuid :: targets
@@ -1384,6 +1384,28 @@ let select_graph session payload =
      | None ->
        Rpc.failure "unknown_graph" "The selected graph is not available")
   | _ -> Rpc.failure "invalid_params" "selectGraph requires a graph id"
+
+(* Fetch only text in projection order. Hydrating every row would also parse
+   markup and load media metadata for blocks well outside the viewport. *)
+let document_titles session payload =
+  try match Yojson.Basic.from_string (Option.value ~default:"[]" payload) with
+  | `List (`Int request :: ids) ->
+    let context = outliner_context session in
+    let by_id = Hashtbl.create (List.length ids) in
+    List.iter (fun (block : Model.block) -> Hashtbl.replace by_id block.uuid block) context.blocks;
+    let editing = (state session).outliner_state.editing in
+    let titles = List.filter_map (function
+      | `String id -> Option.map (fun block ->
+          let title = match editing with
+            | Some draft when draft.uuid = id -> draft.title
+            | _ -> Outliner.display_block_title context block in
+          `List [`String id; `String title]) (Hashtbl.find_opt by_id id)
+      | _ -> None) ids in
+    success session (Rpc.json_object ["isOutlinerContentPatch", `Bool true;
+      "selectedGraphId", (match (state session).config with Some config -> `String config.Api.graph_id | None -> `Null);
+      "documentRequest", `Int request; "documentTitles", `String (Yojson.Basic.to_string (`List titles))])
+  | _ -> Rpc.failure "invalid_params" "Expected request and document IDs"
+  with Yojson.Json_error message -> Rpc.failure "invalid_params" message
 
 let hydrate_outliner_rows session payload =
   try
@@ -2969,6 +2991,7 @@ let rec dispatch session action payload =
     with_object "setJournalTitleFormat" payload "A date format is required"
       (fun _ fields -> set_journal_title_format session fields)
   | "selectPage" -> select_page session payload
+  | "documentTitles" -> document_titles session payload
   | "hydrateOutlinerRows" -> hydrate_outliner_rows session payload
   | "queryBlock" ->
     (match payload, query_db session with

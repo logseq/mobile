@@ -514,8 +514,10 @@ let extension_registry () =
   Lui_extension.register_component registry (outliner_bottom_spacer_schema ());
   Lui_extension.register_component registry (let open Lui_protocol in let open Lui_extension in
     component "outliner-blank-space" [profile AndroidOS KotlinHost] true []
-      [property "edges" StringScalar true None]
-      [event "edit" [event_field "edge" StringScalar true; event_field "uuid" StringScalar true]]);
+      [property "edges" StringScalar true None; property "selected" BoolScalar true None;
+       property "document" StringScalar true None]
+      [event "edit" [event_field "edge" StringScalar true; event_field "uuid" StringScalar true];
+       event "keyboard" [event_field "value" StringScalar true]]);
   Lui_extension.register_component registry (let open Lui_protocol in let open Lui_extension in
     component "outliner-blank-marker" [profile AndroidOS KotlinHost] true []
       [property "kind" StringScalar true None] []);

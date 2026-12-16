@@ -1,5 +1,6 @@
 package com.logseq.logseq.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
@@ -37,6 +38,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
@@ -99,7 +101,16 @@ internal fun LogseqApp(runtime: LogseqRuntime) {
             applyAndroidSystemBarAppearance(window, dark, colorScheme.background.toArgb())
         }
     }
-    CompositionLocalProvider(LocalEditorAppearance provides runtime.editorAppearance.value) {
+    val appearance = runtime.editorAppearance.value
+    val (unscaledDensity, appDensity) = rememberScaledAppDensity(appearance.uiPercent)
+    val uiLanguage = rememberDeltosUiLanguage(runtime.effectiveLanguage)
+    val documentFindStrings = rememberDocumentFindStrings(uiLanguage)
+    CompositionLocalProvider(
+        LocalAppUnscaledDensity provides unscaledDensity,
+        LocalDensity provides appDensity,
+        LocalEditorAppearance provides appearance,
+        LocalDeltosUiLanguage provides uiLanguage,
+    ) {
     MaterialExpressiveTheme(
         colorScheme = colorScheme,
         typography = LogseqTheme.typography,
@@ -160,22 +171,59 @@ internal fun LogseqApp(runtime: LogseqRuntime) {
                         CircularProgressIndicator(Modifier.testTag("spinner.graph-loading"))
                     }
                 } else if (rootId != null) {
-                    Box(host.padding(padding).consumeWindowInsets(padding).logseqContentHostInsets().editorSizeShortcuts(runtime)) {
-                        runtime.backend.Content(rootId)
-                        DeleteConfirmationDialog()
+                    Column(host.padding(padding).consumeWindowInsets(padding).logseqContentHostInsets().editorShortcuts(runtime::handleEditorShortcut)) {
+                        if (DocumentFind.visible) {
+                            DocumentFindBar(
+                                query = DocumentFind.query,
+                                position = DocumentFind.position,
+                                count = DocumentFind.count,
+                                focusRevision = DocumentFind.focusRevision,
+                                strings = documentFindStrings,
+                                onQueryChange = DocumentFind::change,
+                                onStep = DocumentFind::step,
+                                onClose = DocumentFind::close,
+                            )
+                        }
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            runtime.backend.Content(rootId)
+                            DeleteConfirmationDialog()
+                        }
                     }
+                    BackHandler(enabled = DocumentFind.visible) { DocumentFind.close() }
                 }
             }
             val error = LogseqDialogs.errorMessage
             if (error != null) {
+                val dialogDensity = LocalDensity.current
+                val dialogUnscaledDensity = LocalAppUnscaledDensity.current
                 AlertDialog(
                     onDismissRequest = LogseqDialogs::clearError,
-                    title = { Text("Error") },
-                    text = { Text(error) },
-                    confirmButton = { TextButton(onClick = LogseqDialogs::clearError) { Text("OK") } },
+                    title = {
+                        ProvideForwardedAppDensity(dialogDensity, dialogUnscaledDensity) {
+                            Text("Error")
+                        }
+                    },
+                    text = {
+                        ProvideForwardedAppDensity(dialogDensity, dialogUnscaledDensity) {
+                            Box(Modifier.verticalScroll(rememberScrollState())) {
+                                Text(error)
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        ProvideForwardedAppDensity(dialogDensity, dialogUnscaledDensity) {
+                            TextButton(onClick = LogseqDialogs::clearError) { Text("OK") }
+                        }
+                    },
                 )
             }
             if (runtime.editorAppearanceOpen) EditorAppearanceDialog(runtime)
+            if (ShortcutHelp.visible) {
+                ShortcutHelpDialog(
+                    language = uiLanguage,
+                    onDismiss = { ShortcutHelp.visible = false },
+                )
+            }
             AudioRecordingDialog(runtime.audioRecorder)
             JournalCalendarDialog()
             ImageGalleryHost()
@@ -232,11 +280,19 @@ private fun AudioRecordingDialog(recorder: com.logseq.logseq.AndroidAudioRecorde
         request.result.complete(null)
     }
 
+    val dialogDensity = LocalDensity.current
+    val dialogUnscaledDensity = LocalAppUnscaledDensity.current
+
     AlertDialog(
         onDismissRequest = { if (!request.busy && !request.result.isCompleted) cancel() },
-        title = { Text(stringResource(R.string.audio_recording)) },
+        title = {
+            ProvideForwardedAppDensity(dialogDensity, dialogUnscaledDensity) {
+                Text(stringResource(R.string.audio_recording))
+            }
+        },
         text = {
-            Column {
+            ProvideForwardedAppDensity(dialogDensity, dialogUnscaledDensity) {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     LinearProgressIndicator(progress = { state.level }, modifier = Modifier.weight(1f))
                     Text("%d:%02d".format(state.seconds / 60, state.seconds % 60), modifier = Modifier.padding(start = 12.dp))
@@ -263,13 +319,15 @@ private fun AudioRecordingDialog(recorder: com.logseq.logseq.AndroidAudioRecorde
                                 Text(stringResource(R.string.audio_language) + ": " + language.getDisplayName(displayLocale))
                             }
                             DropdownMenu(expanded = languageMenu, onDismissRequest = { languageMenu = false }) {
-                                AndroidAudioTranscriber.languages.sortedBy { it.getDisplayName(displayLocale) }.forEach { item ->
-                                    DropdownMenuItem(text = { Text(item.getDisplayName(displayLocale)) }, onClick = {
-                                        language = item
-                                        preferences.edit { putString("language", item.toLanguageTag()) }
-                                        recorder.setTranscriptionLanguage(item)
-                                        languageMenu = false
-                                    })
+                                ProvideForwardedAppDensity(dialogDensity, dialogUnscaledDensity) {
+                                    AndroidAudioTranscriber.languages.sortedBy { it.getDisplayName(displayLocale) }.forEach { item ->
+                                        DropdownMenuItem(text = { Text(item.getDisplayName(displayLocale)) }, onClick = {
+                                            language = item
+                                            preferences.edit { putString("language", item.toLanguageTag()) }
+                                            recorder.setTranscriptionLanguage(item)
+                                            languageMenu = false
+                                        })
+                                    }
                                 }
                             }
                         }
@@ -293,8 +351,10 @@ private fun AudioRecordingDialog(recorder: com.logseq.logseq.AndroidAudioRecorde
                     Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
                 }
             }
+            }
         },
         confirmButton = {
+            ProvideForwardedAppDensity(dialogDensity, dialogUnscaledDensity) {
             TextButton(
                 enabled = !request.busy && !request.result.isCompleted && !state.preparing,
                 modifier = Modifier.testTag(if (state.hasRecording) "button.audio.stop" else "button.audio.start"),
@@ -329,10 +389,13 @@ private fun AudioRecordingDialog(recorder: com.logseq.logseq.AndroidAudioRecorde
                     }
                 },
             ) { Text(stringResource(if (state.hasRecording) R.string.audio_stop else R.string.audio_start)) }
+            }
         },
         dismissButton = {
-            TextButton(enabled = (!request.busy || state.preparing) && !request.result.isCompleted, onClick = { cancel() }) {
-                Text(stringResource(android.R.string.cancel))
+            ProvideForwardedAppDensity(dialogDensity, dialogUnscaledDensity) {
+                TextButton(enabled = (!request.busy || state.preparing) && !request.result.isCompleted, onClick = { cancel() }) {
+                    Text(stringResource(android.R.string.cancel))
+                }
             }
         },
     )
@@ -340,27 +403,39 @@ private fun AudioRecordingDialog(recorder: com.logseq.logseq.AndroidAudioRecorde
 @Composable
 private fun DeleteConfirmationDialog() {
     val request = LogseqDialogs.deleteConfirmation ?: return
+    val dialogDensity = LocalDensity.current
+    val dialogUnscaledDensity = LocalAppUnscaledDensity.current
     AlertDialog(
         modifier = androidx.compose.ui.Modifier.semantics { testTagsAsResourceId = true },
         onDismissRequest = { request.result.complete(false) },
-        title = { Text(if (request.multiple) "Delete blocks?" else "Delete block?") },
+        title = {
+            ProvideForwardedAppDensity(dialogDensity, dialogUnscaledDensity) {
+                Text(if (request.multiple) "Delete blocks?" else "Delete block?")
+            }
+        },
         text = {
-            Text(
-                if (request.multiple) {
-                    "The selected blocks will be removed permanently."
-                } else {
-                    "The selected block will be removed permanently."
-                }
-            )
+            ProvideForwardedAppDensity(dialogDensity, dialogUnscaledDensity) {
+                Text(
+                    if (request.multiple) {
+                        "The selected blocks will be removed permanently."
+                    } else {
+                        "The selected block will be removed permanently."
+                    }
+                )
+            }
         },
         confirmButton = {
-            TextButton(
-                modifier = Modifier.testTag("button.outliner-delete.confirm"),
-                onClick = { request.result.complete(true) },
-            ) { Text("Delete") }
+            ProvideForwardedAppDensity(dialogDensity, dialogUnscaledDensity) {
+                TextButton(
+                    modifier = Modifier.testTag("button.outliner-delete.confirm"),
+                    onClick = { request.result.complete(true) },
+                ) { Text("Delete") }
+            }
         },
         dismissButton = {
-            TextButton(onClick = { request.result.complete(false) }) { Text("Cancel") }
+            ProvideForwardedAppDensity(dialogDensity, dialogUnscaledDensity) {
+                TextButton(onClick = { request.result.complete(false) }) { Text("Cancel") }
+            }
         },
     )
 }

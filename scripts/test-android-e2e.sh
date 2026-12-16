@@ -69,9 +69,10 @@ case $selector in
     needs_primary_button=1
     ;;
   smoke)
-    # Fresh-install smoke: bypass hosted sign-in, create a local graph, then
-    # run the capture assertions. Works without backend credentials.
-    flows=("$signed_out_flow" "$local_setup_flow" "$capture_flow")
+    # Deltos starts in the local picker. Exercise a clean install with no
+    # server override, even when the caller also runs the hosted modules.
+    unset LOGSEQ_E2E_BASE_URL
+    flows=("$local_setup_flow" "$capture_flow")
     needs_connection=0
     needs_clear_state=1
     needs_primary_button=0
@@ -200,6 +201,7 @@ case $selector in
     echo "Modules: all signed-out smoke connect capture composer autocomplete outliner hierarchy audio navigation graphs settings flashcards search rich-content youtube node-tag page-actions shortcuts sharing editor-regressions sharing-image"
     printf '%s\n' \
       "$signed_out_flow" \
+      "$local_setup_flow" \
       "$connect_flow" \
       "$capture_flow" \
       "$composer_flow" \
@@ -244,10 +246,6 @@ if (( needs_connection )); then
   : "${LOGSEQ_E2E_PASSWORD:?error: LOGSEQ_E2E_PASSWORD is required}"
   : "${LOGSEQ_E2E_BASE_URL:?error: LOGSEQ_E2E_BASE_URL is required}"
 fi
-# Modules that still sign in through the in-app Cognito form (e.g. smoke's
-# local server setup) use the shared dev-account defaults.
-LOGSEQ_E2E_USERNAME=${LOGSEQ_E2E_USERNAME:-e2etest}
-LOGSEQ_E2E_PASSWORD=${LOGSEQ_E2E_PASSWORD:-Logseq-e2e}
 
 command -v adb >/dev/null 2>&1 || die "adb is not installed"
 command -v maestro >/dev/null 2>&1 || die "Maestro CLI is not installed"
@@ -586,10 +584,10 @@ for flow in "${flows[@]}"; do
       "$app_id/.MainActivity" >/dev/null
   fi
   maestro_args=(--device "$device" test)
-  if [[ $flow == "$connect_flow" || $flow == "$local_setup_flow" ]]; then
+  if [[ $flow == "$connect_flow" ]]; then
     maestro_args+=(
-      -e "USERNAME=$LOGSEQ_E2E_USERNAME"
-      -e "PASSWORD=$LOGSEQ_E2E_PASSWORD"
+      -e "USERNAME=${LOGSEQ_E2E_USERNAME:-e2etest}"
+      -e "PASSWORD=${LOGSEQ_E2E_PASSWORD:-Logseq-e2e}"
     )
   fi
   adb -s "$device" logcat -c >/dev/null 2>&1 || true

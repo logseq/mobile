@@ -68,6 +68,13 @@ internal data class EditorAppearanceStrings(
     val shortcutSettings: String,
     val settingsLabel: String,
     val sidebarUnchanged: String,
+    val textSizeHint: String,
+    val uiScaleSection: String,
+    val uiScaleHint: String,
+    val textShortLabel: String,
+    val uiShortLabel: String,
+    val shortcutsButton: String,
+    val shortcutHelp: String,
     val cursorShapeSection: String,
     val cursorLine: String,
     val cursorBold: String,
@@ -139,6 +146,13 @@ private fun loadEditorAppearanceStrings(
     shortcutSettings = resources.getString(R.string.editor_shortcut_settings),
     settingsLabel = resources.getString(R.string.editor_settings_label),
     sidebarUnchanged = resources.getString(R.string.editor_sidebar_unchanged),
+    textSizeHint = resources.getString(R.string.editor_text_size_hint),
+    uiScaleSection = resources.getString(R.string.editor_ui_scale),
+    uiScaleHint = resources.getString(R.string.editor_ui_scale_hint),
+    textShortLabel = resources.getString(R.string.editor_text_short),
+    uiShortLabel = resources.getString(R.string.editor_ui_short),
+    shortcutsButton = resources.getString(R.string.editor_shortcuts_button),
+    shortcutHelp = resources.getString(R.string.editor_shortcut_help),
     cursorShapeSection = resources.getString(R.string.editor_cursor_shape),
     cursorLine = resources.getString(R.string.editor_cursor_line),
     cursorBold = resources.getString(R.string.editor_cursor_bold),
@@ -161,12 +175,19 @@ private val germanEditorAppearanceStrings = EditorAppearanceStrings(
     smaller = "Kleiner",
     larger = "Größer",
     reset = "Zurücksetzen",
-    shortcutIncrease = "Strg +",
-    shortcutDecrease = "Strg −",
-    shortcutReset = "Strg 0",
-    shortcutSettings = "Strg ,",
+    shortcutIncrease = "Strg/⌘ +",
+    shortcutDecrease = "Strg/⌘ −",
+    shortcutReset = "Strg/⌘ 0",
+    shortcutSettings = "Strg/⌘ ,",
     settingsLabel = "Einstellungen",
     sidebarUnchanged = "Die Seitenleiste bleibt unverändert.",
+    textSizeHint = "Passt Notiztext, Code und Formeln unabhängig vom UI-Zoom an.",
+    uiScaleSection = "Oberflächengröße",
+    uiScaleHint = "Skaliert alle UI-Elemente (Seitenleiste, Dialoge, Bedienelemente) von 80 % bis 160 %.",
+    textShortLabel = "Text",
+    uiShortLabel = "Oberfläche",
+    shortcutsButton = "Tastenkürzel",
+    shortcutHelp = "Strg/⌘ /",
     cursorShapeSection = "Cursorform",
     cursorLine = "Dünne Linie",
     cursorBold = "Fette Linie",
@@ -296,5 +317,131 @@ private val zhCnGraphFilesStrings = GraphFilesStrings(
     saveHistoryNow = "立即保存历史",
     historyLocationLabel = "本地目录",
     busyNotice = "正在处理…",
+    close = "关闭",
+)
+
+@Immutable
+internal data class DocumentFindStrings(
+    val placeholder: String,
+    val fieldLabel: String,
+    val clearLabel: String,
+    val previousMatch: String,
+    val nextMatch: String,
+    val closeLabel: String,
+    val noMatchesDescription: String,
+    val matchStatusPattern: String,
+) {
+    fun formatMatchDescription(position: Int, count: Int): String =
+        if (count <= 0) noMatchesDescription
+        else String.format(Locale.ROOT, matchStatusPattern, position.coerceIn(0, count), count)
+}
+
+internal fun documentFindStrings(language: DeltosUiLanguage): DocumentFindStrings = when (language) {
+    DeltosUiLanguage.De -> germanDocumentFindStrings
+    DeltosUiLanguage.ZhCn -> zhCnDocumentFindStrings
+    DeltosUiLanguage.En -> englishDocumentFindStrings
+}
+
+@Composable
+internal fun rememberDocumentFindStrings(language: DeltosUiLanguage): DocumentFindStrings =
+    remember(language) { documentFindStrings(language) }
+
+private val englishDocumentFindStrings = DocumentFindStrings(
+    placeholder = "Find in document",
+    fieldLabel = "Find in document",
+    clearLabel = "Clear search",
+    previousMatch = "Previous match (Shift+Enter)",
+    nextMatch = "Next match (Enter)",
+    closeLabel = "Close find (Esc)",
+    noMatchesDescription = "No matches",
+    matchStatusPattern = "Match %1\$d of %2\$d",
+)
+
+private val germanDocumentFindStrings = DocumentFindStrings(
+    placeholder = "Im Dokument suchen",
+    fieldLabel = "Im Dokument suchen",
+    clearLabel = "Suche leeren",
+    previousMatch = "Vorheriger Treffer (Umschalt+Eingabe)",
+    nextMatch = "Nächster Treffer (Eingabe)",
+    closeLabel = "Suche schließen (Esc)",
+    noMatchesDescription = "Keine Treffer",
+    matchStatusPattern = "Treffer %1\$d von %2\$d",
+)
+
+private val zhCnDocumentFindStrings = DocumentFindStrings(
+    placeholder = "在文档中查找",
+    fieldLabel = "在文档中查找",
+    clearLabel = "清除搜索",
+    previousMatch = "上一个匹配项 (Shift+Enter)",
+    nextMatch = "下一个匹配项 (Enter)",
+    closeLabel = "关闭查找 (Esc)",
+    noMatchesDescription = "无匹配",
+    matchStatusPattern = "第 %1\$d / %2\$d 项",
+)
+
+@Immutable
+internal data class ShortcutHelpStrings(
+    val title: String,
+    val searchPlaceholder: String,
+    val searchLabel: String,
+    val clearSearch: String,
+    val modifierNote: String,
+    val emptyTitle: String,
+    val resetFilter: String,
+    val settingsButtonLabel: String,
+    val openKeyHint: String,
+    val escapeKey: String,
+    val close: String,
+)
+
+internal fun shortcutHelpStrings(language: DeltosUiLanguage): ShortcutHelpStrings = when (language) {
+    DeltosUiLanguage.De -> germanShortcutHelpStrings
+    DeltosUiLanguage.ZhCn -> zhCnShortcutHelpStrings
+    DeltosUiLanguage.En -> englishShortcutHelpStrings
+}
+
+@Composable
+internal fun rememberShortcutHelpStrings(language: DeltosUiLanguage): ShortcutHelpStrings =
+    remember(language) { shortcutHelpStrings(language) }
+
+private val englishShortcutHelpStrings = ShortcutHelpStrings(
+    title = "Keyboard shortcuts",
+    searchPlaceholder = "Filter shortcuts…",
+    searchLabel = "Filter keyboard shortcuts",
+    clearSearch = "Clear filter",
+    modifierNote = "App shortcuts work with Ctrl or ⌘. Zoom scales all UI elements (80–160%), separately from note text size.",
+    emptyTitle = "No matching shortcuts",
+    resetFilter = "Show all",
+    settingsButtonLabel = "Shortcuts",
+    openKeyHint = "Ctrl/⌘ /",
+    escapeKey = "Esc",
+    close = "Close",
+)
+
+private val germanShortcutHelpStrings = ShortcutHelpStrings(
+    title = "Tastenkürzel",
+    searchPlaceholder = "Tastenkürzel filtern…",
+    searchLabel = "Tastenkürzel filtern",
+    clearSearch = "Filter leeren",
+    modifierNote = "App-Kürzel funktionieren mit Strg oder ⌘. Zoom skaliert alle UI-Elemente (80–160 %), getrennt vom Notiztext.",
+    emptyTitle = "Keine passenden Tastenkürzel",
+    resetFilter = "Alle anzeigen",
+    settingsButtonLabel = "Tastenkürzel",
+    openKeyHint = "Strg/⌘ /",
+    escapeKey = "Esc",
+    close = "Schließen",
+)
+
+private val zhCnShortcutHelpStrings = ShortcutHelpStrings(
+    title = "快捷键",
+    searchPlaceholder = "筛选快捷键…",
+    searchLabel = "筛选快捷键",
+    clearSearch = "清除筛选",
+    modifierNote = "应用快捷键支持 Ctrl 或 ⌘。缩放调整全部界面元素（80–160%），与笔记文字大小独立。",
+    emptyTitle = "没有匹配的快捷键",
+    resetFilter = "显示全部",
+    settingsButtonLabel = "快捷键",
+    openKeyHint = "Ctrl/⌘ /",
+    escapeKey = "Esc",
     close = "关闭",
 )

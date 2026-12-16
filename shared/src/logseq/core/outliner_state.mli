@@ -92,6 +92,8 @@ type outliner_priority =
 type outliner_message =
   | Tap_block of string
   | Tap_block_at of string * int
+  | Keyboard_edit of string * int
+  | Select_blocks of string list
   | Long_press_block of string
   | Toggle_block_selection of string
   | Block_toolbar of string * outliner_toolbar

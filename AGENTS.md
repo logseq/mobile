@@ -1,4 +1,9 @@
-# Logseq
+# Deltos
+
+Deltos currently targets Android. Validate changes against Android and the
+affected shared core. iOS builds, simulator runs and iOS CI results do not
+block Deltos commits, pushes or pull requests. Only include iOS work when
+explicitly requested.
 
 Logseq uses native SwiftUI on iOS and Kotlin/Jetpack Compose on Android, backed by an OCaml DataScript core. Build and test setup is in [CONTRIBUTING.md](CONTRIBUTING.md).
 

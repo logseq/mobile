@@ -198,7 +198,7 @@ class AndroidEditorAppearanceTest {
         try {
             val first = EditorAppearancePreferences(isolated)
             assertEquals(EditorAppearance(100, EditorCursorShape.BoldLine, false), first.value)
-            val choice = EditorAppearance(170, EditorCursorShape.Block, true)
+            val choice = EditorAppearance(170, EditorCursorShape.Block, true, uiPercent = 130)
             first.update(choice)
             assertEquals("A fresh preferences owner loads the user's choices", choice, EditorAppearancePreferences(isolated).value)
             first.update(EditorAppearance(70, EditorCursorShape.Underline, false))
@@ -206,7 +206,7 @@ class AndroidEditorAppearanceTest {
         } finally { base.deleteSharedPreferences("deltos.editor-appearance" + suffix) }
     }
 
-    @Test fun appZoomEnlargesRenderedMathAndCodeWhileInterfaceTextKeepsItsSize() {
+    @Test fun noteSizeEnlargesRenderedMathAndCodeWhileInterfaceTextKeepsItsSize() {
         val formula = "\\frac{x^2+1}{2}"
         val code = "let answer = 42"
         ui.setContent {

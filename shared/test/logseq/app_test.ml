@@ -385,6 +385,7 @@ let empty_core_projection () =
     collaboration_update = None; is_collaboration_patch = false;
     pdf_update = None; is_pdf_patch = false; widget_block_uuid = None; query_update = None;
     pending_reference_uuid = None;
+    document_result = None;
     hydrated_rows = [];
     is_search_patch = false;
     outliner_row_splices = [];
@@ -8362,6 +8363,17 @@ let android_blank_space_uses_journal_edges_and_explicit_caret_offsets () =
     (empty_core_projection ()) with selected_graph_id = Some "test-graph";
     outliner_rows = [first; last] });
   flush application;
+  let image = {(outline_row "image" "") with is_asset = true} in
+  let model = { (App.model application) with outliner_rows = [first; image; last] } in
+  let anchor = ref None in
+  let move selected command = View_outliner.keyboard_move
+    {model with outliner_selected_block_ids = selected} anchor command "" 0 in
+  let selection ids = Some (Model.SelectOutlinerBlocks ids) in
+  check_eq (move ["last"] "extendUp") (selection ["image"; "last"]);
+  check_eq (move ["image"; "last"] "extendUp") (selection ["first"; "image"; "last"]);
+  check_eq (move ["first"; "image"; "last"] "extendDown") (selection ["image"; "last"]);
+  check_eq (move ["image"; "last"] "unselect") (Some (Model.KeyboardEdit ("last", -1)));
+  check_eq (move ["last"] "selectAll") (selection ["first"; "image"; "last"]);
   let surface = extension_node application "outliner-blank-space" in
   check ~msg:"the journal has a native blank-space surface" (surface <> -1);
   check_eq ~msg:"extensions receive no unsupported standard grow property"
@@ -8384,7 +8396,33 @@ let android_blank_space_uses_journal_edges_and_explicit_caret_offsets () =
           member "type" value = `String "tapBlock" && member "uuid" value = `String uuid
           && member "caretUTF16Offset" value = `Int caret
         | _ -> false) (App.model application).pending_effects)
-  ) ["first", "first", 0; "last", "last", 7]
+  ) ["first", "first", 0; "last", "last", 7];
+  let key json =
+    let values = Lui_protocol.String_map.singleton "value" (Lui_protocol.StringValue json) in
+    dispatch application (Lui_protocol.ExtensionEvent (surface, "outliner-blank-space", "keyboard", values));
+    flush application in
+  key {|{"command":"read"}|};
+  let request = List.find_map (function
+    | Model.DocumentTitlesEffect (id, ["first";"last"]) -> Some id
+    | _ -> None) (App.model application).pending_effects |> Option.get in
+  let reply () =
+    send application (Model.ApplyCoreSnapshot { (empty_core_projection ()) with
+      selected_graph_id = Some "test-graph"; is_outliner_content_patch = true;
+      document_result = Some (request, {|[["first","First"],["last","Last 📝"]]|}) });
+    flush application in
+  reply ();
+  check (match extension_property application surface "document" with
+     | Some (Lui_protocol.StringValue text) -> Yojson.Basic.from_string text =
+        `List [`List [`String "first"; `String "First"]; `List [`String "last"; `String "Last 📝"]]
+     | _ -> false);
+  key {|{"command":"release"}|};
+  reply ();
+  check_eq (extension_property application surface "document") (Some (Lui_protocol.StringValue ""));
+  key {|{"command":"up","source":"last"}|};
+  check (List.exists (function Model.EditorOutlinerEventEffect (_, payload) ->
+    (match Rpc_wire.outliner_message payload with
+     | Ok (Outliner_state.Select_blocks ["first"]) -> true | _ -> false)
+    | _ -> false) (App.model application).pending_effects)
 
 let journal_home_keeps_first_day_viewport_and_later_block_items_flat () =
   let application = App.create (ios_backend ()) in

@@ -12,6 +12,7 @@ class NativeEditorInputPolicyTest {
         data class Case(val initial: String, val origin: Int, val edits: List<Pair<String, Int>>,
             val canonical: String, val caret: Int, val expected: Pair<String, Int>)
         val cases = listOf(
+            Case("note", 4, listOf("noteX" to 5), "note", 0, "Xnote" to 1),
             Case("paste", 5, listOf("past" to 4), "paste", 5, "past" to 4),
             Case("Bold note", 9, listOf("Bold not" to 8, "Bold notq" to 9),
                 "**Bold note**", 13, "**Bold notq**" to 11),

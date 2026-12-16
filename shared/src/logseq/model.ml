@@ -337,6 +337,7 @@ type core_projection =
   ; has_older_journals : bool
   ; is_outliner_patch : bool
   ; is_outliner_content_patch : bool
+  ; document_result : (int * string) option
   ; hydrated_rows : outline_row list
   ; is_search_patch : bool
   ; outliner_row_splices : outline_row_splice list
@@ -384,6 +385,7 @@ type logseq_effect =
   | SearchNodesEffect of int * string
   | LoadSearchPageEffect of int * string * int
   | LoadPageReferencesEffect of int * string
+  | DocumentTitlesEffect of int * string list
   | HydrateOutlinerRowsEffect of int * string list
   | TapOutlinerBlockEffect of int * string
   | EditorOutlinerEventEffect of int * string
@@ -539,6 +541,7 @@ type logseq_model =
   ; outliner_selected_task_block_ids : string list
   ; outliner_editing : outliner_editing option
   ; outliner_edit_scope : (string * string) option
+  ; document_find : (int * string) option
   ; outliner_selection_revision : int
   ; outliner_autocomplete : outliner_autocomplete option
   ; outliner_autocomplete_candidates : outliner_autocomplete_candidate list
@@ -611,11 +614,15 @@ type logseq_action =
   | OpenSearch
   | ChangeSearchQuery of string
   | LoadMoreSearchResults
+  | ReadDocument of string list
+  | ReleaseDocument
   | EnsureOutlinerRows of string list
   | ApplySearchResults of string * search_hit list
   | ApplyCoreSnapshot of core_projection
   | BeginOutlinerEdit of string
   | BeginOutlinerEditAt of string * int
+  | KeyboardEdit of string * int
+  | SelectOutlinerBlocks of string list
   | BeginEmbeddedOutlinerEdit of string * string * int option
   | EditorCompletion of string * string
   | PasteOutlinerContent of string * string
@@ -983,6 +990,7 @@ let initial () =
     outliner_selected_task_block_ids = [];
     outliner_editing = None;
     outliner_edit_scope = None;
+    document_find = None;
     outliner_selection_revision = 0;
     outliner_autocomplete = None;
     outliner_autocomplete_candidates = [];
@@ -1091,7 +1099,7 @@ let effect_id eff =
   | SetOutlinerTaskPriorityEffect (id, _, _) -> id
   | MaintainSearchIndexEffect (id, _) | SearchNodesEffect (id, _) | LoadSearchPageEffect (id, _, _) -> id
   | LoadPageReferencesEffect (id, _) -> id
-  | HydrateOutlinerRowsEffect (id, _) -> id
+  | DocumentTitlesEffect (id, _) | HydrateOutlinerRowsEffect (id, _) -> id
   | TapOutlinerBlockEffect (id, _) -> id
   | PasteOutlinerTextEffect (id, _, _, _) -> id
   | EditorOutlinerEventEffect (id, _) -> id
@@ -2531,6 +2539,10 @@ let rec update (current : logseq_model) action =
   | SyncSucceeded -> { current with sync_state = SyncedState }
   | SyncFailed reason -> { current with sync_state = FailedState reason }
   | OpenSearch -> { current with search_open = true }
+  | ReadDocument ids ->
+    enqueue_effect {current with document_find = Some (current.next_effect_id, "")}
+      (DocumentTitlesEffect (current.next_effect_id, ids))
+  | ReleaseDocument -> {current with document_find = None}
   | EnsureOutlinerRows ids ->
     let requested = Hashtbl.create 32 in
     List.iter (function HydrateOutlinerRowsEffect (_, ids) ->
@@ -2725,6 +2737,14 @@ let rec update (current : logseq_model) action =
   | BeginOutlinerEdit uuid ->
     let id = current.next_effect_id in
     enqueue_effect {current with outliner_edit_scope = None} (TapOutlinerBlockEffect (id, uuid))
+  | KeyboardEdit (uuid, caret) ->
+    enqueue_effect {current with outliner_edit_scope = None} (EditorOutlinerEventEffect (current.next_effect_id,
+      Yojson.Basic.to_string (`Assoc ["type", `String "keyboardEdit"; "uuid", `String uuid;
+        "caretUTF16Offset", `Int caret])))
+  | SelectOutlinerBlocks ids ->
+    enqueue_effect current (EditorOutlinerEventEffect (current.next_effect_id,
+      Yojson.Basic.to_string (`Assoc ["type", `String "selectBlocks";
+        "uuids", `List (List.map (fun uuid -> `String uuid) ids)])))
   | BeginOutlinerEditAt (uuid, caret) ->
     enqueue_effect {current with outliner_edit_scope = None} (EditorOutlinerEventEffect (current.next_effect_id,
       Yojson.Basic.to_string (`Assoc ["type", `String "tapBlock"; "uuid", `String uuid;
@@ -3158,7 +3178,7 @@ let rec update (current : logseq_model) action =
             | _, (BackspaceOutlinerEditorEffect _ | ReturnOutlinerEditorEffect _) ->
               current.outliner_selection_revision + 1
             | _, EditorOutlinerEventEffect (_, payload)
-              when (try match Yojson.Basic.from_string payload with `Assoc fields -> List.assoc_opt "type" fields = Some (`String "pasteContent") | _ -> false with _ -> false) -> current.outliner_selection_revision + 1
+              when (try match Yojson.Basic.from_string payload with `Assoc fields -> List.mem (List.assoc_opt "type" fields) [Some (`String "pasteContent"); Some (`String "keyboardEdit")] | _ -> false with _ -> false) -> current.outliner_selection_revision + 1
             | true, (ChooseOutlinerAutocompleteEffect _ | EditorOutlinerEventEffect _) -> current.outliner_selection_revision + 1
             | _ -> current.outliner_selection_revision);
          task_date_editor = (match eff, resolved_current.task_date_editor with
@@ -4033,6 +4053,11 @@ and apply_core_snapshot (current : logseq_model)
          search_result_count = projection.search_offset + List.length projection.search_results;
          search_loading = false; search_loading_more = false; search_has_more = projection.search_has_more })
     else current
+  else if projection.document_result <> None then
+    (match current.document_find, projection.document_result with
+     | Some (request, _), Some (id, _) when request = id && current.selected_graph_id = projection.selected_graph_id ->
+       { current with document_find = projection.document_result }
+     | _ -> current)
   else if projection.is_outliner_content_patch then
     if projection.selected_graph_id <> current.selected_graph_id then current
     else

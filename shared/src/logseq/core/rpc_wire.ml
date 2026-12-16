@@ -188,6 +188,17 @@ let decode_outliner_event fields =
   let ( let* ) = Result.bind in
   let* kind = required_string fields "type" in
   match kind with
+  | "keyboardEdit" ->
+    let* uuid = required_string fields "uuid" in
+    let* caret = event_int fields "caretUTF16Offset" in
+    Ok (Outliner.Keyboard_edit (uuid, caret))
+  | "selectBlocks" ->
+    (match List.assoc_opt "uuids" fields with
+     | Some (`List (_ :: _ as values)) ->
+       let ids = List.filter_map (function `String s when s <> "" -> Some s | _ -> None) values in
+       if List.compare_lengths ids values = 0 then Ok (Outliner.Select_blocks ids)
+       else Error "invalid block selection"
+     | _ -> Error "empty block selection")
   | "tapBlock" ->
     let* uuid = required_string fields "uuid" in
     (match List.assoc_opt "caretUTF16Offset" fields with

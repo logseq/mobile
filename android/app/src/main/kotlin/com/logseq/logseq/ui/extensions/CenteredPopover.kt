@@ -13,11 +13,19 @@ import androidx.compose.material3.MenuDefaults
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.window.PopupProperties
+import com.logseq.logseq.ui.LocalAppUnscaledDensity
+import com.logseq.logseq.ui.ProvideForwardedAppDensity
 import dev.lui.LuiExtensionEventSchema
 import dev.lui.LuiExtensionRegistry
 
@@ -35,6 +43,8 @@ internal fun LuiExtensionRegistry.registerCenteredPopover() {
             children.getOrNull(1)?.let { menu ->
                 val below = MenuDefaults.rememberDropdownMenuPopupPositionProvider(MenuAnchorPosition.Below)
                 val position = remember(below) { CenteredPopoverPosition(below) }
+                val appDensity = LocalDensity.current
+                val unscaledDensity = LocalAppUnscaledDensity.current
                 DropdownMenuPopup(
                     expanded = true,
                     onDismissRequest = { emit("dismiss") },
@@ -44,11 +54,22 @@ internal fun LuiExtensionRegistry.registerCenteredPopover() {
                             WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM,
                     ),
                 ) {
-                    DropdownMenuGroup(
-                        shapes = MenuDefaults.groupShapes(),
-                        modifier = Modifier.verticalScroll(rememberScrollState()),
-                    ) {
-                        child(menu)
+                    ProvideForwardedAppDensity(appDensity, unscaledDensity) {
+                        DropdownMenuGroup(
+                            shapes = MenuDefaults.groupShapes(),
+                            modifier = Modifier
+                                .verticalScroll(rememberScrollState())
+                                .onPreviewKeyEvent { event ->
+                                    if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                                        emit("dismiss")
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                },
+                        ) {
+                            child(menu)
+                        }
                     }
                 }
             }
