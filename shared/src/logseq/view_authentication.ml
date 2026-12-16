@@ -103,7 +103,9 @@ let sheet source send : t =
           if_ ~test:(Signal.map (fun current -> (form current).notice <> None) source)
             (text ~accessibility_identifier:"auth.notice" ~foreground:"muted-foreground" ~style_class:"footnote"
               ~value:(reactive (fun current -> tr source (Option.value ~default:"" (form current).notice)) source) []);
-          if_ ~test:busy (spinner ~accessibility_identifier:"auth.loading" []);
+          if_ ~test:busy (
+            let progress = spinner ~accessibility_identifier:"auth.loading" [] in
+            if android then row ~main:`center ~cross:`center [progress] else progress);
           if_ ~test:(Signal.map (fun current -> (form current).stage <> Auth_flow.SelectMfa) source)
             (row ~cross:`center ~corner_radius:28
               ~background_signal:(Signal.map (fun enabled -> if enabled then "auth-action" else "auth-disabled") can_submit)

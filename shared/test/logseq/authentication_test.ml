@@ -67,6 +67,17 @@ let shared_form app =
   check_eq (App.model app).authentication_state "signedIn";
   check_eq (find app "sheet.authentication") (-1)
 
+let android_login_progress () =
+  let app = mount (kotlin_backend ()) in
+  login app;
+  let renderer = Lui_app.runtime app in
+  let parent = parent_with_child_identifier renderer (Lui_app.root_node app) "auth.loading" in
+  check_eq ~msg:"the form stretches the row, leaving the progress indicator square"
+    (node renderer parent) (Some Lui_protocol.Row);
+  check_eq (property_string renderer parent Lui_protocol.MainAlignment) "center";
+  resolve app {|{"__type":"NotAuthorizedException"}|};
+  check_eq (find app "auth.loading") (-1)
+
 let challenge app =
   login app;
   resolve app {|{"ChallengeName":"SOFTWARE_TOKEN_MFA","Session":"first","ChallengeParameters":{"USERNAME":"canonical-user"}}|};
@@ -209,6 +220,7 @@ let dismiss_during_request app =
   check ~msg:"login is available again after the request completes" (find app "field.auth.email" <> -1)
 
 let cases = [
+  case "Android login progress stays centered until the request completes" android_login_progress;
   case "shared mobile login submits credentials without a browser" (with_hosts shared_form);
   case "MFA remains in the form and retries incorrect codes" (with_hosts challenge);
   case "password recovery requires code and matching new passwords" (with_hosts recovery);

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="graph_catalog_load_failed">Unable to load sync graphs. Tap Refresh to try again.</string>
     <string name="video_playback_back">Back</string>
     <string name="video_playback_failed">Unable to play this video</string>
     <string name="audio_recording">Audio recording</string>

@@ -260,6 +260,10 @@ internal class LogseqRuntime(
                     effects = platformEffects,
                     accessTokenProvider = platformEffects::restoreAccessToken,
                     trace = ::traceGraphLifecycle,
+                    onGraphOpened = {
+                        hasOpenGraph = true
+                        graphCatalogAutoRefresh?.stopPeriodic()
+                    },
                     onProgress = { progress ->
                         val current = graphProgress
                         graphProgress = if (progress != null && current?.graphId == progress.graphId &&
@@ -377,7 +381,7 @@ internal class LogseqRuntime(
 
     fun onLifecycleResumed(resumed: Boolean) {
         appIsForeground = resumed
-        updateCatalogPolling("lifecycle")
+        updateCatalogPolling()
         ensureGraphEventsSync()
         if (resumed) scope.launch { publishTaskNotificationPermission() }
         if (resumed && hasOpenGraph) {
@@ -866,7 +870,7 @@ internal class LogseqRuntime(
             } else {
                 runCoreRestore(hasAuthenticatedSession, platformEffects.loadStorageState())
             }
-            updateCatalogPolling("delete-local-graph")
+            updateCatalogPolling()
         }
         if (effect.kind == "save-settings" && resolution.succeeded) {
             val storage = platformEffects.loadStorageState()
@@ -901,6 +905,7 @@ internal class LogseqRuntime(
         }
         if (effect.kind == "sign-in" && resolution.succeeded &&
             runCatching { JSONObject(resolution.message).optBoolean("signedIn") }.getOrDefault(false)) {
+            if (!hasOpenGraph) hostUpdate("graph-loading", "true")
             restoreCore(hasStoredSession = true)
         }
         if (effect.kind == "sign-out" && resolution.succeeded) {
@@ -925,19 +930,6 @@ internal class LogseqRuntime(
                 .toString())
             configuredAccessToken = ""
             applyCoreResponse(cleared)
-        }
-        if (resolution.succeeded &&
-            effect.kind in setOf("open-graph", "unlock-graph", "create-graph")
-        ) {
-            hasOpenGraph = true
-            requestTaskReminderRefresh()
-            resumeAudioRecording()
-            appEntries.markReady()
-            graphCatalogAutoRefresh?.stopPeriodic()
-            requestSyncNow()
-            // First post-open snapshots ship an empty sidebar; fill it
-            // off the launch path once the journal is up.
-            loadSidebarAfterOpen()
         }
         if (resolution.succeeded &&
             effect.kind in setOf("send-capture", "send-task", "send-tagged", "sync-now")
@@ -1029,6 +1021,12 @@ internal class LogseqRuntime(
                     reportWidgetLinkError(error)
                 }
             }
+            val firstCatalog = restored.catalogEmpty && !hasOpenGraph && configuredAccessToken.isNotBlank()
+            if (firstCatalog && graphCatalogAutoRefresh?.refresh(retryTransient = true) == false &&
+                hasAuthenticatedSession && !hasOpenGraph && configuredAccessToken == restoredAuthentication.accessToken
+            ) {
+                LogseqDialogs.notifyError(activity.getString(R.string.graph_catalog_load_failed))
+            }
             hostUpdate("graph-loading", "false")
             // The catalog patch carries the authentication snapshot the UI
             // renders against; by now auth state is published either way.
@@ -1040,7 +1038,7 @@ internal class LogseqRuntime(
                 loadSidebarAfterOpen()
             }
             appEntries.markReady()
-            updateCatalogPolling("restore")
+            updateCatalogPolling(refreshNow = !firstCatalog)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
@@ -1052,10 +1050,10 @@ internal class LogseqRuntime(
         }
     }
 
-    private fun updateCatalogPolling(reason: String) {
+    private fun updateCatalogPolling(refreshNow: Boolean = true) {
         if (shouldPollGraphCatalog(hasAuthenticatedSession, hasOpenGraph, appIsForeground)) {
             graphCatalogAutoRefresh?.startPeriodic()
-            scope.launch { graphCatalogAutoRefresh?.refresh() }
+            if (refreshNow) scope.launch { graphCatalogAutoRefresh?.refresh() }
         } else {
             graphCatalogAutoRefresh?.stopPeriodic()
         }

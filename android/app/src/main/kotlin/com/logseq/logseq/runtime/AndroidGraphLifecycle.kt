@@ -29,6 +29,7 @@ internal class AndroidGraphLifecycle(
     private val accessTokenProvider: suspend () -> String? = { "" },
     private val trace: (String) -> Unit = {},
     private val onProgress: (AndroidGraphProgress?) -> Unit = {},
+    private val onGraphOpened: () -> Unit = {},
 ) {
     suspend fun execute(effect: NativeEffect): NativeEffectResolution = try {
         when (effect.kind) {
@@ -52,7 +53,18 @@ internal class AndroidGraphLifecycle(
                 openGraph(graphId)
             }
             "open-graph" -> openGraph(effect.text)
-            "unlock-graph" -> resolution(call("unlockGraph", payload = effect.text))
+            "unlock-graph" -> {
+                val unlocked = call("unlockGraph", payload = effect.text)
+                failure(unlocked)?.let { return it }
+                val graphId = selectedGraphId(unlocked)
+                if (graphId.isEmpty()) {
+                    return NativeEffectResolution.Discard(
+                        succeeded = false,
+                        message = "The unlocked graph has no selected identifier",
+                    )
+                }
+                openGraph(graphId, selectedResponse = unlocked)
+            }
             else -> NativeEffectResolution.Discard(
                 succeeded = false,
                 message = "Unsupported Android graph effect: ${effect.kind}",
@@ -80,7 +92,8 @@ internal class AndroidGraphLifecycle(
     // Execute the core's snapshot recovery command without resetting editor state.
     // The core validates editing and graph ownership immediately before import.
     suspend fun openGraphForResync(graphId: String): NativeEffectResolution = try {
-        openGraphWithProgress(graphId, forceSnapshot = true, reportProgress = {})
+        val snapshot = callCore("""{"apiVersion":1,"method":"snapshot","params":{}}""")
+        openGraphWithProgress(graphId, snapshot, forceSnapshot = true, reportProgress = {})
     } catch (error: AndroidGraphSnapshotException) {
         NativeEffectResolution.Failure(error.message.orEmpty())
     }
@@ -89,19 +102,22 @@ internal class AndroidGraphLifecycle(
     // stays off the launch path; this fills favorites/recent afterwards.
     suspend fun loadSidebar(): String = call("loadSidebar")
 
-    private suspend fun openGraph(graphId: String): NativeEffectResolution =
-        try { openGraphWithProgress(graphId, forceSnapshot = false, reportProgress = onProgress) }
-        finally { onProgress(null) }
+    private suspend fun openGraph(
+        graphId: String,
+        selectedResponse: String? = null,
+    ): NativeEffectResolution =
+        try {
+            val selected = selectedResponse ?: call("selectGraph", payload = graphId)
+            openGraphWithProgress(graphId, selected, forceSnapshot = false, reportProgress = onProgress)
+        } finally { onProgress(null) }
 
     private suspend fun openGraphWithProgress(
         graphId: String,
+        selected: String,
         forceSnapshot: Boolean,
         reportProgress: (AndroidGraphProgress) -> Unit,
     ): NativeEffectResolution {
         trace("open.start graphId=$graphId")
-        val selected = if (forceSnapshot) {
-            callCore("""{"apiVersion":1,"method":"snapshot","params":{}}""")
-        } else call("selectGraph", payload = graphId)
         failure(selected)?.let { return it }
         trace("select.complete graphId=$graphId")
 
@@ -161,6 +177,7 @@ internal class AndroidGraphLifecycle(
 
         failure(opened)?.let { return it }
         effects.persistSelectedGraphId(graphId)
+        if (!forceSnapshot && plan.getString("kind") != "locked") onGraphOpened()
         trace("selection.persist.complete graphId=$graphId")
         trace("open.complete graphId=$graphId")
         return NativeEffectResolution.CoreResponse(opened)
@@ -178,9 +195,6 @@ internal class AndroidGraphLifecycle(
         )
     }
 
-    private fun resolution(response: String): NativeEffectResolution =
-        failure(response) ?: NativeEffectResolution.CoreResponse(response)
-
     private fun failure(response: String): NativeEffectResolution? {
         val decoded = decodedResponse(response)
         if (decoded.optBoolean("ok")) return null
@@ -195,8 +209,7 @@ internal class AndroidGraphLifecycle(
     }
 
     private fun selectedGraphId(response: String): String =
-        decodedResponse(response).optJSONObject("result")
-            ?.optString("selectedGraphId").orEmpty()
+        (decodedResponse(response).optJSONObject("result")?.opt("selectedGraphId") as? String).orEmpty()
 
     private fun decodedResponse(response: String): JSONObject = try {
         JSONObject(response)

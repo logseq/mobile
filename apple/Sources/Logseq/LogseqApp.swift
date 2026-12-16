@@ -674,6 +674,10 @@ public struct LogseqRootView : View {
         guard !didResumeCurrentActivation else { return }
         isResumingLGApplication = true
         defer { isResumingLGApplication = false }
+        if (store.snapshot.selectedGraphId ?? "").isEmpty && (store.snapshot.graphs ?? []).isEmpty {
+            try? lgRuntime.applyHostUpdate(kind: "graph-loading", payload: "true")
+            await lgRuntime.waitForQueuedPatches()
+        }
         let connected = await graphLifecycle.connectStoredGraph()
         try? lgRuntime.applyHostUpdate(kind: "push-preference", payload: LGDiscussionPush.shared.preferencePayload)
         if LGDiscussionPush.shared.preferences.enabled {

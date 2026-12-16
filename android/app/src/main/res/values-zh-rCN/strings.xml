@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="graph_catalog_load_failed">无法加载同步图谱，请点击刷新重试。</string>
+</resources>

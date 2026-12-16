@@ -27,4 +27,41 @@ let graph_catalog_network_is_prepared_without_sending () =
     "status", `Int 200; "body", `String "[]"])) in
   check_eq ~msg:"A late response cannot replace a different account's graph catalog" (member "ok" stale) (`Bool false)
 
-let cases = [case "catalog responsiveness" graph_catalog_network_is_prepared_without_sending]
+let refresh_with_catalog_responses responses =
+  let attempts = ref 0 in
+  let remaining = ref responses in
+  let session = Rpc_session.create_session { Rpc_session.default_options with
+    send = (fun _ ->
+      incr attempts;
+      match !remaining with
+      | response :: rest -> remaining := rest; response
+      | [] -> Error "unexpected graph catalog request") } in
+  ignore (result (Rpc_test.dispatch_json session "configure"
+    {|{"baseUrl":"https://example.com","token":"test-token","graphId":""}|}));
+  Rpc_test.dispatch_json session "refresh" "", attempts
+
+let initial_catalog_refresh_retries_once_only_for_transient_failures () =
+  let transient, transient_attempts = refresh_with_catalog_responses [
+    Ok (Api.response 503 "unavailable");
+    Ok (Api.response 200 Rpc_test.encrypted_graph_catalog) ] in
+  let completed = result transient in
+  check_eq !transient_attempts 2;
+  let graphs = Q.items "graphs" completed in
+  check_eq (List.length graphs) 1;
+  check_eq (member "id" (List.hd graphs)) (`String "encrypted-1");
+  check_eq (member "isEncrypted" (List.hd graphs)) (`Bool true);
+  let persistent, persistent_attempts = refresh_with_catalog_responses [
+    Error "offline"; Error "offline" ] in
+  check_eq !persistent_attempts 2;
+  check_eq (member "ok" persistent) (`Bool false);
+  let unauthorized, unauthorized_attempts = refresh_with_catalog_responses [
+    Ok (Api.response 401 "unauthorized") ] in
+  check_eq !unauthorized_attempts 1;
+  check_eq (member "ok" unauthorized) (`Bool false)
+
+let cases =
+  [
+    case "catalog responsiveness" graph_catalog_network_is_prepared_without_sending;
+    case "initial catalog refresh retries once only for transient failures"
+      initial_catalog_refresh_retries_once_only_for_transient_failures;
+  ]
