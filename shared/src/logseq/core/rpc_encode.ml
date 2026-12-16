@@ -28,6 +28,8 @@ let markup_json_encode (block : Model.block) =
   nodes, encoded
 
 let markup_cached (block : Model.block) =
+  if String_kit.is_large_title block.title then [Markup.Markup_text block.title], `List []
+  else
   match Hashtbl.find_opt markup_cache block.uuid with
   | Some (title, references, tags, display_type, nodes, encoded)
     when title = block.title
@@ -45,6 +47,7 @@ let markup_json (block : Model.block) =
    rewrites the markup tree (math/code/quote) are rare and keep the original
    uncached path there. *)
 let display_type_rewrites (block : Model.block) =
+  not (String_kit.is_large_title block.title) &&
   match block.display_type with
   | Some ("math" | "code" | "quote") -> true
   | _ -> false

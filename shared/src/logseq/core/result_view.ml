@@ -291,7 +291,7 @@ let row_json ~compact_block ~include_asset db encode properties = function
         if choices = p.choices then [] else
           ["choices", choices_json db choices; "closed", `Bool true; "canCreate", `Bool false]
         else [] in
-      `Assoc (editor @ ["attr", `String p.attr; "kind", `String p.typ; "editable", `Bool (editable p && (p.attr <> "block/title" || Node_title.can_edit db id));
+      `Assoc (editor @ ["attr", `String p.attr; "kind", `String p.typ; "editable", `Bool (editable p && (p.attr <> "block/title" || Node_title.can_edit_title db id));
         "canClearChoice", `Bool (can_clear_single_choice db id p assigned);
         "text", `String (String.concat ", " (List.map (property_display db p) assigned));
         "editorValue", `String (match assigned with
@@ -718,7 +718,7 @@ let property_json ?(include_candidates = true) ?(defer_values = false) db ~owner
     ("textLayout", `Bool text_layout) :: ("blocks", `List blocks) ::
     ("references", `List references) ::
     ("markup", Markup.to_yojson (Markup.parse [] [] text)) ::
-    ("filterValues", `List filter_values) :: ("editable", `Bool (node_editable db p && (p.attr <> "block/title" || Node_title.can_edit db id))) ::
+    ("filterValues", `List filter_values) :: ("editable", `Bool (node_editable db p && (p.attr <> "block/title" || Node_title.can_edit_title db id))) ::
     List.remove_assoc "editable" (List.remove_assoc "filterValues" metadata))
 let mutation db ~now ~fresh_uuid json =
   try

@@ -241,6 +241,7 @@ let default_task_status_eid db =
 
 let title_markup decrypt_title db title =
   let rec resolve seen depth title =
+    if String_kit.is_large_title title then [Markup.Markup_text title] else
     let summaries = Ref_text.page_names title |> List.sort_uniq String.compare
       |> List.filter_map (fun uuid ->
         if not (Ref_text.is_uuid uuid) then None else

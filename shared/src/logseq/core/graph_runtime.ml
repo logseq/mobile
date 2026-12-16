@@ -765,6 +765,16 @@ let stage ?journal_tasks runtime (operation : Ops.pending_operation) =
           {normalized with intent = Ops.Atomic (normalized.intent :: List.rev templates)},
           List.concat (operations :: List.rev additions),
           {report with db_after; tx_data = List.concat (report.tx_data :: List.rev txs)} in
+      (* Catch indirect edits such as merges before writing the pending queue. *)
+      let* () =
+        if List.exists (fun (d : Ds.datom) ->
+          not d.added && d.a = "block/title" &&
+          match d.v with
+          | Ds.String title when String_kit.is_large_title title ->
+            Option.is_some (Graph_read.uuid_for_eid report.db_after d.e)
+          | _ -> false) report.tx_data
+        then Error "Long block text is read-only on mobile"
+        else Ok () in
       let projected, tx, reversed = Journal_sync.capture_report ?creator:(runtime.current_creator ()) report in
       let local_properties = local_property_changes normalized.intent in
       let local_only = local_properties <> [] && tx = "[]" in

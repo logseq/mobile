@@ -326,16 +326,18 @@ let content_block (context : outliner_context) uuid =
        | None -> None))
 
 let editing_content (context : outliner_context) (block : Model.block) =
+  let editable (content : Model.block) =
+    if String_kit.is_large_title content.title then None else Some content in
   match context.db with
-  | None -> Some block
+  | None -> editable block
   | Some db ->
     let rec resolve seen (block : Model.block) =
       if Sset.mem block.uuid seen then None
       else match Datascript.entid db "block/uuid" (Datascript.Uuid block.uuid) with
-        | None -> Some block
+        | None -> editable block
         | Some eid ->
           (match Graph_read.ref_eids db eid "block/link" with
-           | [] -> Some block
+           | [] -> editable block
            | source :: _ ->
              Option.bind (Graph_read.uuid_for_eid db source) (fun uuid ->
                Option.bind (content_block context uuid)
@@ -1279,6 +1281,7 @@ let merge_backward context (state : outliner_state) (editing : editor_draft) =
       step state []
     | Some index when index > 0 ->
       let previous = (List.nth rows (index - 1)).block in
+      if String_kit.is_large_title previous.title then step state [] else
       step state
         ((if editing.content_uuid <> editing.uuid then
             commit_effect context (Some editing) else []) @ [
@@ -1540,6 +1543,9 @@ let staged_editing context (state : outliner_state) uuid fallback at_start =
     | Some block -> (block.uuid, block.title, display_block_title context block)
     | None -> (uuid, fallback, fallback)
   in
+  if String_kit.is_large_title expected then
+    step {state with editing = None; autocomplete = None} []
+  else
   step
     {
       state with

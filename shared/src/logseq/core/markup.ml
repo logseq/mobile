@@ -481,6 +481,7 @@ let parse_blocks references tags source =
 
 let parse references tags source =
   if source = "" then []
+  else if S.is_large_title source then [Markup_text source]
   else
     match fenced_code source with
     | Some node -> [ node ]
