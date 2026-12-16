@@ -3,6 +3,7 @@ package com.logseq.logseq.ui
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Rect
 import com.logseq.logseq.runtime.NativeEditorInput
 import org.json.JSONArray
 
@@ -49,6 +50,12 @@ internal object DocumentFind {
         private set
     var match by mutableStateOf<DocumentMatch?>(null)
         private set
+    var matchBoundsInRoot by mutableStateOf<Rect?>(null)
+        private set
+
+    fun reportBounds(hit: DocumentMatch, bounds: Rect) {
+        if (match == hit) matchBoundsInRoot = bounds
+    }
 
     fun attach(surface: Surface) { surfaces.add(surface) }
     fun detach(surface: Surface) {
@@ -89,6 +96,7 @@ internal object DocumentFind {
 
     private fun show(index: Int) {
         val hit = hits.getOrNull(index)
+        if (hit != match) matchBoundsInRoot = null
         match = hit
         position = if (hit == null) 0 else index + 1
         if (hit != null) owner?.send("open", hit.uuid, hit.start)

@@ -121,7 +121,7 @@ private const val SEARCH_FINGERPRINT =
         "13:query-changed[5:query:string:required],4:back[5:count:int:required]," +
         "7:dismiss[],7:present[]"
 
-private val LocalBottomChromeHeight = staticCompositionLocalOf<IntState?> { null }
+internal val LocalBottomChromeHeight = staticCompositionLocalOf<IntState?> { null }
 
 fun logseqExtensionRegistry(
     onOpenImage: ((String, String) -> Unit)? = null,

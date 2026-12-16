@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -134,7 +135,8 @@ private class EditorFieldValue(private val state: TextFieldState) {
         // An IME can reopen the previous word's composing span during a block split.
         val composition = state.composition?.takeIf { it.max > offset }?.afterPrefix()
         return TextFieldValue(
-            state.text.drop(offset).toString(), state.selection.afterPrefix(), composition,
+            if (offset == 0) state.text.toString() else state.text.drop(offset).toString(),
+            state.selection.afterPrefix(), composition,
         )
     }
 
@@ -187,7 +189,7 @@ internal fun OutlinerEditor(
     val cursorAppearance = LocalEditorAppearance.current
     val cursorInteraction = remember { MutableInteractionSource() }
     val cursorScroll = rememberScrollState()
-    var cursorLayout by remember { mutableStateOf<TextLayoutResult?>(null) }
+    var cursorLayout by remember { mutableStateOf<TextLayoutResult?>(null, referentialEqualityPolicy()) }
     val fieldState = remember { TextFieldState(modelTitle, TextRange(modelCaret.coerceIn(0, modelTitle.length))) }
     val nativeValue = remember { EditorFieldValue(fieldState) }
     var value: TextFieldValue by nativeValue
@@ -460,15 +462,23 @@ internal fun OutlinerEditor(
         val ctrl = event.isCtrlPressed
         val meta = event.isMetaPressed
         val alt = event.isAltPressed
+        val vertical = key == Key.DirectionUp || key == Key.DirectionDown
+        val horizontal = key == Key.DirectionLeft || key == Key.DirectionRight
+        // Leave typing to BasicTextField without reading the entire block or
+        // looking up a layout line for a key that cannot navigate.
+        if (!vertical && !horizontal && key != Key.Escape && !ctrl && !meta) return false
+        if (horizontal && !shift && !ctrl && !alt && !meta && !completionActive &&
+            nativeValue.prefix.isEmpty() && fieldState.composition == null
+        ) {
+            val rawSelection = fieldState.selection
+            if (rawSelection.collapsed && rawSelection.end in 1 until fieldState.text.length) return false
+        }
         val input = value
         val selection = input.selection
         val text = input.text
         val pos = selection.end
-        val layout = cursorLayout?.takeIf { it.layoutInput.text.text == text }
-        val line = layout?.getLineForOffset(pos)
-        val vertical = key == Key.DirectionUp || key == Key.DirectionDown
-        val horizontal = key == Key.DirectionLeft || key == Key.DirectionRight
         val backward = key == Key.DirectionUp || key == Key.DirectionLeft
+        fun resolveLayout(): TextLayoutResult? = cursorLayout?.takeIf { it.layoutInput.text.text == text }
         fun dispatch(command: String, offset: Int = 0): Boolean {
             if (surface == null) return false
             val navigates = command in listOf("up", "down", "left", "right", "first", "last")
@@ -533,6 +543,8 @@ internal fun OutlinerEditor(
                     return true
                 }
                 meta && horizontal -> {
+                    val layout = resolveLayout()
+                    val line = layout?.getLineForOffset(pos)
                     val edge = if (backward) line?.let { layout.getLineStart(it) } ?: 0
                         else line?.let { layout.getLineEnd(it, visibleEnd = true) } ?: text.length
                     return select(edge)
@@ -560,6 +572,8 @@ internal fun OutlinerEditor(
         if (ctrl || alt || meta || !vertical && !horizontal) return false
         if (!shift && !selection.collapsed) return select(if (backward) selection.min else selection.max)
         if (vertical) {
+            val layout = resolveLayout()
+            val line = layout?.getLineForOffset(pos)
             val atEdge = if (line != null) {
                 if (backward) line == 0 else line == layout.lineCount - 1
             } else if (backward) !text.take(pos).contains('\n') else !text.drop(pos).contains('\n')
@@ -789,9 +803,9 @@ internal fun OutlinerEditor(
                 return
             }
             val location = incoming.selection.start
-            val deletion = if (incoming.composition == null && prior.selection.collapsed && location >= 0
-                && prior.text.length == incoming.text.length + 1 && location < prior.text.length
-                && prior.text.removeRange(location, location + 1) == incoming.text) {
+            val deletion = if (incoming.composition == null && prior.selection.collapsed
+                && location >= 0 && location < prior.text.length && prior.text.length == incoming.text.length + 1
+                && isSingleCharDeletion(prior.text, incoming.text, location)) {
                 applyEmptyPairDeletion(inputPolicy, prior.text, location, 1, "")
             } else null
             val next = deletion?.let { TextFieldValue(it.first, TextRange(it.second)) } ?: incoming
@@ -805,7 +819,9 @@ internal fun OutlinerEditor(
                 previousSelection = prior.selection
             }
             observedValue = next
-            value = next
+            // The input observer already read this edit from fieldState. Only
+            // a transformed deletion needs to write back into the buffer.
+            if (next !== incoming) value = next
 
             if (!focusEnabled) return
             if (!textChanged) {
@@ -821,34 +837,31 @@ internal fun OutlinerEditor(
                 return
             }
 
-            val title = next.text
-            val caret = next.selection.start.coerceAtLeast(0)
-            val newline = caret - 1
-            val singleInsertion =
-                title.length == previousText.length + 1 &&
+            if (!multiline && next.composition == null) {
+                val title = next.text
+                val caret = next.selection.start.coerceAtLeast(0)
+                val newline = caret - 1
+                val singleInsertion =
                     newline >= 0 &&
-                    newline < title.length &&
-                    title[newline] == '\n' &&
-                    title.removeRange(newline, newline + 1) == previousText
-            val replacedSelection =
-                !previousSelection.collapsed &&
-                    previousSelection.min >= 0 &&
-                    previousText.replaceRange(
-                        previousSelection.min,
-                        previousSelection.max,
-                        "\n",
-                    ) == title
-            if (!multiline && next.composition == null && (singleInsertion || replacedSelection)) {
-                val splitAt = if (replacedSelection) previousSelection.min else newline
-                val submitted = title.removeRange(splitAt, splitAt + 1)
-                val submittedCaret = splitAt.coerceIn(0, submitted.length)
-                applyingModel = true
-                applyNativeValue(TextFieldValue(submitted, TextRange(submittedCaret)))
-                applyingModel = false
-                submitReturn(submitted, submittedCaret)
-            } else {
-                scheduleDebounce() // schedule text-change
+                        newline < title.length &&
+                        title[newline] == '\n' &&
+                        isSingleCharDeletion(title, previousText, newline)
+                val replacedSelection =
+                    !singleInsertion &&
+                        !previousSelection.collapsed &&
+                        isSelectionReplacedWithNewline(previousText, title, previousSelection.min, previousSelection.max)
+                if (singleInsertion || replacedSelection) {
+                    val splitAt = if (replacedSelection) previousSelection.min else newline
+                    val submitted = title.removeRange(splitAt, splitAt + 1)
+                    val submittedCaret = splitAt.coerceIn(0, submitted.length)
+                    applyingModel = true
+                    applyNativeValue(TextFieldValue(submitted, TextRange(submittedCaret)))
+                    applyingModel = false
+                    submitReturn(submitted, submittedCaret)
+                    return
+                }
             }
+            scheduleDebounce()
     }
 
     fun submitPaste() {
@@ -980,6 +993,16 @@ internal fun OutlinerEditor(
             }
         },
     ) {
+    val visualOffset = {
+        val source = retainedReturn
+        if (source != null && !hideHandoffPrefix.value) source.caret
+        else fieldState.selection.end - if (hideHandoffPrefix.value) nativeValue.prefix.length else 0
+    }
+    val visualLength = {
+        val source = retainedReturn
+        if (source != null && !hideHandoffPrefix.value) source.title.length
+        else (fieldState.text.length - if (hideHandoffPrefix.value) nativeValue.prefix.length else 0).coerceAtLeast(0)
+    }
     BasicTextField(
         state = fieldState,
         enabled = focusEnabled,
@@ -987,6 +1010,8 @@ internal fun OutlinerEditor(
         outputTransformation = outputTransformation,
         modifier = Modifier
             .fillMaxWidth()
+            .followEditorCaret(visibleBlockId, fieldState, cursorScroll, match?.takeIf { it.uuid == visibleBlockId },
+                { cursorLayout }, visualOffset, visualLength)
             .appendTextContextMenuComponents {
                 val clip = clipboard.primaryClip
                 if (clip != null && clip.itemCount > 0 &&
@@ -1032,8 +1057,8 @@ internal fun OutlinerEditor(
                 if (handleEnter(event)) return@onPreviewKeyEvent true
                 if (event.type == KeyEventType.KeyDown &&
                     event.key == Key.Backspace &&
-                    value.selection.collapsed &&
-                    value.selection.start == 0
+                    fieldState.selection.collapsed &&
+                    fieldState.selection.start <= nativeValue.prefix.length
                 ) {
                     emitStructuralBackspace()
                     true
@@ -1052,11 +1077,7 @@ internal fun OutlinerEditor(
         decorator = { innerField ->
             EditorCursorDecoration(fieldState, cursorAppearance, { cursorLayout }, cursorInteraction, cursorScroll,
                 focusEnabled, MaterialTheme.colorScheme.onSurface,
-                visualOffset = {
-                    val source = retainedReturn
-                    if (source != null && !hideHandoffPrefix.value) source.caret
-                    else (fieldState.selection.start - if (hideHandoffPrefix.value) nativeValue.prefix.length else 0)
-                }, content = innerField)
+                visualOffset = visualOffset, content = innerField)
         },
         keyboardOptions = KeyboardOptions(
             capitalization = if (code) KeyboardCapitalization.None else KeyboardCapitalization.Sentences,
@@ -1288,6 +1309,21 @@ private fun OutlinerTextInput(
 
 private fun caretOffset(value: TextFieldValue, text: String): Int =
     if (value.selection.start < 0) text.length else value.selection.start
+
+private fun isSingleCharDeletion(before: String, after: String, index: Int): Boolean =
+    before.length == after.length + 1 &&
+        index in 0 until before.length &&
+        before.regionMatches(0, after, 0, index) &&
+        before.regionMatches(index + 1, after, index, before.length - index - 1)
+
+private fun isSelectionReplacedWithNewline(before: String, after: String, min: Int, max: Int): Boolean =
+    min in 0..max &&
+        max <= before.length &&
+        after.length == before.length - (max - min) + 1 &&
+        min < after.length &&
+        after[min] == '\n' &&
+        before.regionMatches(0, after, 0, min) &&
+        before.regionMatches(max, after, min + 1, before.length - max)
 
 private fun rebasePastePayload(payload: String, title: String): String {
     val fields = org.json.JSONObject(payload)

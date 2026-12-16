@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -39,6 +41,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
@@ -58,10 +61,17 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.logseq.logseq.applyAndroidSystemBarAppearance
 import androidx.core.content.edit
@@ -79,6 +89,58 @@ import kotlinx.coroutines.launch
 // Material theme + a plain surface hosting the LUI backend content,
 // plus the modal hosts (audio recording sheet, delete confirmation,
 // error snackbar) the runtime requests through LogseqDialogs.
+@Composable
+internal fun DocumentFindOverlayHost(
+    findVisible: Boolean,
+    query: String,
+    position: Int,
+    count: Int,
+    focusRevision: Int,
+    strings: DocumentFindStrings,
+    onQueryChange: (String) -> Unit,
+    onStep: (backwards: Boolean) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    matchBoundsInRoot: Rect? = null,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    val density = LocalDensity.current
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val marginPx = with(density) { 8.dp.roundToPx() }
+    val clearancePx = with(density) { 8.dp.roundToPx() }
+    var hostBoundsInRoot by remember { mutableStateOf(Rect.Zero) }
+    var cardSize by remember { mutableStateOf(IntSize.Zero) }
+    val offsetY = floatingFindCardOffsetY(
+        hostBoundsInRoot = hostBoundsInRoot,
+        cardSize = cardSize,
+        matchBoundsInRoot = if (findVisible) matchBoundsInRoot else null,
+        marginPx = marginPx,
+        clearancePx = clearancePx,
+        isRtl = isRtl,
+    )
+
+    Box(modifier = modifier.onGloballyPositioned { if (it.isAttached) hostBoundsInRoot = it.boundsInRoot() }) {
+        content()
+        if (findVisible) {
+            DocumentFindBar(
+                query = query,
+                position = position,
+                count = count,
+                focusRevision = focusRevision,
+                strings = strings,
+                onQueryChange = onQueryChange,
+                onStep = onStep,
+                onClose = onClose,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset { IntOffset(0, offsetY) }
+                    .padding(top = 8.dp, start = 8.dp, end = 8.dp)
+                    .onSizeChanged { cardSize = it },
+            )
+        }
+    }
+}
+
 @Composable
 internal fun Modifier.logseqContentHostInsets(): Modifier =
     windowInsetsPadding(WindowInsets.safeDrawing)
@@ -171,23 +233,25 @@ internal fun LogseqApp(runtime: LogseqRuntime) {
                         CircularProgressIndicator(Modifier.testTag("spinner.graph-loading"))
                     }
                 } else if (rootId != null) {
-                    Column(host.padding(padding).consumeWindowInsets(padding).logseqContentHostInsets().editorShortcuts(runtime::handleEditorShortcut)) {
-                        if (DocumentFind.visible) {
-                            DocumentFindBar(
-                                query = DocumentFind.query,
-                                position = DocumentFind.position,
-                                count = DocumentFind.count,
-                                focusRevision = DocumentFind.focusRevision,
-                                strings = documentFindStrings,
-                                onQueryChange = DocumentFind::change,
-                                onStep = DocumentFind::step,
-                                onClose = DocumentFind::close,
-                            )
-                        }
-                        Box(Modifier.weight(1f).fillMaxWidth()) {
-                            runtime.backend.Content(rootId)
-                            DeleteConfirmationDialog()
-                        }
+                    DocumentFindOverlayHost(
+                        findVisible = DocumentFind.visible,
+                        query = DocumentFind.query,
+                        position = DocumentFind.position,
+                        count = DocumentFind.count,
+                        focusRevision = DocumentFind.focusRevision,
+                        strings = documentFindStrings,
+                        onQueryChange = DocumentFind::change,
+                        onStep = DocumentFind::step,
+                        onClose = DocumentFind::close,
+                        matchBoundsInRoot = DocumentFind.matchBoundsInRoot,
+                        modifier = host
+                            .padding(padding)
+                            .consumeWindowInsets(padding)
+                            .logseqContentHostInsets()
+                            .editorShortcuts(runtime::handleEditorShortcut),
+                    ) {
+                        runtime.backend.Content(rootId)
+                        DeleteConfirmationDialog()
                     }
                     BackHandler(enabled = DocumentFind.visible) { DocumentFind.close() }
                 }

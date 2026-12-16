@@ -41,7 +41,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -621,7 +620,7 @@ internal fun AndroidBlockActionMenu(
     OutlinerMenuPopup(
         expanded = expanded,
         onDismiss = onDismiss,
-        modifier = Modifier.testTag("outliner.block.menu").widthIn(min = 200.dp, max = if (showsReactions) 320.dp else 256.dp),
+        modifier = Modifier.testTag("outliner.block.menu").width(if (showsReactions) 320.dp else 256.dp),
     ) {
         if (showsReactions) OutlinerMenuGroup(Modifier.fillMaxWidth()) {
             BlockReactionChoices(reactions, label("Add reaction"), ::perform)
