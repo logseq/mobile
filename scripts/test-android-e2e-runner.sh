@@ -164,7 +164,13 @@ case "$*" in
     ;;
 esac
 EOF
-printf '#!/usr/bin/env bash\nprintf \"%%s\\n\" \"$@\" >\"$LOGSEQ_MAESTRO_ARGS\"\n' >"$mock_bin/maestro"
+cat >"$mock_bin/maestro" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" >"$LOGSEQ_MAESTRO_ARGS"
+if [[ -n ${LOGSEQ_MAESTRO_CALLS:-} ]]; then
+  printf '%s\n' "$*" >>"$LOGSEQ_MAESTRO_CALLS"
+fi
+EOF
 cat >"$mock_bin/gradle" <<'GMOCK'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >"$LOGSEQ_GRADLE_ARGS"
@@ -191,6 +197,29 @@ PATH="$mock_bin:$PATH" \
   "$runner" signed-out >/dev/null
 [[ $(<"$gradle_args") == "-p $repo_root/android :app:assembleProfile" ]] \
   || die "Android E2E runner did not build the profile APK"
+
+: >"$adb_args"
+PATH="$mock_bin:$PATH" \
+  ANDROID_SERIAL=test-device \
+  LOGSEQ_ADB_ARGS="$adb_args" \
+  LOGSEQ_MAESTRO_ARGS="$maestro_args" \
+  LOGSEQ_MAESTRO_CALLS="$temporary_directory/smoke-calls" \
+  LOGSEQ_ANDROID_E2E_SKIP_BUILD=1 \
+  LOGSEQ_ANDROID_E2E_SKIP_INSTALL=1 \
+  LOGSEQ_E2E_BASE_URL=https://api.example \
+  LOGSEQ_E2E_USERNAME=test-user \
+  LOGSEQ_E2E_PASSWORD=test-password \
+  "$runner" smoke >/dev/null
+expected_smoke_calls=$(printf '%s\n' \
+  "--device test-device test $repo_root/tests/e2e/android-local-graph-setup.yaml" \
+  "--device test-device test $repo_root/tests/e2e/android-capture-search.yaml")
+[[ $(<"$temporary_directory/smoke-calls") == "$expected_smoke_calls" ]] \
+  || die "Android smoke must create a local graph and test capture without credentials"
+grep -Fxq -- '-s test-device shell pm clear rocks.pkb.deltos' "$adb_args" \
+  || die "Android smoke did not start with a clean Deltos install"
+if grep -Fq 'shared_prefs/logseq.xml' "$adb_args"; then
+  die "Android smoke must not inject a backend override"
+fi
 
 : >"$adb_args"
 PATH="$mock_bin:$PATH" \

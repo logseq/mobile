@@ -471,6 +471,7 @@ jobs:
 
       - name: Start db-sync server (background)
         id: android-db-sync
+        if: env.ANDROID_MODULE != 'smoke'
         # Builds while the emulator boots and the APK compiles; the next
         # step polls the port before the flows run.
         uses: ./.github/actions/db-sync-server
@@ -501,7 +502,7 @@ jobs:
             eval $(opam env)
             export LOGSEQ_OPAM_SWITCH="$(opam switch show)"
             export DUNE="$(command -v dune)"
-            ./android/gradlew -p android :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.logseq.logseq.AndroidTaskDateSheetTest || { adb logcat -d -s TestRunner AndroidRuntime; find android/app/build/outputs/androidTest-results -name '*.xml' -exec cat {} +; exit 1; }
+            ./android/gradlew -p android :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.logseq.logseq.AndroidTaskDateSheetTest,com.logseq.logseq.AndroidEditorKeyboardTest,com.logseq.logseq.AndroidKeyboardWorkspaceUiTest || { adb logcat -d -s TestRunner AndroidRuntime; find android/app/build/outputs/androidTest-results -name '*.xml' -exec cat {} +; exit 1; }
             ./scripts/test-android-e2e.sh "$ANDROID_MODULE"
 
       - name: Upload Maestro debug artifacts
