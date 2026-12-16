@@ -58,6 +58,18 @@ type semantic_pending =
   { operation : Ops.pending_operation
   }
 
+type title_download =
+  { asset_uuid : string
+  ; restore : string -> (unit, string) result
+  }
+
+type active_title =
+  { request_id : int
+  ; request : Api.api_request
+  ; download : title_download
+  ; remaining_titles : title_download list
+  }
+
 type semantic_active =
   { id : int
   ; pending : semantic_pending
@@ -89,6 +101,7 @@ type host_options =
   ; import_snapshot : (string -> (unit, string) result) option
   ; model_for_graph : (string -> Model.model) option
   ; apply_sync_event : (string -> (unit, string) result) option
+  ; pending_titles : string -> title_download list
   ; sync_cursor : (unit -> int option) option
   ; graph_blocks : (unit -> Model.block list option) option
   ; graph_db : (unit -> Datascript.db option) option
@@ -178,6 +191,7 @@ type session_state =
   ; next_pending_request_id : int
   ; semantic_queue : semantic_pending list
   ; semantic_active : semantic_active option
+  ; active_title : active_title option
   ; outliner_state : Outliner.outliner_state
   ; outliner_optimistic_blocks : Model.block list option
   ; outliner_commands : Effects.outliner_platform_command list
@@ -217,6 +231,7 @@ let default_options =
     import_snapshot = None;
     model_for_graph = None;
     apply_sync_event = None;
+    pending_titles = (fun _ -> []);
     sync_cursor = None;
     graph_blocks = None;
     graph_db = None;
@@ -369,6 +384,7 @@ let create_session ?(journal_tasks = Journal_task_dates.create_cache ()) options
           next_pending_request_id = 0;
           semantic_queue = [];
           semantic_active = None;
+          active_title = None;
           outliner_state = Outliner.empty;
           outliner_optimistic_blocks = None;
           outliner_commands = [];

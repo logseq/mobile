@@ -71,6 +71,7 @@ let host_options ?journal_tasks ?show_journal_tasks (database : Database.mobile_
       Some (fun graph_id -> Database.model_for_graph database graph_id);
     apply_sync_event =
       Some (fun body -> Graph.apply_sync_event ?journal_tasks:(visible_agenda ()) graph body);
+    pending_titles = Graph.pending_titles graph;
     sync_cursor = Some (fun () -> Graph.sync_cursor graph);
     graph_blocks = Some (fun () -> Graph.blocks graph);
     empty_journals = Some (fun () -> Graph.empty_journals graph);

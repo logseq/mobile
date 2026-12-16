@@ -1165,6 +1165,7 @@ let switch_graph_model ?(preserve_navigation = false) session payload =
                   pending_sync = None;
                   semantic_queue = [];
                   semantic_active = None;
+                  active_title = None;
                   flashcards = [];
                 };
               clear_node_navigation session;

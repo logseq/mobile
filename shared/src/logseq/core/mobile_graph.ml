@@ -48,6 +48,55 @@ let sync_cursor (host : mobile_graph) =
   | Some opened -> Some (Sync.applied_server_t opened.state)
   | None -> None
 
+let large_title_attr = "logseq.property.sync/large-title-object"
+
+let title_asset db eid value =
+  match value with
+  | Ds.Map fields ->
+    let field key = List.assoc_opt (Ds.Keyword key) fields in
+    (match field "asset-uuid", field "asset-type", Read.value db eid "block/title" with
+     | Some (Ds.String asset), Some (Ds.String "txt"), (None | Some (Ds.String ""))
+       when Ref_text.is_uuid asset -> Some asset
+     | _ -> None)
+  | _ -> None
+
+let restore_title host opened (d : Ds.datom) uuid body =
+  let ( let* ) = Result.bind in
+  let db = Ds.conn_db opened.conn in
+  (* The graph, title or reference can change while the native host downloads. *)
+  if not (Option.exists ((==) opened) !(host.current)
+          && Read.uuid_for_eid db d.e = Some uuid
+          && Read.value db d.e large_title_attr = Some d.v
+          && Option.is_some (title_asset db d.e d.v))
+  then Ok ()
+  else
+    let* title = if opened.e2ee then host.crypto.decrypt_title opened.graph_id body else Ok body in
+    if title = "" then Error "Empty large block download"
+    else begin
+      let entity = Ds.Entity_id d.e in
+      ignore (Ds.transact_conn opened.conn
+        [ Ds.Add (entity, "block/title", Ds.String title);
+          Ds.Retract (entity, large_title_attr, Some d.v) ]);
+      Runtime.rebase ~changed_attributes:["block/title"] opened.read_runtime
+        (Sync.applied_server_t opened.state) [] [uuid];
+      Ok ()
+    end
+
+(* Desktop sends an empty title plus a text asset. Use the indexed references
+   as the durable queue, including after snapshot import or an interrupted pull. *)
+let pending_titles (host : mobile_graph) graph_id =
+  match !(host.current) with
+  | Some opened when opened.graph_id = graph_id ->
+    let db = Ds.conn_db opened.conn in
+    Ds.Db.datoms db Ds.Aevt ~a:large_title_attr ()
+    |> Seq.filter_map (fun (d : Ds.datom) ->
+      match title_asset db d.e d.v, Read.uuid_for_eid db d.e with
+      | Some asset_uuid, Some uuid ->
+        Some { Session_types.asset_uuid; restore = restore_title host opened d uuid }
+      | _ -> None)
+    |> List.of_seq
+  | _ -> []
+
 let projected_db (host : mobile_graph) =
   Option.map (fun opened -> Runtime.db opened.read_runtime) !(host.current)
 
@@ -217,12 +266,19 @@ let sync_error (host : mobile_graph) =
     List.iter (fun (operation : Pending_ops.pending_operation) -> match operation.intent with
       | Pending_ops.Create_asset asset -> Hashtbl.replace pending_assets asset.uuid ()
       | _ -> ()) pending;
+    let title_downloads = lazy (
+      pending_titles host opened.graph_id |> List.to_seq
+      |> Seq.map (fun (item : Session_types.title_download) -> "title/" ^ item.asset_uuid, ())
+      |> Hashtbl.of_seq) in
     let recorded = Graph_sqlite.sync_failures path |> List.filter (fun (id, _) ->
+      let obsolete_title = String.starts_with ~prefix:"title/" id &&
+        not (Hashtbl.mem (Lazy.force title_downloads) id) in
       let pending_asset = Hashtbl.mem pending_assets id in
-      let confirmed_asset = match Ds.entid (Ds.conn_db opened.conn) "block/uuid" (Ds.Uuid id) with
+      let confirmed_asset = Ref_text.is_uuid id &&
+        match Ds.entid (Ds.conn_db opened.conn) "block/uuid" (Ds.Uuid id) with
         | Some eid -> Read.value (Ds.conn_db opened.conn) eid "logseq.property.asset/type" <> None
         | None -> false in
-      if confirmed_asset && not pending_asset then begin
+      if obsolete_title || (confirmed_asset && not pending_asset) then begin
         Graph_sqlite.record_sync_failure path id None;
         false
       end else true) in
