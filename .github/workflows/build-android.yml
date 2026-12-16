@@ -1,5 +1,5 @@
 # Builds signed Android APK/AAB artifacts and publishes the bundle to Google
-# Play closed testing (alpha) by default. Disable upload-play for the first manual Play upload.
+# Play open testing (beta) by default. Disable upload-play for the first manual Play upload.
 
 name: Build-Android
 
@@ -19,12 +19,12 @@ on:
         type: boolean
         default: false
       play-track:
-        description: "Google Play testing track (alpha is closed testing)"
+        description: "Google Play testing track (beta is open testing)"
         type: choice
         options:
-          - alpha
+          - beta
           - internal
-        default: alpha
+        default: beta
       release-status:
         description: "Use draft until the app's first release has been published in Play Console"
         type: choice
