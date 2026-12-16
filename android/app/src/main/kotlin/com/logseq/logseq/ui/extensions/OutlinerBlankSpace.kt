@@ -19,6 +19,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -28,6 +29,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import dev.lui.LuiExtensionContext
 import dev.lui.LuiExtensionEventSchema
 import dev.lui.LuiExtensionProperty
@@ -49,6 +51,13 @@ private class BlankSpaceRows {
 }
 
 private val LocalBlankSpaceRows = compositionLocalOf<BlankSpaceRows?> { null }
+
+internal class OutlineViewport {
+    val height = mutableIntStateOf(0)
+    var coordinates: LayoutCoordinates? = null
+}
+
+internal val LocalOutlineViewport = compositionLocalOf<OutlineViewport?> { null }
 
 internal fun blankSpaceTarget(
     position: Offset,
@@ -173,11 +182,17 @@ private fun OutlinerBlankSpace(context: LuiExtensionContext) {
     LaunchedEffect(selected, blocked, DocumentFind.visible) {
         if (selected && !blocked && !DocumentFind.visible) focus.requestFocus()
     }
-    CompositionLocalProvider(LocalBlankSpaceRows provides registry, LocalOutlineKeys provides surface) {
+    val outlineViewport = remember { OutlineViewport() }
+    CompositionLocalProvider(LocalBlankSpaceRows provides registry, LocalOutlineKeys provides surface,
+        LocalOutlineViewport provides outlineViewport) {
         Box(Modifier.fillMaxSize().focusRequester(focus)
+            .onSizeChanged { outlineViewport.height.intValue = it.height }
             .onPreviewKeyEvent { selected && !blocked && surface.blockKey(it) }
             .focusable(enabled = selected && !blocked)
-            .onGloballyPositioned { registry.surface = it }.pointerInput(registry) {
+            .onGloballyPositioned {
+                registry.surface = it
+                outlineViewport.coordinates = it
+            }.pointerInput(registry) {
             awaitEachGesture {
                 // Observe after children: links, controls, text selection and scrolling take priority.
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)

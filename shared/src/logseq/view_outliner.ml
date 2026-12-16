@@ -1050,7 +1050,8 @@ let outliner_row_body' ?payload_model_source ?(allow_drag = true) ?(trailing_ins
 let outliner_text_leading context (row : Model.outline_row) =
   let status = row.row_status <> None and priority = row.row_priority <> None in
   let leading = if Lui_ui.host context = KotlinHost then
-    26 + (if status then 31 else 0) + (if priority then 27 else 0)
+    (* Android's OutlinerRowPicker occupies one 24dp slot per control. *)
+    26 + (if status then 24 else 0) + (if priority then 24 else 0)
   else (if status then 49 else if priority then 20 else 26) + (if priority then 25 else 0) in
   leading + row.depth * 22 + (if row.row_list_number <> None && not row.row_is_embed then 26 else 0)
 

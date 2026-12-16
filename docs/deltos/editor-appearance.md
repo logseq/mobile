@@ -28,7 +28,9 @@ Menüs und Dialoge. Die zusätzliche Notizgröße von 70 bis 200 Prozent betriff
 Notiztext, Überschriften, Code und Formeln. Die Android-Systemschriftgröße gilt
 weiterhin. Auch die Ziffernblocktasten lassen sich zum Zoomen verwenden.
 
-Die Dokumentensuche berücksichtigt die aufgeklappten Blöcke der aktuellen
+Die Dokumentensuche öffnet sich oben rechts über der Notiz. Wenn sie einen
+Treffer verdecken würde, weicht das Suchfenster nach unten aus. Die Suche
+berücksichtigt die aufgeklappten Blöcke der aktuellen
 Ansicht, auch außerhalb des Bildschirms. Eingabe und Umschalt+Eingabe springen
 zum nächsten oder vorherigen Treffer. Esc schließt die Suche.
 
@@ -65,6 +67,10 @@ durch die Navigation schmaler wird. Die Seitenleiste hat im hellen Modus einen
 vollständig weißen Hintergrund ohne Blur oder durchscheinenden Text.
 
 ## Cursor auf E-Paper
+
+Beim Schreiben scrollt Deltos die aktuelle Zeile über die Werkzeugleiste.
+Auch in Blöcken, die höher als der Bildschirm sind, folgt die Ansicht der
+Cursorzeile. Manuelles Scrollen bleibt möglich.
 
 Zur Wahl stehen schmaler Strich, kräftiger Strich, Unterstrich und Block. Alle vier
 Formen bleiben Einfügecursoren. Der Block zeichnet eine schwache Füllung mit klarer
