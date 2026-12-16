@@ -57,9 +57,88 @@ class AndroidEditorKeyboardTest {
             "selection-revision" to 0, "focus-enabled" to true, "completion-active" to false, "input-policy" to inputPolicy).forEach { (name, value) ->
             ops.put(JSONObject().put("op", "set-extension-prop").put("id", 2).put("property", name).put("value", value))
         }
-        assertTrue(backend.lastError, backend.applyJson(JSONObject().put("generation", 1).put("ops", ops).toString()))
+        val applied = backend.applyJson(JSONObject().put("generation", 1).put("ops", ops).toString())
+        assertTrue(backend.lastError, applied)
         ui.setContent { MaterialExpressiveTheme { backend.Content(1) } }
         return ui.onNodeWithTag("field.outliner.block.keyboard-block").assertIsFocused()
+    }
+
+    private fun renderDocument(): SemanticsNodeInteraction {
+        val registry = logseqExtensionRegistry()
+        backend = LuiBackend(onEvent = { events.add(it) }, extensions = registry)
+        val ops = JSONArray().put(JSONObject().put("op", "create-node").put("id", 1).put("kind", "root"))
+        fun child(id: Int, name: String, props: Map<String, Any>) {
+            ops.put(JSONObject().put("op", "create-extension").put("id", id).put("identifier", name)
+                .put("fingerprint", registry.registration(name)!!.fingerprint))
+            // Each extension accepts standard content, as in the actual outline tree.
+            val parent = if (id == 2) 1 else {
+                val container = id + 10
+                ops.put(JSONObject().put("op", "create-node").put("id", container).put("kind", "box"))
+                ops.put(JSONObject().put("op", "insert-child").put("parent", id - 1).put("child", container).put("index", 0))
+                container
+            }
+            ops.put(JSONObject().put("op", "insert-child").put("parent", parent).put("child", id).put("index", 0))
+            props.forEach { (key, value) ->
+                ops.put(JSONObject().put("op", "set-extension-prop").put("id", id).put("property", key).put("value", value))
+            }
+        }
+        child(2, "outliner-blank-space", mapOf("edges" to "[]", "selected" to false, "document" to ""))
+        child(3, "outliner-blank-row", mapOf("block-id" to "b"))
+        child(4, "outliner-editor", mapOf("block-id" to "b", "title" to "One\nTwo",
+            "selection-revision" to 0, "focus-enabled" to true, "completion-active" to false,
+            "input-policy" to "{}", "caret-utf16-offset" to 5))
+        val applied = backend.applyJson(JSONObject().put("generation", 1).put("ops", ops).toString())
+        assertTrue(backend.lastError, applied)
+        ui.setContent { MaterialExpressiveTheme { backend.Content(1) } }
+        return ui.onNodeWithTag("field.outliner.block.b").assertIsFocused()
+    }
+
+    @Test fun upLandsOnLastLineAndRetainsColumnWhileTyping() {
+        val editor = renderDocument()
+        editor.performTextInputSelection(TextRange(1))
+        editor.performKeyInput { pressKey(Key.DirectionUp) }
+        editor.performTextInput("X")
+        acknowledge("previous", "abc\ndef", 1, 1, node = 4)
+        ui.onNodeWithTag("field.outliner.block.previous").assertIsFocused().assertTextEquals("abc\ndXef")
+    }
+
+    @Test fun arrowThenTypingSurvivesDelayedNavigation() {
+        val editor = renderDocument()
+        editor.performKeyInput { pressKey(Key.DirectionDown) }
+        editor.performTextInput("ß")
+        acknowledge("next", "ABC", 1, 1, node = 4)
+        ui.onNodeWithTag("field.outliner.block.next").assertIsFocused().assertTextEquals("AßBC")
+        ui.waitUntil(3_000) {
+            events.filterIsInstance<LuiEvent.Extension>().any { it.name == "text-change" && it.values["title"] == "AßBC" }
+        }
+    }
+
+    @Test fun arrowDuringReturnWaitsForItsNewBlock() {
+        val editor = renderDocument()
+        editor.performKeyInput { pressKey(Key.Enter); pressKey(Key.DirectionDown) }
+        ui.runOnIdle { assertTrue(events.filterIsInstance<LuiEvent.Extension>().none { it.name == "keyboard" }) }
+        acknowledge("split", "wo", 0, 1, node = 4)
+        ui.runOnIdle { assertTrue(events.filterIsInstance<LuiEvent.Extension>().any {
+            it.name == "keyboard" && JSONObject(it.values["value"] as String).getString("command") == "down"
+        }) }
+        acknowledge("following", "Next", 0, 2, node = 4)
+        ui.onNodeWithTag("field.outliner.block.following").assertIsFocused().assertTextEquals("Next")
+    }
+
+    @Test fun layoutEdgesDelegateToTheDocumentButInnerLinesStayInTheField() {
+        val editor = renderDocument()
+        fun commands() = events.filterIsInstance<LuiEvent.Extension>().filter { it.name == "keyboard" }
+            .map { JSONObject(it.values["value"] as String).getString("command") }
+        editor.performKeyInput { pressKey(Key.DirectionUp) }
+        editor.assertIsFocused()
+        ui.runOnIdle { assertTrue(commands().isEmpty()) }
+        editor.performTextInputSelection(TextRange(0))
+        editor.performKeyInput { pressKey(Key.DirectionUp) }
+        acknowledge("b", "One\nTwo", 0, 1, node = 4)
+        editor.performKeyInput { keyDown(Key.ShiftLeft); pressKey(Key.DirectionUp); keyUp(Key.ShiftLeft) }
+        editor.performKeyInput { pressKey(Key.DirectionLeft) }
+        editor.assertIsFocused()
+        ui.runOnIdle { assertEquals(listOf("up", "extendUp", "left"), commands()) }
     }
 
     private fun waitForClipboardImage(file: File) {
@@ -119,7 +198,7 @@ class AndroidEditorKeyboardTest {
         }
     }
 
-    private fun acknowledge(block: String, title: String, caret: Int, selectionRevision: Int? = null) {
+    private fun acknowledge(block: String, title: String, caret: Int, selectionRevision: Int? = null, node: Int = 2) {
         ui.runOnIdle {
             val ops = JSONArray()
             buildMap {
@@ -128,7 +207,7 @@ class AndroidEditorKeyboardTest {
                 put("caret-utf16-offset", caret)
                 selectionRevision?.let { put("selection-revision", it) }
             }.forEach { (name, value) ->
-                ops.put(JSONObject().put("op", "set-extension-prop").put("id", 2).put("property", name).put("value", value))
+                ops.put(JSONObject().put("op", "set-extension-prop").put("id", node).put("property", name).put("value", value))
             }
             assertTrue(backend.lastError, backend.applyJson(JSONObject().put("generation", ++generation).put("ops", ops).toString()))
         }

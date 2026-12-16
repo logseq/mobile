@@ -322,6 +322,7 @@ type core_projection =
   ; has_older_journals : bool
   ; is_outliner_patch : bool
   ; is_outliner_content_patch : bool
+  ; document_result : (int * string) option
   ; hydrated_rows : outline_row list
   ; is_search_patch : bool
   ; outliner_row_splices : outline_row_splice list
@@ -369,6 +370,7 @@ type logseq_effect =
   | SearchNodesEffect of int * string
   | LoadSearchPageEffect of int * string * int
   | LoadPageReferencesEffect of int * string
+  | DocumentTitlesEffect of int * string list
   | HydrateOutlinerRowsEffect of int * string list
   | TapOutlinerBlockEffect of int * string
   | EditorOutlinerEventEffect of int * string
@@ -524,6 +526,7 @@ type logseq_model =
   ; outliner_selected_task_block_ids : string list
   ; outliner_editing : outliner_editing option
   ; outliner_edit_scope : (string * string) option
+  ; document_find : (int * string) option
   ; outliner_selection_revision : int
   ; outliner_autocomplete : outliner_autocomplete option
   ; outliner_autocomplete_candidates : outliner_autocomplete_candidate list
@@ -596,11 +599,15 @@ type logseq_action =
   | OpenSearch
   | ChangeSearchQuery of string
   | LoadMoreSearchResults
+  | ReadDocument of string list
+  | ReleaseDocument
   | EnsureOutlinerRows of string list
   | ApplySearchResults of string * search_hit list
   | ApplyCoreSnapshot of core_projection
   | BeginOutlinerEdit of string
   | BeginOutlinerEditAt of string * int
+  | KeyboardEdit of string * int
+  | SelectOutlinerBlocks of string list
   | BeginEmbeddedOutlinerEdit of string * string * int option
   | EditorCompletion of string * string
   | PasteOutlinerContent of string * string

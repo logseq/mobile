@@ -2,6 +2,8 @@ package com.logseq.logseq.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -20,21 +22,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Remove
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,136 +69,130 @@ import com.logseq.logseq.EditorCursorShape
 import com.logseq.logseq.runtime.LogseqRuntime
 import kotlin.math.abs
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun EditorAppearanceDialog(runtime: LogseqRuntime) {
     val preferences = runtime.editorAppearance
-    val value = preferences.value
     val strings = rememberEditorAppearanceStrings(runtime.effectiveLanguage)
+    EditorAppearanceDialog(
+        value = preferences.value,
+        strings = strings,
+        onUpdate = preferences::update,
+        onOpenShortcuts = { ShortcutHelp.visible = true },
+        onDismiss = runtime::closeEditorAppearance,
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun EditorAppearanceDialog(
+    value: EditorAppearance,
+    strings: EditorAppearanceStrings,
+    onUpdate: (EditorAppearance) -> Unit,
+    onOpenShortcuts: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     val colors = MaterialTheme.colorScheme
+    val uiPercent = clampUiScalePercent(value.uiPercent)
 
     DeltosEPaperDialog(
-        onDismissRequest = runtime::closeEditorAppearance,
+        onDismissRequest = onDismiss,
         testTag = "dialog.settings.editor",
         title = strings.title,
+        maxWidth = 720.dp,
+        footerLeading = {
+            DeltosTextActionButton(
+                onClick = onOpenShortcuts,
+                modifier = Modifier.testTag("button.editor-appearance.shortcuts"),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Keyboard,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = strings.shortcutsButton,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        },
         confirmLabel = strings.done,
-        onConfirm = runtime::closeEditorAppearance,
+        onConfirm = onDismiss,
+        onToggleShortcutHelp = onOpenShortcuts,
     ) {
-        // 1. Static WYSIWYG writing sample (no animation / no flicker on e-paper)
+        // 1. Static WYSIWYG writing sample (inherits scaled LocalDensity once; no animation on e-paper)
         EditorAppearancePreviewCard(
             appearance = value,
             strings = strings,
         )
 
-        // 2. Note text size controls (70..200% in 10% steps)
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            DeltosDialogSectionHeader(
-                title = strings.textSizeSection,
-                trailing = {
-                    TextButton(
-                        onClick = { preferences.update(value.copy(sizePercent = 100)) },
-                        enabled = value.sizePercent != 100,
-                        modifier = Modifier.testTag("button.editor-size.reset"),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        colors = ButtonDefaults.textButtonColors(
-                            contentColor = colors.onSurface,
-                            disabledContentColor = colors.onSurface.copy(alpha = 0.36f),
-                        ),
-                    ) {
-                        Text(
-                            text = strings.reset,
-                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
-                            maxLines = 1,
-                        )
-                    }
-                },
-            )
-            DeltosDialogCard(contentPadding = PaddingValues(14.dp)) {
+        // 2. Separate, independent Note text size (70..200%) and Interface scale (80..160%)
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val sideBySide = maxWidth >= 560.dp
+            if (sideBySide) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    DeltosOutlinedActionButton(
-                        onClick = { preferences.update(value.resized(-10)) },
-                        enabled = value.sizePercent > 70,
-                        modifier = Modifier
-                            .defaultMinSize(minWidth = 52.dp, minHeight = 48.dp)
-                            .testTag("button.editor-size.decrease"),
-                        contentPadding = PaddingValues(0.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Remove,
-                            contentDescription = strings.smaller,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-
-                    Text(
-                        text = strings.formatPercent(value.sizePercent),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("label.editor-size"),
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            fontFeatureSettings = "tnum",
-                        ),
-                        color = colors.onSurface,
-                        textAlign = TextAlign.Center,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-
-                    DeltosOutlinedActionButton(
-                        onClick = { preferences.update(value.resized(10)) },
-                        enabled = value.sizePercent < 200,
-                        modifier = Modifier
-                            .defaultMinSize(minWidth = 52.dp, minHeight = 48.dp)
-                            .testTag("button.editor-size.increase"),
-                        contentPadding = PaddingValues(0.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Add,
-                            contentDescription = strings.larger,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(14.dp))
-                EditorSizeScaleTrack(
-                    sizePercent = value.sizePercent,
-                    formatPercent = strings::formatPercent,
-                )
-
-                Spacer(Modifier.height(12.dp))
-                HorizontalDivider(thickness = 1.dp, color = colors.onSurface.copy(alpha = 0.12f))
-                Spacer(Modifier.height(10.dp))
-
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.Top,
                 ) {
-                    DeltosKeycapHint(strings.shortcutIncrease, strings.larger)
-                    DeltosKeycapHint(strings.shortcutDecrease, strings.smaller)
-                    DeltosKeycapHint(strings.shortcutReset, strings.formatPercent(100))
-                    DeltosKeycapHint(strings.shortcutSettings, strings.settingsLabel)
+                    NoteTextScaleSection(
+                        sizePercent = value.sizePercent,
+                        strings = strings,
+                        onDecrease = { onUpdate(value.resized(-10)) },
+                        onIncrease = { onUpdate(value.resized(10)) },
+                        onReset = { onUpdate(value.copy(sizePercent = 100)) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    UiScaleSection(
+                        uiPercent = uiPercent,
+                        strings = strings,
+                        onDecrease = {
+                            onUpdate(value.copy(uiPercent = clampUiScalePercent(uiPercent - UI_SCALE_STEP_PERCENT)))
+                        },
+                        onIncrease = {
+                            onUpdate(value.copy(uiPercent = clampUiScalePercent(uiPercent + UI_SCALE_STEP_PERCENT)))
+                        },
+                        onReset = {
+                            onUpdate(value.copy(uiPercent = UI_SCALE_DEFAULT_PERCENT))
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = strings.sidebarUnchanged,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                )
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    NoteTextScaleSection(
+                        sizePercent = value.sizePercent,
+                        strings = strings,
+                        onDecrease = { onUpdate(value.resized(-10)) },
+                        onIncrease = { onUpdate(value.resized(10)) },
+                        onReset = { onUpdate(value.copy(sizePercent = 100)) },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    UiScaleSection(
+                        uiPercent = uiPercent,
+                        strings = strings,
+                        onDecrease = {
+                            onUpdate(value.copy(uiPercent = clampUiScalePercent(uiPercent - UI_SCALE_STEP_PERCENT)))
+                        },
+                        onIncrease = {
+                            onUpdate(value.copy(uiPercent = clampUiScalePercent(uiPercent + UI_SCALE_STEP_PERCENT)))
+                        },
+                        onReset = {
+                            onUpdate(value.copy(uiPercent = UI_SCALE_DEFAULT_PERCENT))
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
 
-        // 3. Cursor shape selector (4-across on wide tablets, 2x2 on phones)
+        // 3. Cursor shape selector (4-across on wide tablets, 2x2 on medium, 1-column on very narrow)
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -207,13 +203,13 @@ internal fun EditorAppearanceDialog(runtime: LogseqRuntime) {
                     .fillMaxWidth()
                     .selectableGroup(),
             ) {
-                val rows = if (maxWidth >= 540.dp) {
-                    listOf(EditorCursorShape.entries)
-                } else {
-                    listOf(
+                val rows = when {
+                    maxWidth >= 540.dp -> listOf(EditorCursorShape.entries)
+                    maxWidth >= 280.dp -> listOf(
                         listOf(EditorCursorShape.Line, EditorCursorShape.BoldLine),
                         listOf(EditorCursorShape.Underline, EditorCursorShape.Block),
                     )
+                    else -> EditorCursorShape.entries.map { listOf(it) }
                 }
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -231,7 +227,7 @@ internal fun EditorAppearanceDialog(runtime: LogseqRuntime) {
                                     shape = shape,
                                     label = strings.cursorLabel(shape),
                                     selected = value.cursor == shape,
-                                    onSelect = { preferences.update(value.copy(cursor = shape)) },
+                                    onSelect = { onUpdate(value.copy(cursor = shape)) },
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxHeight(),
@@ -243,15 +239,20 @@ internal fun EditorAppearanceDialog(runtime: LogseqRuntime) {
             }
         }
 
-        // 4. Separate cursor blink toggle with calm e-paper guidance
+        // 4. Separate cursor blink toggle with calm e-paper guidance and crisp keyboard focus
+        val blinkInteraction = remember { MutableInteractionSource() }
+        val blinkFocused by blinkInteraction.collectIsFocusedAsState()
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            color = colors.surfaceContainerLowest,
+            color = if (blinkFocused) colors.onSurface.copy(alpha = 0.05f) else colors.surfaceContainerLowest,
             contentColor = colors.onSurface,
             tonalElevation = 0.dp,
             shadowElevation = 0.dp,
-            border = BorderStroke(1.dp, colors.onSurface.copy(alpha = 0.20f)),
+            border = BorderStroke(
+                width = if (blinkFocused) 2.dp else 1.dp,
+                color = if (blinkFocused) colors.onSurface else colors.onSurface.copy(alpha = 0.20f),
+            ),
         ) {
             Row(
                 modifier = Modifier
@@ -260,7 +261,9 @@ internal fun EditorAppearanceDialog(runtime: LogseqRuntime) {
                     .toggleable(
                         value = value.blink,
                         role = Role.Switch,
-                        onValueChange = { preferences.update(value.copy(blink = it)) },
+                        interactionSource = blinkInteraction,
+                        indication = null,
+                        onValueChange = { onUpdate(value.copy(blink = it)) },
                     )
                     .testTag("switch.editor-cursor.blink")
                     .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -292,6 +295,199 @@ internal fun EditorAppearanceDialog(runtime: LogseqRuntime) {
     }
 }
 
+@Composable
+private fun NoteTextScaleSection(
+    sizePercent: Int,
+    strings: EditorAppearanceStrings,
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit,
+    onReset: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    AppearanceScaleSection(
+        title = strings.textSizeSection,
+        percent = sizePercent,
+        minPercent = 70,
+        maxPercent = 200,
+        defaultPercent = 100,
+        strings = strings,
+        resetTag = "button.editor-size.reset",
+        decreaseTag = "button.editor-size.decrease",
+        labelTag = "label.editor-size",
+        increaseTag = "button.editor-size.increase",
+        onDecrease = onDecrease,
+        onIncrease = onIncrease,
+        onReset = onReset,
+        modifier = modifier,
+    ) {
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider(thickness = 1.dp, color = colors.onSurface.copy(alpha = 0.12f))
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = strings.textSizeHint,
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun UiScaleSection(
+    uiPercent: Int,
+    strings: EditorAppearanceStrings,
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit,
+    onReset: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    AppearanceScaleSection(
+        title = strings.uiScaleSection,
+        percent = uiPercent,
+        minPercent = UI_SCALE_MIN_PERCENT,
+        maxPercent = UI_SCALE_MAX_PERCENT,
+        defaultPercent = UI_SCALE_DEFAULT_PERCENT,
+        strings = strings,
+        resetTag = "button.ui-scale.reset",
+        decreaseTag = "button.ui-scale.decrease",
+        labelTag = "label.ui-scale",
+        increaseTag = "button.ui-scale.increase",
+        onDecrease = onDecrease,
+        onIncrease = onIncrease,
+        onReset = onReset,
+        modifier = modifier,
+    ) {
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider(thickness = 1.dp, color = colors.onSurface.copy(alpha = 0.12f))
+        Spacer(Modifier.height(10.dp))
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            DeltosKeycapHint(strings.shortcutIncrease, strings.larger)
+            DeltosKeycapHint(strings.shortcutDecrease, strings.smaller)
+            DeltosKeycapHint(strings.shortcutReset, strings.formatPercent(100))
+            DeltosKeycapHint(strings.shortcutSettings, strings.settingsLabel)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = strings.uiScaleHint,
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun AppearanceScaleSection(
+    title: String,
+    percent: Int,
+    minPercent: Int,
+    maxPercent: Int,
+    defaultPercent: Int,
+    strings: EditorAppearanceStrings,
+    resetTag: String,
+    decreaseTag: String,
+    labelTag: String,
+    increaseTag: String,
+    onDecrease: () -> Unit,
+    onIncrease: () -> Unit,
+    onReset: () -> Unit,
+    modifier: Modifier = Modifier,
+    footer: @Composable () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        DeltosDialogSectionHeader(
+            title = title,
+            trailing = {
+                DeltosTextActionButton(
+                    onClick = onReset,
+                    enabled = percent != defaultPercent,
+                    modifier = Modifier.testTag(resetTag),
+                ) {
+                    Text(
+                        text = strings.reset,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                        maxLines = 1,
+                    )
+                }
+            },
+        )
+        DeltosDialogCard(contentPadding = PaddingValues(14.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                DeltosOutlinedActionButton(
+                    onClick = onDecrease,
+                    enabled = percent > minPercent,
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 46.dp)
+                        .testTag(decreaseTag),
+                    contentPadding = PaddingValues(0.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Remove,
+                        contentDescription = strings.smaller,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+
+                Text(
+                    text = strings.formatPercent(percent),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag(labelTag),
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = colors.onSurface,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+
+                DeltosOutlinedActionButton(
+                    onClick = onIncrease,
+                    enabled = percent < maxPercent,
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 46.dp)
+                        .testTag(increaseTag),
+                    contentPadding = PaddingValues(0.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Add,
+                        contentDescription = strings.larger,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            AppearanceScaleTrack(
+                percent = percent,
+                minPercent = minPercent,
+                maxPercent = maxPercent,
+                defaultPercent = defaultPercent,
+                formatPercent = strings::formatPercent,
+            )
+
+            footer()
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EditorAppearancePreviewCard(
@@ -300,8 +496,10 @@ private fun EditorAppearancePreviewCard(
 ) {
     val colors = MaterialTheme.colorScheme
     val inkColor = colors.onSurface
+    val uiPercent = clampUiScalePercent(appearance.uiPercent)
     val stateSummary = listOf(
-        strings.formatPercent(appearance.sizePercent),
+        "${strings.textShortLabel} ${strings.formatPercent(appearance.sizePercent)}",
+        "${strings.uiShortLabel} ${strings.formatPercent(uiPercent)}",
         strings.cursorLabel(appearance.cursor),
         if (appearance.blink) strings.cursorBlinkingState else strings.cursorSteadyState,
     ).joinToString(" · ")
@@ -344,6 +542,7 @@ private fun EditorAppearancePreviewCard(
             shadowElevation = 0.dp,
             border = BorderStroke(1.dp, colors.onSurface.copy(alpha = 0.16f)),
         ) {
+            // LocalDensity already applies uiPercent once; appearance.scale applies note text size.
             val lineHeightSp = 22.sp * appearance.scale
             val fontSizeSp = 17.sp * appearance.scale
             Row(
@@ -354,7 +553,6 @@ private fun EditorAppearancePreviewCard(
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                // Outliner bullet aligned with the first text line's vertical midpoint
                 val bulletRowHeight = with(LocalDensity.current) { lineHeightSp.toDp() }
                 Box(
                     modifier = Modifier.height(bulletRowHeight),
@@ -383,13 +581,17 @@ private fun EditorAppearancePreviewCard(
 }
 
 @Composable
-private fun EditorSizeScaleTrack(
-    sizePercent: Int,
+private fun AppearanceScaleTrack(
+    percent: Int,
+    minPercent: Int,
+    maxPercent: Int,
+    defaultPercent: Int,
     formatPercent: (Int) -> String,
 ) {
     val colors = MaterialTheme.colorScheme
-    val fraction = ((sizePercent - 70f) / 130f).coerceIn(0f, 1f)
-    val defaultFraction = (100f - 70f) / 130f
+    val span = (maxPercent - minPercent).coerceAtLeast(1).toFloat()
+    val fraction = ((percent - minPercent) / span).coerceIn(0f, 1f)
+    val defaultFraction = ((defaultPercent - minPercent) / span).coerceIn(0f, 1f)
     val activeInk = colors.onSurface
     val trackInk = colors.onSurface.copy(alpha = 0.18f)
     val surfaceColor = colors.surfaceContainerLowest
@@ -420,7 +622,7 @@ private fun EditorSizeScaleTrack(
                 size = Size(usableWidth, trackHeight),
                 cornerRadius = corner,
             )
-            // Filled portion up to current size (mirrored in RTL to match placeRelative labels)
+            // Filled portion up to current value (mirrored in RTL to match placeRelative labels)
             val startX = xFor(0f)
             val thumbX = xFor(fraction)
             drawRoundRect(
@@ -449,24 +651,24 @@ private fun EditorSizeScaleTrack(
                 center = Offset(thumbX, centerY),
             )
         }
-        // Position 100% directly under the 100% tick mark (defaultFraction along the padded track)
+        // Position default label directly under the default tick mark
         Layout(
             modifier = Modifier.fillMaxWidth(),
             content = {
                 Text(
-                    text = formatPercent(70),
+                    text = formatPercent(minPercent),
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = colors.onSurfaceVariant,
                     maxLines = 1,
                 )
                 Text(
-                    text = formatPercent(100),
+                    text = formatPercent(defaultPercent),
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = colors.onSurfaceVariant,
                     maxLines = 1,
                 )
                 Text(
-                    text = formatPercent(200),
+                    text = formatPercent(maxPercent),
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                     color = colors.onSurfaceVariant,
                     maxLines = 1,
@@ -508,15 +710,16 @@ private fun CursorShapeOptionCard(
 ) {
     val colors = MaterialTheme.colorScheme
     val cardShape = RoundedCornerShape(14.dp)
-    val border = if (selected) {
-        BorderStroke(2.dp, colors.onSurface)
-    } else {
-        BorderStroke(1.dp, colors.onSurface.copy(alpha = 0.22f))
+    val interactionSource = remember { MutableInteractionSource() }
+    val focused by interactionSource.collectIsFocusedAsState()
+    val border = when {
+        focused -> BorderStroke(2.dp, colors.primary)
+        selected -> BorderStroke(2.dp, colors.onSurface)
+        else -> BorderStroke(1.dp, colors.onSurface.copy(alpha = 0.22f))
     }
-    val background = if (selected) {
-        colors.onSurface.copy(alpha = 0.06f)
-    } else {
-        colors.surfaceContainerLowest
+    val background = when {
+        selected || focused -> colors.onSurface.copy(alpha = 0.06f)
+        else -> colors.surfaceContainerLowest
     }
 
     Surface(
@@ -535,6 +738,8 @@ private fun CursorShapeOptionCard(
                 .selectable(
                     selected = selected,
                     role = Role.RadioButton,
+                    interactionSource = interactionSource,
+                    indication = null,
                     onClick = onSelect,
                 )
                 .testTag("option.editor-cursor.${shape.id}")

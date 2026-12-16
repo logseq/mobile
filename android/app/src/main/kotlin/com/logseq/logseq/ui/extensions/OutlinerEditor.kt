@@ -40,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent as ComposeKeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -86,6 +87,7 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import com.logseq.logseq.runtime.NativeEditorInput
+import com.logseq.logseq.ui.DocumentFind
 import kotlinx.coroutines.delay
 
 // Port of the former _OutlinerEditor Dart implementation.
@@ -95,7 +97,20 @@ import kotlinx.coroutines.delay
 // emits a structural backspace. Model acknowledgements echo locally
 // published titles — those updates are swallowed so typing is never
 // reverted mid-keystroke.
-private sealed interface EditorHandoff {
+// Navigation can replace the mounted row. Pass the pending input across that
+// boundary, including Return or further arrow presses received before the ack.
+internal class EditorNavigation(
+    val from: String,
+    val revision: Int,
+    val command: String,
+    val offset: Int,
+    val deferred: ArrayDeque<EditorHandoff.Navigate>,
+    val segments: ArrayDeque<PendingEditorInput>,
+    val commands: ArrayDeque<EditorHandoff>,
+    val capture: () -> TextFieldValue,
+)
+internal sealed interface EditorHandoff {
+    data class Navigate(val command: String, val offset: Int, val draft: TextFieldValue? = null) : EditorHandoff
     data class Return(val title: String, val caret: Int) : EditorHandoff
     data class Paste(val payload: String) : EditorHandoff
 }
@@ -166,6 +181,8 @@ internal fun OutlinerEditor(
     val multiline = remember(inputPolicy) { runCatching { org.json.JSONObject(inputPolicy).optBoolean("multiline") }.getOrDefault(false) }
     val codeLanguage = remember(inputPolicy) { runCatching { org.json.JSONObject(inputPolicy).optString("language") }.getOrDefault("") }
 
+    val surface = LocalOutlineKeys.current
+    val transfer = surface?.navigation?.takeIf { it.from != blockId || it.revision != selectionRevision }
     val focusRequester = remember { FocusRequester() }
     val cursorAppearance = LocalEditorAppearance.current
     val cursorInteraction = remember { MutableInteractionSource() }
@@ -181,20 +198,22 @@ internal fun OutlinerEditor(
     var previousSelection: TextRange by remember { EditorRef(observedValue.selection) }
     var rememberedModelTitle: String by remember { EditorRef(modelTitle) }
     var rememberedSelectionRevision: Int by remember { EditorRef(selectionRevision) }
-    var rememberedBlockId: String by remember { EditorRef(blockId) }
+    var rememberedBlockId: String by remember { EditorRef(transfer?.from ?: blockId) }
     var numberedShortcutBlockId: String? by remember { EditorRef<String?>(null) }
     if (numberPrefix.isEmpty()) numberedShortcutBlockId = null
-    var awaitingHandoff: Boolean by remember { EditorRef(false) }
+    var awaitingHandoff: Boolean by remember { EditorRef(transfer != null) }
     var retainedReturn: EditorHandoff.Return? by remember { EditorRef<EditorHandoff.Return?>(null) }
     // Each segment buffers native edits after a structural edit until acknowledgement.
-    val handoffSegments = remember { ArrayDeque<PendingEditorInput>() }
-    val queuedHandoffs = remember { ArrayDeque<EditorHandoff>() }
+    val handoffSegments = remember { transfer?.segments ?: ArrayDeque<PendingEditorInput>() }
+    val queuedHandoffs = remember { transfer?.commands ?: ArrayDeque<EditorHandoff>() }
+    val afterHandoff = remember { transfer?.deferred ?: ArrayDeque<EditorHandoff.Navigate>() }
+    var landing by remember { EditorRef<Pair<Boolean, Int>?>(null) }
     // Structural moves belong to the segment created by the preceding Return/Paste.
     val queuedToolbarActions = remember { ArrayDeque<Pair<PendingEditorInput, String>>() }
     var handoffToolbarEvents: List<EditorToolbarAction> by remember { EditorRef<List<EditorToolbarAction>>(emptyList()) }
     var applyingModel: Boolean by remember { EditorRef(false) }
     var debounceJob: kotlinx.coroutines.Job? by remember { EditorRef<kotlinx.coroutines.Job?>(null) }
-    var handoffRevision: Int? by remember { EditorRef<Int?>(null) }
+    var handoffRevision: Int? by remember { EditorRef(transfer?.revision) }
     val nativeToolbar = LocalTextToolbar.current
     val androidContext = LocalContext.current
     val pasteLabel = stringResource(android.R.string.paste)
@@ -242,6 +261,12 @@ internal fun OutlinerEditor(
         observedValue = incoming
     }
 
+    fun sendNavigation(command: String, offset: Int) {
+        if (surface == null) return
+        surface.navigation = EditorNavigation(blockId, selectionRevision, command, offset, afterHandoff, handoffSegments, queuedHandoffs) { value }
+        surface.send(command, "", offset)
+    }
+
     // Show an acknowledged block immediately. An active IME must keep its
     // original buffer until it finishes replacing the composing range.
     val handoffAcknowledged = handoffRevision != null && selectionRevision != handoffRevision
@@ -249,11 +274,17 @@ internal fun OutlinerEditor(
     val composingAcrossHandoff = canReconcileHandoff && value.composition != null
     var needsDebounceAfterReconcile = false
     if (canReconcileHandoff && !composingAcrossHandoff) {
-        val buffered = value
+        val buffered = surface?.navigation?.capture?.invoke() ?: value
+        surface?.navigation = null
         capturePendingInput(buffered)
         handoffRevision = null
         val pending = handoffSegments.removeFirstOrNull()
-        val offset = modelCaret.coerceIn(0, modelTitle.length)
+        val vertical = transfer?.takeIf { it.from != blockId && (it.command == "up" || it.command == "down") }
+        val offset = when {
+            vertical == null || !modelTitle.contains('\n') -> modelCaret.coerceIn(0, modelTitle.length)
+            vertical.command == "up" -> (modelTitle.lastIndexOf('\n') + 1 + vertical.offset).coerceAtMost(modelTitle.length)
+            else -> vertical.offset.coerceAtMost(modelTitle.indexOf('\n'))
+        }.let { if (it in 1 until modelTitle.length && modelTitle[it].isLowSurrogate()) it - 1 else it }
         val snapshot = pending?.rebase(modelTitle, offset) ?: EditorInputSnapshot(modelTitle, offset)
         val merged = snapshot.text
         val caret = snapshot.selectionStart
@@ -280,6 +311,10 @@ internal fun OutlinerEditor(
                     keepPrefix(merged.take(caret), buffered)
                     nextReturn
                 }
+                is EditorHandoff.Navigate -> {
+                    keepPrefix("", buffered)
+                    queued.copy(draft = TextFieldValue(merged, selection))
+                }
                 is EditorHandoff.Paste -> {
                     keepPrefix("", buffered)
                     EditorHandoff.Paste(rebasePastePayload(queued.payload, merged))
@@ -288,6 +323,26 @@ internal fun OutlinerEditor(
         } else {
             keepPrefix("", TextFieldValue(merged, selection))
             if (merged != modelTitle) needsDebounceAfterReconcile = true
+            else if (vertical != null) landing = (vertical.command == "up") to vertical.offset
+        }
+    }
+    // The target may wrap differently. Resolve its visual edge once layout is
+    // available, and never move a caret that already accepted more input.
+    if (landing != null) {
+        val layout = cursorLayout
+        LaunchedEffect(blockId, selectionRevision, layout) {
+            val (up, column) = landing ?: return@LaunchedEffect
+            if (layout == null || layout.layoutInput.text.text != modelTitle) return@LaunchedEffect
+            landing = null
+            if (awaitingHandoff || value.text != modelTitle || !value.selection.collapsed) return@LaunchedEffect
+            val line = if (up) layout.lineCount - 1 else 0
+            val end = layout.getLineEnd(line, visibleEnd = true)
+            var target = (layout.getLineStart(line) + column).coerceAtMost(end)
+            if (target in 1 until modelTitle.length && modelTitle[target].isLowSurrogate()) target--
+            if (value.selection.end != target) {
+                applyNativeValue(value.copy(selection = TextRange(target)))
+                context.emit("caret-change", "caret-utf16-offset" to target)
+            }
         }
     }
     LaunchedEffect(blockId, selectionRevision, handoffEvent, handoffToolbarEvents) {
@@ -301,7 +356,18 @@ internal fun OutlinerEditor(
                 "return", "title" to event.title, "caret-utf16-offset" to event.caret,
             )
             is EditorHandoff.Paste -> context.emit("paste-content", "value" to event.payload)
-            null -> Unit
+            is EditorHandoff.Navigate -> {
+                event.draft?.takeIf { it.text != modelTitle }?.let {
+                    context.emit("text-change", "title" to it.text, "caret-utf16-offset" to it.selection.start)
+                }
+                sendNavigation(event.command, event.offset)
+            }
+            null -> if (!awaitingHandoff) {
+                while (afterHandoff.isNotEmpty()) {
+                    val next = afterHandoff.removeFirst()
+                    surface?.send(next.command, "", next.offset)
+                }
+            }
         }
     }
 
@@ -378,8 +444,137 @@ internal fun OutlinerEditor(
         }
     }
 
-    LaunchedEffect(focusEnabled) {
-        if (focusEnabled) focusRequester.requestFocus()
+    val finding = DocumentFind.visible
+    val match = DocumentFind.match
+    LaunchedEffect(match, blockId, selectionRevision) {
+        if (match != null && match.uuid == blockId && !awaitingHandoff && match.end <= value.text.length) {
+            applyNativeValue(value.copy(selection = TextRange(match.start, match.end)))
+        }
+    }
+
+    fun handleDocumentKey(event: ComposeKeyEvent): Boolean {
+        if (event.type != KeyEventType.KeyDown || !focusEnabled || finding) return false
+        landing = null
+        val key = event.key
+        val shift = event.isShiftPressed
+        val ctrl = event.isCtrlPressed
+        val meta = event.isMetaPressed
+        val alt = event.isAltPressed
+        val input = value
+        val selection = input.selection
+        val text = input.text
+        val pos = selection.end
+        val layout = cursorLayout?.takeIf { it.layoutInput.text.text == text }
+        val line = layout?.getLineForOffset(pos)
+        val vertical = key == Key.DirectionUp || key == Key.DirectionDown
+        val horizontal = key == Key.DirectionLeft || key == Key.DirectionRight
+        val backward = key == Key.DirectionUp || key == Key.DirectionLeft
+        fun dispatch(command: String, offset: Int = 0): Boolean {
+            if (surface == null) return false
+            val navigates = command in listOf("up", "down", "left", "right", "first", "last")
+            if (!navigates) {
+                if (awaitingHandoff) afterHandoff.addLast(EditorHandoff.Navigate(command, offset))
+                else surface.send(command, "", offset)
+                return true
+            }
+            capturePendingInput(input)
+            handoffSegments.addLast(PendingEditorInput(text, pos))
+            if (awaitingHandoff) {
+                queuedHandoffs.addLast(EditorHandoff.Navigate(command, offset))
+            } else {
+                NativeEditorInput.flush()
+                cancelDebounce()
+                awaitingHandoff = true
+                handoffRevision = selectionRevision
+                sendNavigation(command, offset)
+            }
+            return true
+        }
+        fun select(end: Int): Boolean {
+            val next = if (shift) TextRange(selection.start, end) else TextRange(end)
+            applyNativeValue(input.copy(selection = next))
+            context.emit("caret-change", "caret-utf16-offset" to next.end)
+            return true
+        }
+        if (completionActive) {
+            if (key == Key.Escape) return dispatch("dismiss")
+            return false
+        }
+        if (input.composition != null || (ctrl && meta)) return false
+        if (key == Key.Escape && !ctrl && !meta && !alt) {
+            return if (!selection.collapsed) select(pos) else dispatch("select")
+        }
+        if (!alt && (ctrl || meta)) {
+            when {
+                key == Key.A && !shift -> {
+                    if (selection.min == 0 && selection.max == text.length) return dispatch("selectAll")
+                    applyNativeValue(input.copy(selection = TextRange(0, text.length)))
+                    return true
+                }
+                key == Key.Enter && !shift -> return dispatch("task")
+                key == Key.MoveHome && !shift -> return dispatch("first")
+                key == Key.MoveEnd && !shift -> return dispatch("last")
+                key == Key.Y && ctrl && !shift || key == Key.Z && shift -> {
+                    fieldState.undoState.redo()
+                    return true
+                }
+                key == Key.Z && !shift -> {
+                    fieldState.undoState.undo()
+                    return true
+                }
+                meta && !shift && (key == Key.C || key == Key.X) -> {
+                    if (!selection.collapsed) {
+                        clipboard.setPrimaryClip(android.content.ClipData.newPlainText(null, text.substring(selection.min, selection.max)))
+                        if (key == Key.X) {
+                            applyNativeValue(TextFieldValue(text.removeRange(selection.min, selection.max), TextRange(selection.min)))
+                            scheduleDebounce()
+                        }
+                    }
+                    return true
+                }
+                meta && horizontal -> {
+                    val edge = if (backward) line?.let { layout.getLineStart(it) } ?: 0
+                        else line?.let { layout.getLineEnd(it, visibleEnd = true) } ?: text.length
+                    return select(edge)
+                }
+            }
+        }
+        if (vertical && shift && (meta || alt) && !ctrl) return dispatch(if (backward) "moveUp" else "moveDown")
+        if (vertical && !shift && !alt && (ctrl || meta)) {
+            return dispatch(if (meta) { if (backward) "first" else "last" }
+                else if (backward) "collapse" else "expand")
+        }
+        if (horizontal && (alt || ctrl) && !meta && !(alt && ctrl)) {
+            val words = java.text.BreakIterator.getWordInstance()
+            words.setText(text)
+            var cursor = pos
+            while (cursor in 0..text.length) {
+                val next = if (backward) words.preceding(cursor) else words.following(cursor)
+                if (next == java.text.BreakIterator.DONE) break
+                val start = minOf(cursor, next)
+                cursor = next
+                if (Character.isLetterOrDigit(text.codePointAt(start))) break
+            }
+            return select(cursor)
+        }
+        if (ctrl || alt || meta || !vertical && !horizontal) return false
+        if (!shift && !selection.collapsed) return select(if (backward) selection.min else selection.max)
+        if (vertical) {
+            val atEdge = if (line != null) {
+                if (backward) line == 0 else line == layout.lineCount - 1
+            } else if (backward) !text.take(pos).contains('\n') else !text.drop(pos).contains('\n')
+            if (!atEdge) return false
+            if (shift) return dispatch(if (backward) "extendUp" else "extendDown")
+            return dispatch(if (backward) "up" else "down", pos - (line?.let { layout.getLineStart(it) } ?: 0))
+        }
+        if (!shift && pos == (if (backward) 0 else text.length)) {
+            return dispatch(if (backward) "left" else "right", if (backward) -1 else 0)
+        }
+        return false
+    }
+
+    LaunchedEffect(focusEnabled, finding) {
+        if (focusEnabled && !finding) focusRequester.requestFocus()
         else cancelDebounce()
     }
     // When the system dismisses the IME while this editor still owns focus,
@@ -803,11 +998,15 @@ internal fun OutlinerEditor(
             }
             .filterTextContextMenuComponents { it.key != TextContextMenuKeys.PasteKey }
             .focusRequester(focusRequester)
+            .onFocusChanged {
+                if (it.isFocused) surface?.focusedEditor = blockId
+                else if (surface?.focusedEditor == blockId) surface.focusedEditor = null
+            }
             .testTag("field.outliner.block.$visibleBlockId")
             .semantics { testTagsAsResourceId = true }
             .onPreInterceptKeyBeforeSoftKeyboard { event ->
                 if (handleTab(event)) return@onPreInterceptKeyBeforeSoftKeyboard true
-                if (event.key != Key.Enter && event.key != Key.NumPadEnter) return@onPreInterceptKeyBeforeSoftKeyboard false
+                if (event.isCtrlPressed || event.isMetaPressed || (event.key != Key.Enter && event.key != Key.NumPadEnter)) return@onPreInterceptKeyBeforeSoftKeyboard false
                 when (event.type) {
                     KeyEventType.KeyDown -> {
                         // Give the IME the whole key press when it can confirm a candidate.
@@ -824,9 +1023,9 @@ internal fun OutlinerEditor(
                 }
             }
             .onPreviewKeyEvent { event ->
-                if (handleTab(event)) return@onPreviewKeyEvent true
+                if (handleDocumentKey(event) || handleTab(event)) return@onPreviewKeyEvent true
                 if (event.type == KeyEventType.KeyDown &&
-                    ((event.key == Key.V && event.isCtrlPressed) || (event.key == Key.Insert && event.isShiftPressed))) {
+                    ((event.key == Key.V && (event.isCtrlPressed || event.isMetaPressed) && !event.isAltPressed) || (event.key == Key.Insert && event.isShiftPressed))) {
                     submitPaste()
                     return@onPreviewKeyEvent true
                 }

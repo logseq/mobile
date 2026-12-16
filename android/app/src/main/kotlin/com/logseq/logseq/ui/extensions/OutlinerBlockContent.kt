@@ -41,6 +41,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -98,6 +99,11 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
@@ -135,6 +141,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.net.toUri
 import com.logseq.logseq.AndroidAudioPlayer
 import com.logseq.logseq.runtime.logseqIconResolver
+import com.logseq.logseq.ui.LocalAppUnscaledDensity
+import com.logseq.logseq.ui.ProvideForwardedAppDensity
+import com.logseq.logseq.ui.clampUiScalePercent
 import kotlin.math.abs
 import com.logseq.logseq.runtime.AndroidLaunchMetrics
 import dev.lui.LuiExtensionContext
@@ -539,6 +548,8 @@ internal fun OutlinerMenuPopup(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val appDensity = LocalDensity.current
+    val unscaledDensity = LocalAppUnscaledDensity.current
     DropdownMenuPopup(
         expanded = expanded,
         onDismissRequest = onDismiss,
@@ -548,11 +559,22 @@ internal fun OutlinerMenuPopup(
                 WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM,
         ),
     ) {
-        Column(
-            modifier = modifier.verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(MenuDefaults.GroupSpacing),
-            content = content,
-        )
+        ProvideForwardedAppDensity(appDensity, unscaledDensity) {
+            Column(
+                modifier = modifier
+                    .verticalScroll(rememberScrollState())
+                    .onPreviewKeyEvent { event ->
+                        if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                            onDismiss()
+                            true
+                        } else {
+                            false
+                        }
+                    },
+                verticalArrangement = Arrangement.spacedBy(MenuDefaults.GroupSpacing),
+                content = content,
+            )
+        }
     }
 }
 
@@ -599,7 +621,7 @@ internal fun AndroidBlockActionMenu(
     OutlinerMenuPopup(
         expanded = expanded,
         onDismiss = onDismiss,
-        modifier = Modifier.testTag("outliner.block.menu").width(if (showsReactions) 320.dp else 256.dp),
+        modifier = Modifier.testTag("outliner.block.menu").widthIn(min = 200.dp, max = if (showsReactions) 320.dp else 256.dp),
     ) {
         if (showsReactions) OutlinerMenuGroup(Modifier.fillMaxWidth()) {
             BlockReactionChoices(reactions, label("Add reaction"), ::perform)
@@ -1249,7 +1271,8 @@ internal fun themedHtmlContent(html: String, dark: Boolean, foreground: Int, lin
 
 @Composable
 private fun AndroidHtml(html: String) {
-    val textZoom = com.logseq.logseq.LocalEditorAppearance.current.sizePercent
+    val appearance = com.logseq.logseq.LocalEditorAppearance.current
+    val textZoom = ((appearance.sizePercent * clampUiScalePercent(appearance.uiPercent) + 50) / 100).coerceIn(50, 320)
     val scheme = MaterialTheme.colorScheme
     val dark = dev.lui.LocalLuiThemeDark.current ?: androidx.compose.foundation.isSystemInDarkTheme()
     val content = themedHtmlContent(html, dark, scheme.onSurface.toArgb(), scheme.primary.toArgb())

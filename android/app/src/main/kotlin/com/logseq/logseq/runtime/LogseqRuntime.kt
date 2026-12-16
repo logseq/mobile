@@ -81,12 +81,19 @@ internal class LogseqRuntime(
         }
         if (!hasOpenGraph) return false
         val current = editorAppearance.value
-        editorAppearance.update(when (action) {
-            com.logseq.logseq.EditorShortcutAction.Increase -> current.resized(10)
-            com.logseq.logseq.EditorShortcutAction.Decrease -> current.resized(-10)
-            com.logseq.logseq.EditorShortcutAction.Reset -> current.copy(sizePercent = 100)
-            com.logseq.logseq.EditorShortcutAction.OpenSettings -> current
-        })
+        when (action) {
+            com.logseq.logseq.EditorShortcutAction.Increase -> editorAppearance.update(current.copy(uiPercent = current.uiPercent + 10))
+            com.logseq.logseq.EditorShortcutAction.Decrease -> editorAppearance.update(current.copy(uiPercent = current.uiPercent - 10))
+            com.logseq.logseq.EditorShortcutAction.Reset -> editorAppearance.update(current.copy(uiPercent = 100))
+            com.logseq.logseq.EditorShortcutAction.OpenSettings -> return false
+            com.logseq.logseq.EditorShortcutAction.Find -> return com.logseq.logseq.ui.DocumentFind.open()
+            com.logseq.logseq.EditorShortcutAction.Search -> {
+                com.logseq.logseq.ui.DocumentFind.close()
+                NativeEditorInput.flush()
+                hostUpdateAsync("open-search", "null")
+            }
+            com.logseq.logseq.EditorShortcutAction.Help -> com.logseq.logseq.ui.ShortcutHelp.visible = true
+        }
         return true
     }
 

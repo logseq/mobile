@@ -225,6 +225,7 @@ let host_action (update : Host_update.host_update) =
   | Confirm_outliner_delete -> Model.ConfirmOutlinerDelete
   | Open_capture -> Model.ExpandComposer
   | Open_settings -> Model.OpenSettings
+  | Open_search -> Model.OpenSearch
   | Resume_settings -> Model.ResumeSettings
   | Open_pushed_discussion (graph, id) -> Model.OpenPushedDiscussion (graph, id)
   | Push_preference (enabled, comments, reactions) ->
@@ -442,6 +443,10 @@ let encode_effect ?(model : Model.logseq_model option) (eff : Model.logseq_effec
   | LoadPageReferencesEffect (id, uuid) ->
     "{\"id\":" ^ string_of_int id ^ ",\"kind\":\"load-page-references\",\"text\":"
     ^ Lui_wire.quoted uuid ^ "}"
+  | DocumentTitlesEffect (id, ids) ->
+    let payload = `List (`Int id :: List.map (fun uuid -> `String uuid) ids) in
+    Yojson.Basic.to_string (`Assoc ["id", `Int id; "kind", `String "document-titles";
+      "text", `String (Yojson.Basic.to_string payload)])
   | HydrateOutlinerRowsEffect (id, ids) ->
     "{\"id\":" ^ string_of_int id ^ ",\"kind\":\"hydrate-outliner-rows\",\"text\":"
     ^ Lui_wire.quoted (Yojson.Basic.to_string (`List (List.map (fun id -> `String id) ids))) ^ "}"
@@ -722,6 +727,7 @@ let extension_event node identifier name text value =
     | "composer-input", "text-change" -> ["title", StringValue text]
     | "native-pdf-workspace", "event" -> ["payload", StringValue text]
     | "outliner-block-row", "set-priority" -> ["priority", StringValue text]
+    | "outliner-blank-space", "keyboard" -> ["value", StringValue text]
     | "outliner-blank-space", "edit" when value = 0 || value = 1 ->
       ["uuid", StringValue text; "edge", StringValue (if value = 0 then "first" else "last")]
     | ("outliner-block-row" | "outliner-block-content"), "set-status" -> ["uuid", StringValue text; "count", IntValue value]

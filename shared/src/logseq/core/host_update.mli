@@ -67,6 +67,7 @@ type host_update =
   | Confirm_outliner_delete
   | Open_capture
   | Open_settings
+  | Open_search
   | Resume_settings
   | Open_pushed_discussion of string * string
   | Push_preference of bool * bool * bool

@@ -568,6 +568,8 @@ let core_projection fields =
         (string_member "referenceUuid" fields) else None);
     pending_reference_uuid = string_member "pendingReferenceUuid" fields;
     is_outliner_content_patch = bool_member "isOutlinerContentPatch" fields;
+    document_result = (match int_member "documentRequest" fields, string_member "documentTitles" fields with
+      | Some id, Some titles -> Some (id, titles) | _ -> None);
     hydrated_rows =
       (if is_patch then related_rows_member "blocks" fields else [])
       @ related_rows_member "hydratedBlocks" fields;

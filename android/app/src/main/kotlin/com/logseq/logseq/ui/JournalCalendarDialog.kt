@@ -6,12 +6,16 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -34,26 +38,36 @@ internal fun JournalCalendarDialog() {
             select(LocalDate.ofEpochDay(it / 86_400_000L))
         }
     }
+    val appDensity = LocalDensity.current
+    val unscaledDensity = LocalAppUnscaledDensity.current
     DatePickerDialog(
         modifier = Modifier.semantics { testTagsAsResourceId = true }.testTag("dialog.journal-calendar"),
         onDismissRequest = { request.complete(null) },
         confirmButton = {
-            TextButton(onClick = { select(today) }, modifier = Modifier.testTag("button.journal-calendar.today")) {
-                Text("Today")
+            ProvideForwardedAppDensity(appDensity, unscaledDensity) {
+                TextButton(onClick = { select(today) }, modifier = Modifier.testTag("button.journal-calendar.today")) {
+                    Text("Today")
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = { request.complete(null) }) { Text("Cancel") }
+            ProvideForwardedAppDensity(appDensity, unscaledDensity) {
+                TextButton(onClick = { request.complete(null) }) { Text("Cancel") }
+            }
         },
     ) {
-        DatePicker(
-            state = state,
-            title = {
-                Text("Go to journal", style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp))
-            },
-            showModeToggle = false,
-            modifier = Modifier.testTag("picker.journal-date"),
-        )
+        ProvideForwardedAppDensity(appDensity, unscaledDensity) {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                DatePicker(
+                    state = state,
+                    title = {
+                        Text("Go to journal", style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp))
+                    },
+                    showModeToggle = false,
+                    modifier = Modifier.testTag("picker.journal-date"),
+                )
+            }
+        }
     }
 }

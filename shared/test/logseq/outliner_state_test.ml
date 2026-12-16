@@ -231,6 +231,22 @@ let navigation_commits_drafts_and_clears_editing_and_selection () =
     [ commit "child" "Child" "Edited child"; State.Haptic State.Selection ];
   check_eq (selected selected_back) []
 
+let keyboard_range_and_reentry () =
+  let edit = fst (step context State.empty (State.Tap_block "b")) in
+  let draft = fst (step context edit (State.Text_changed {title="Updated"; caret=3})) in
+  let range, effects = step context draft (State.Select_blocks ["b";"a"]) in
+  check (effects <> []);
+  check_eq range.editing None;
+  check_eq (State.selected_uuids range) ["a";"b"];
+  let stale, _ = step context range (State.Keyboard_edit ("missing", 0)) in
+  check_eq stale range;
+  let entered, _ = step context range (State.Keyboard_edit ("b", -1)) in
+  check_eq (State.selected_uuids entered) [];
+  check_eq (Option.map (fun (e : State.editor_draft) -> e.uuid, e.caret) entered.editing) (Some ("b", 4));
+  let prev, _ = step context range (State.Keyboard_edit ("a", 0)) in
+  check_eq (Option.map (fun (e : State.editor_draft) -> e.uuid, e.caret) prev.editing) (Some ("a", 0));
+  check_eq (fst (step context draft (State.Select_blocks ["a";"missing"]))) draft
+
 let selection_toggles_and_long_press_restarts_selection () =
   let a = fst (step context State.empty (State.Long_press_block "a")) in
   let both = fst (step context a (State.Tap_block "b")) in
@@ -1294,6 +1310,7 @@ let cases =
       collapse_and_zoom_own_visible_subtrees;
     case "navigation commits drafts and clears editing and selection"
       navigation_commits_drafts_and_clears_editing_and_selection;
+    case "keyboard range commits once and re-enters existing blocks" keyboard_range_and_reentry;
     case "selection toggles and long press restarts selection"
       selection_toggles_and_long_press_restarts_selection;
     case "task toolbar preserves the editor" task_toolbar_preserves_the_editor;

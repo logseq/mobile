@@ -47,6 +47,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -73,6 +74,8 @@ import org.json.JSONObject
 import org.json.JSONArray
 import com.logseq.logseq.R
 import com.logseq.logseq.TaskReminderAlarms
+import com.logseq.logseq.ui.LocalAppUnscaledDensity
+import com.logseq.logseq.ui.ProvideForwardedAppDensity
 
 internal fun LuiExtensionRegistry.registerTaskDateSheet() {
     val value = LuiExtensionProperty("value", LuiExtensionValueKind.STRING, required = true)
@@ -110,14 +113,17 @@ private fun TaskDateSheet(context: LuiExtensionContext, state: JSONObject) {
     }
     val interactive = settled && inputReady
     val interactiveNow = rememberUpdatedState(interactive)
+    val appDensity = LocalDensity.current
+    val unscaledDensity = LocalAppUnscaledDensity.current
     ModalBottomSheet(
         onDismissRequest = { context.emit("dismiss") },
         sheetState = sheetState,
     ) {
+        ProvideForwardedAppDensity(appDensity, unscaledDensity) {
         val presets = state.optJSONArray("reminderPresets")
         if (presets != null) {
             TaskReminderControls(context, state, presets)
-            return@ModalBottomSheet
+            return@ProvideForwardedAppDensity
         }
         val focus = LocalFocusManager.current
         val ready = state.optBoolean("ready")
@@ -195,6 +201,7 @@ private fun TaskDateSheet(context: LuiExtensionContext, state: JSONObject) {
                     modifier = Modifier.padding(horizontal = 12.dp).testTag("task-dates.clear"),
                 ) { Text(state.optString("clearTitle")) }
             }
+        }
         }
     }
 }
@@ -290,6 +297,8 @@ private fun TaskReminderControls(context: LuiExtensionContext, state: JSONObject
 private fun TaskDateRepeatMenu(options: JSONObject, enabled: Boolean, onChoose: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     val choices = options.optJSONArray("choices")
+    val appDensity = LocalDensity.current
+    val unscaledDensity = LocalAppUnscaledDensity.current
     Box(Modifier.padding(horizontal = 12.dp)) {
         TextButton(
             onClick = { expanded = true },
@@ -297,19 +306,21 @@ private fun TaskDateRepeatMenu(options: JSONObject, enabled: Boolean, onChoose: 
             modifier = Modifier.testTag("task-dates.repeat"),
         ) { Text("${options.optString("title")} · ${options.optString("value")}") }
         DropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
-            for (index in 0 until (choices?.length() ?: 0)) {
-                val choice = choices?.optJSONObject(index) ?: continue
-                val id = choice.optString("id")
-                DropdownMenuItem(
-                    text = { Text(choice.optString("label")) },
-                    trailingIcon = if (id == options.optString("selection")) {
-                        { Icon(Icons.Filled.Check, contentDescription = null) }
-                    } else null,
-                    onClick = {
-                        expanded = false
-                        onChoose(id)
-                    },
-                )
+            ProvideForwardedAppDensity(appDensity, unscaledDensity) {
+                for (index in 0 until (choices?.length() ?: 0)) {
+                    val choice = choices?.optJSONObject(index) ?: continue
+                    val id = choice.optString("id")
+                    DropdownMenuItem(
+                        text = { Text(choice.optString("label")) },
+                        trailingIcon = if (id == options.optString("selection")) {
+                            { Icon(Icons.Filled.Check, contentDescription = null) }
+                        } else null,
+                        onClick = {
+                            expanded = false
+                            onChoose(id)
+                        },
+                    )
+                }
             }
         }
     }

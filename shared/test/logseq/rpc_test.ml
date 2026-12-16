@@ -6894,6 +6894,12 @@ let mobile_page_projection_sends_only_32_contents_and_hydrates_distant_rows () =
   check_eq ~msg:"compact rows retain the timestamps required by native snapshot consumers"
     (member "createdAt" (member "block" last)) (`Int 1);
   check_eq (member "updatedAt" (member "block" last)) (`Int 1);
+  let document = response_result (dispatch_json session "documentTitles"
+    {|[47,"row-9999","row-1","row-9998"]|}) in
+  check_eq (member "documentRequest" document) (`Int 47);
+  check_eq ~msg:"Find reads unmounted text in document order without hydrating the page"
+    (member "documentTitles" document)
+    (`String {|[["row-9999","Block 9999"],["row-1","Block 1"],["row-9998","Block 9998"]]|});
   let hydrated = response_result (dispatch_json session "hydrateOutlinerRows" "[\"row-9999\",\"row-9998\"]") in
   check_eq (member "isOutlinerContentPatch" hydrated) (`Bool true);
   check_eq (List.map (fun value -> member "title" value) (json_items "hydratedBlocks" hydrated))

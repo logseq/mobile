@@ -19,7 +19,7 @@ internal class PendingEditorInput(initialText: String, initialCaret: Int) {
         for (i in 1 until edits.size) {
             val (before, origin) = edits[i - 1]
             val (after, nextCaret, nextEnd) = edits[i]
-            if (before == canonical) {
+            if (before == canonical && origin == canonicalCaret) {
                 canonical = after
                 canonicalCaret = nextCaret
                 canonicalEnd = nextEnd
