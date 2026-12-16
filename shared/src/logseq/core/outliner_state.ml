@@ -1409,6 +1409,12 @@ let toolbar_move context (state : outliner_state) outdent_ =
     if outdent_ then outdent context (interaction_targets state)
     else indent context (interaction_targets state)
   in
+  let state = match moves, state.editing with
+    | Some moves, Some editing when not outdent_ ->
+      (match List.find_opt (fun (move : Ops.pending_move) -> move.uuid = editing.uuid) moves with
+       | Some move -> {state with collapsed = Sset.remove move.parent_uuid state.collapsed}
+       | None -> state)
+    | _ -> state in
   step state
     (match moves with
      | Some moves -> [ Reparent_blocks moves; Haptic Impact ]
@@ -1726,8 +1732,14 @@ let rec update context (state : outliner_state) message =
   | Return_pressed_with_text value ->
     (match state.editing with
      | Some editing ->
-       enter context state
-         { editing with title = value.title; caret = value.caret }
+       let editing = { editing with title = value.title; caret = value.caret } in
+       (* Native completion acceptance can arrive before debounced text input.
+          Both candidate lookup and a no-result response must use that draft. *)
+       let state = {state with editing = Some editing; autocomplete =
+         (match state.autocomplete with
+          | Some {kind = Picker _; _} | None -> state.autocomplete
+          | Some _ -> autocomplete_for editing.title editing.caret)} in
+       enter context state editing
      | None -> step state [])
   | Backspace_pressed value ->
     (match state.editing with

@@ -12,7 +12,31 @@ The name comes from the Greek *δέλτος*, the wax writing tablet.
 - **Tabs and split view:** several notes side by side, each reopening where you left it.
 - **Physical keyboards:** every common action reachable without touch.
 
-Deltos currently matches Logseq Mobile except for its name, application ID (`rocks.pkb.deltos`) and icon.
+Deltos works offline without an account. Local graphs retain Logseq's SQLite data model.
+
+## Backups and history
+
+Open **Settings → Backups and history** to save an unencrypted ZIP backup of a
+local graph and its attachments. Restoring a ZIP creates a separate graph with
+a new identity and preserves the original.
+
+Deltos maintains a one-way Markdown mirror in Logseq's mirror format and records
+local Git commits after a minute of writing inactivity and when leaving the app.
+**Save history now** also regenerates missing derived files. The dialog shows the
+mirror's location in app-specific external storage. SQLite remains authoritative.
+Use ZIP backups for a complete restore.
+
+The Git repository has a single writer, Deltos. External tools can read its files
+and commits. Diagnostics identify pages or attachments that could not be mirrored.
+See [backup and history details](docs/deltos/backup-history-design.md).
+
+## Text and cursor
+
+Open the sidebar gear or press **Ctrl + comma** for Settings, then choose
+**Text and cursor**. **Ctrl + plus/minus** changes note text size and **Ctrl + 0**
+resets it. Text size (70–200%), four cursor shapes and optional blinking are saved
+locally. The sidebar keeps its size. The default is a bold, steady cursor for
+an e-paper display. See [editor appearance](docs/deltos/editor-appearance.md).
 
 ## Relationship to Logseq
 

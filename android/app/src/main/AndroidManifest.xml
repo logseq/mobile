@@ -55,31 +55,40 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:host="capture"
-                    android:scheme="logseq" />
-                <data android:host="task" android:scheme="logseq" />
-                <data android:host="camera" android:scheme="logseq" />
+                <data android:scheme="logseq" />
+                <data android:host="capture" />
+                <data android:host="task" />
+                <data android:host="camera" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:host="journal"
-                    android:scheme="logseq" />
+                <data android:scheme="logseq" />
+                <data android:host="journal" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:host="audio" android:scheme="logseq" />
+                <data android:scheme="logseq" />
+                <data android:host="audio" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:host="graph" android:scheme="logseq" />
+                <data android:scheme="logseq" />
+                <data android:host="graph" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="logseq" />
+                <data android:host="settings" />
+                <data android:path="/editor" />
+                <data android:path="/general" />
             </intent-filter>
             <meta-data
                 android:name="android.app.shortcuts"

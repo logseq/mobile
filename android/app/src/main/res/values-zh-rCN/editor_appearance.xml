@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="editor_appearance_title">文字与光标</string>
+    <string name="editor_preview_label">预览</string>
+    <string name="editor_preview_sample">清晰阅读与书写笔记</string>
+    <string name="editor_text_size">笔记文字大小</string>
+    <string name="editor_size_percent">%1$d%%</string>
+    <string name="editor_smaller">缩小</string>
+    <string name="editor_larger">放大</string>
+    <string name="editor_reset">重置</string>
+    <string name="editor_shortcut_increase">Ctrl +</string>
+    <string name="editor_shortcut_decrease">Ctrl −</string>
+    <string name="editor_shortcut_reset">Ctrl 0</string>
+    <string name="editor_shortcut_settings">Ctrl ,</string>
+    <string name="editor_settings_label">设置</string>
+    <string name="editor_sidebar_unchanged">侧边栏大小保持不变。</string>
+    <string name="editor_cursor_shape">光标样式</string>
+    <string name="editor_cursor_line">细竖线</string>
+    <string name="editor_cursor_bold">粗竖线</string>
+    <string name="editor_cursor_underline">下划线</string>
+    <string name="editor_cursor_block">方块</string>
+    <string name="editor_cursor_blink">光标闪烁</string>
+    <string name="editor_cursor_steady_state">不闪烁</string>
+    <string name="editor_cursor_blinking_state">闪烁</string>
+    <string name="editor_cursor_hint">电子纸屏幕建议使用不闪烁的光标。所有样式均以插入方式输入文字。</string>
+    <string name="editor_done">完成</string>
+</resources>

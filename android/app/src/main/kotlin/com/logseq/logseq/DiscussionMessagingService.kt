@@ -16,6 +16,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.content.ContextCompat
+import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.IconCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
@@ -81,7 +82,7 @@ internal fun showDiscussionNotification(context: Context, data: Map<String, Stri
 private fun discussionAvatar(name: String): Bitmap {
     val iterator = BreakIterator.getCharacterInstance(Locale.getDefault()).apply { setText(name) }
     val initial = name.substring(0, iterator.next()).uppercase(Locale.getDefault())
-    val bitmap = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
+    val bitmap = createBitmap(128, 128, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(13, 85, 90) }
     canvas.drawCircle(64f, 64f, 64f, paint)

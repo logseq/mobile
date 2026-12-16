@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="editor_appearance_title">Text and cursor</string>
+    <string name="editor_preview_label">Preview</string>
+    <string name="editor_preview_sample">Read and write clearly</string>
+    <string name="editor_text_size">Note text size</string>
+    <string name="editor_size_percent">%1$d%%</string>
+    <string name="editor_smaller">Smaller</string>
+    <string name="editor_larger">Larger</string>
+    <string name="editor_reset">Reset</string>
+    <string name="editor_shortcut_increase">Ctrl +</string>
+    <string name="editor_shortcut_decrease">Ctrl −</string>
+    <string name="editor_shortcut_reset">Ctrl 0</string>
+    <string name="editor_shortcut_settings">Ctrl ,</string>
+    <string name="editor_settings_label">Settings</string>
+    <string name="editor_sidebar_unchanged">The sidebar keeps its size.</string>
+    <string name="editor_cursor_shape">Cursor shape</string>
+    <string name="editor_cursor_line">Thin line</string>
+    <string name="editor_cursor_bold">Bold line</string>
+    <string name="editor_cursor_underline">Underline</string>
+    <string name="editor_cursor_block">Block</string>
+    <string name="editor_cursor_blink">Blink cursor</string>
+    <string name="editor_cursor_steady_state">Steady</string>
+    <string name="editor_cursor_blinking_state">Blinking</string>
+    <string name="editor_cursor_hint">A steady cursor is recommended for e-paper. All shapes insert text.</string>
+    <string name="editor_done">Done</string>
+</resources>

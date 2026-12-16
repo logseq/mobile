@@ -392,7 +392,7 @@ let settings_task_reminders_control context model_source send =
 
 let android_settings_group ?gap ?padding ?padding_horizontal ?style_class ?accessibility_identifier children =
   column ?gap ?padding ?padding_horizontal ?style_class ?accessibility_identifier
-    ~cross:`stretch ~background:"settings-group" ~corner_radius:24 children
+    ~cross:`stretch ~background:"settings-group" ~border_color:"border" ~border_width:1 ~corner_radius:24 children
 
 let settings_general_card (context : Lui_ui.ui_context) model_source send :
     t =
@@ -402,6 +402,16 @@ let settings_general_card (context : Lui_ui.ui_context) model_source send :
         settings_appearance_control context model_source send;
         settings_dark_theme_control context model_source send;
         settings_language_control context model_source send;
+        list_item ~padding_horizontal:16 ~padding_vertical:12
+          ~accessibility_identifier:"button.settings.editor-appearance"
+          ~on_press:(press send (Model.OpenExternalURL "logseq://settings/editor"))
+          [
+            row ~grow:1.0 ~cross:`center ~main:`space_between
+              [
+                text ~value:(View_base.tr (Signal.sample model_source) "Text and cursor") [];
+                icon ~name:(`app "chevron-right") ~width:24 ~height:24 ~foreground:"muted-foreground" [];
+              ];
+          ];
       ]
   else
     column ~gap:12 ~padding:16 ~background:"surface" ~corner_radius:14
@@ -493,6 +503,14 @@ let settings_export_row model_source (context : Lui_ui.ui_context) send : t =
       ~on_press:(press send Model.ExportGraphDatabase)
       ~text:(View_base.tr (Signal.sample model_source) "Export Graph SQLite DB") []
 
+let settings_graph_files_row context model_source send : t =
+  if Lui_ui.host context = KotlinHost then
+    list_item ~icon:(`app "download") ~padding:0
+      ~accessibility_identifier:"button.settings.graph-files"
+      ~on_press:(press send Model.PresentGraphFiles)
+      ~text:(View_base.tr (Signal.sample model_source) "Backups and history") []
+  else column []
+
 let settings_runtime_log_row model_source (context : Lui_ui.ui_context) send : t =
   if Lui_ui.host context = KotlinHost then
     list_item ~icon:(`app "terminal") ~padding:0
@@ -558,149 +576,165 @@ let sign_out_dialog model_source send : t =
         ~text:(View_base.tr (Signal.sample model_source) "Sign Out") [];
     ]
 
-let settings_kotlin_screen (context : Lui_ui.ui_context) model_source
-    send : t =
+let settings_kotlin_sections (context : Lui_ui.ui_context) model_source
+    send : t * t =
   let cloud_enabled =
     Signal.map (fun current -> not (View_base.local_only_mode_ current)) model_source
   in
-  column ~gap:24 ~padding_horizontal:8 ~padding_vertical:16 ~cross:`stretch
+  let primary =
+    column ~gap:20 ~cross:`stretch
+      [
+        if_ ~test:cloud_enabled
+          (column ~gap:8 ~cross:`stretch
+             [
+               text ~style_class:"subheadline semibold" ~padding_horizontal:16 ~foreground:"primary"
+                 ~accessibility_identifier:"label.settings.account"
+                 ~value:(View_base.tr (Signal.sample model_source) "Account") [];
+               android_settings_group ~padding_horizontal:16
+                 [settings_account_row model_source send];
+             ]);
+        column ~gap:8 ~cross:`stretch
+          [
+            text ~style_class:"subheadline semibold" ~padding_horizontal:16 ~foreground:"primary"
+              ~accessibility_identifier:"label.settings.general"
+              ~value:(View_base.tr (Signal.sample model_source) "General") [];
+            settings_general_card context model_source send;
+          ];
+        column ~gap:8 ~cross:`stretch
+          [
+            text ~style_class:"subheadline semibold" ~padding_horizontal:16 ~foreground:"primary"
+              ~accessibility_identifier:"label.settings.editor"
+              ~value:(View_base.tr (Signal.sample model_source) "Editor") [];
+            settings_editor_card model_source context
+              (Signal.map View_base.settings_spell_check model_source)
+              (Signal.map View_base.settings_auto_correction model_source)
+              send;
+          ];
+      ]
+  in
+  let secondary =
+    column ~gap:20 ~cross:`stretch
+      [
+        column ~gap:8 ~cross:`stretch
+          [
+            text ~style_class:"subheadline semibold" ~padding_horizontal:16 ~foreground:"primary"
+              ~accessibility_identifier:"label.settings.push"
+              ~value:(View_base.tr (Signal.sample model_source) "System notifications") [];
+            android_settings_group ~padding_horizontal:16
+              [
+                settings_task_reminders_control context model_source send;
+                if_ ~test:cloud_enabled
+                  (column ~gap:0 ~cross:`stretch
+                     (settings_push_controls context model_source send));
+              ];
+          ];
+        if_ ~test:cloud_enabled
+          (column ~gap:8 ~cross:`stretch
+             [
+               text ~style_class:"subheadline semibold" ~padding_horizontal:16 ~foreground:"primary"
+                 ~accessibility_identifier:"label.settings.sync-server"
+                 ~value:(View_base.tr (Signal.sample model_source) "Sync server") [];
+               android_settings_group ~gap:8 ~padding:16 ~style_class:"form"
+                 [
+                   text_field
+                     ~text_signal:
+                       (Signal.map View_base.settings_base_url model_source)
+                     ~placeholder:(View_base.tr (Signal.sample model_source) "Server URL") ~label:(View_base.tr (Signal.sample model_source) "Server URL")
+                     ~accessibility_identifier:"field.base-url"
+                     ~on_input:
+                       (on_input send (fun text -> Model.ChangeBaseURL text))
+                     [];
+                   if_
+                     ~test:
+                       (Signal.map View_base.settings_base_url_invalid_
+                          model_source)
+                     (text ~foreground:"error-foreground"
+                        ~value:(View_base.tr (Signal.sample model_source) "Enter a valid HTTP or HTTPS URL.") []);
+                 ];
+             ]);
+        android_settings_group ~padding:16
+          [ settings_graph_files_row context model_source send ];
+        if_
+          ~test:(Signal.map View_base.selected_graph_local_ model_source)
+          (column ~gap:8 ~cross:`stretch
+             [
+               text ~style_class:"subheadline semibold" ~padding_horizontal:16 ~foreground:"primary"
+                 ~accessibility_identifier:"label.settings.advanced"
+                 ~value:(View_base.tr (Signal.sample model_source) "Advanced") [];
+               android_settings_group ~padding:16
+                 [ settings_export_row model_source context send ];
+             ]);
+        column ~gap:8 ~cross:`stretch
+          [
+            text ~style_class:"subheadline semibold" ~padding_horizontal:16 ~foreground:"primary"
+              ~accessibility_identifier:"label.settings.about"
+              ~value:(View_base.tr (Signal.sample model_source) "About") [];
+            android_settings_group ~gap:12 ~padding:16
+              [
+                row
+                  [
+                    text ~value:(View_base.tr (Signal.sample model_source) "Version") [];
+                    spacer [];
+                    text
+                      ~value:
+                        (reactive (Signal.map View_base.settings_version model_source))
+                      ~foreground:"secondary" [];
+                  ];
+                row
+                  [
+                    text ~value:(View_base.tr (Signal.sample model_source) "Revision") [];
+                    spacer [];
+                    text
+                      ~value:
+                        (reactive (Signal.map View_base.settings_revision model_source))
+                      ~foreground:"secondary" [];
+                  ];
+                settings_runtime_log_row model_source context send;
+              ];
+          ];
+        if_ ~test:cloud_enabled
+          (column ~gap:8 ~cross:`stretch
+             [
+               text ~style_class:"subheadline semibold" ~padding_horizontal:16 ~foreground:"primary"
+                 ~accessibility_identifier:"label.settings.community"
+                 ~value:(View_base.tr (Signal.sample model_source) "Community") [];
+               android_settings_group ~gap:12 ~padding:16
+                 [
+                   keyed
+                     ~source:
+                       (Signal.map View_base.model_community_links
+                          model_source)
+                     ~key:View_base.settings_community_link_identifier
+                     ~cmp:compare
+                     ~mount:(fun link_source ->
+                       settings_community_link_row context model_source
+                         link_source send);
+                 ];
+             ]);
+        if_ ~test:cloud_enabled
+          (android_settings_group ~padding:16
+             [
+               list_item ~icon:(`app "open-external") ~padding:0
+                 ~accessibility_identifier:"link.settings.account-deletion"
+                 ~on_press:(press send (Model.OpenExternalURL "https://logseq.com/account-deletion"))
+                 ~text:(View_base.tr (Signal.sample model_source) "Request account deletion") [];
+               list_item ~icon:(`app "open-external") ~padding:0
+                 ~accessibility_identifier:"link.settings.privacy-policy"
+                 ~on_press:(press send (Model.OpenExternalURL "https://logseq.com/privacy-policy"))
+                 ~text:(View_base.tr (Signal.sample model_source) "Privacy Policy") [];
+             ]);
+        if_ ~test:(Signal.map (fun current -> not (View_base.authentication_required_ current || View_base.local_only_mode_ current)) model_source)
+          (android_settings_group ~padding_horizontal:16 [settings_sign_out_row model_source context send]);
+      ]
+  in
+  (primary, secondary)
+
+let settings_kotlin_screen (context : Lui_ui.ui_context) model_source
+    send : t =
+  let primary, secondary = settings_kotlin_sections context model_source send in
+  column ~gap:20 ~padding_horizontal:8 ~padding_vertical:16 ~cross:`stretch
     ~accessibility_identifier:"screen.settings"
-    [
-      if_ ~test:cloud_enabled
-        (column ~gap:8 ~cross:`stretch
-           [
-             text ~style_class:"subheadline semibold" ~padding_horizontal:16 ~foreground:"primary"
-               ~accessibility_identifier:"label.settings.account"
-               ~value:(View_base.tr (Signal.sample model_source) "Account") [];
-             android_settings_group ~padding_horizontal:16
-               [settings_account_row model_source send];
-           ]);
-      column ~gap:8 ~cross:`stretch
-        [
-          text ~style_class:"subheadline semibold" ~padding_horizontal:16 ~foreground:"primary"
-            ~accessibility_identifier:"label.settings.general"
-            ~value:(View_base.tr (Signal.sample model_source) "General") [];
-          settings_general_card context model_source send;
-        ];
-      column ~gap:8 ~cross:`stretch
-        [
-          text ~style_class:"subheadline semibold" ~padding_horizontal:16 ~foreground:"primary"
-            ~accessibility_identifier:"label.settings.editor"
-            ~value:(View_base.tr (Signal.sample model_source) "Editor") [];
-          settings_editor_card model_source context
-            (Signal.map View_base.settings_spell_check model_source)
-            (Signal.map View_base.settings_auto_correction model_source)
-            send;
-        ];
-      column ~gap:8 ~cross:`stretch
-        [
-          text ~style_class:"subheadline semibold" ~padding_horizontal:16 ~foreground:"primary"
-            ~accessibility_identifier:"label.settings.push"
-            ~value:(View_base.tr (Signal.sample model_source) "System notifications") [];
-          android_settings_group ~padding_horizontal:16
-            [
-              settings_task_reminders_control context model_source send;
-              if_ ~test:cloud_enabled
-                (column ~gap:0 ~cross:`stretch
-                   (settings_push_controls context model_source send));
-            ];
-        ];
-      if_ ~test:cloud_enabled
-        (column ~gap:8 ~cross:`stretch
-           [
-             text ~style_class:"subheadline semibold" ~padding_horizontal:16 ~foreground:"primary"
-               ~accessibility_identifier:"label.settings.sync-server"
-               ~value:(View_base.tr (Signal.sample model_source) "Sync server") [];
-             android_settings_group ~gap:8 ~padding:16 ~style_class:"form"
-               [
-                 text_field
-                   ~text_signal:
-                     (Signal.map View_base.settings_base_url model_source)
-                   ~placeholder:(View_base.tr (Signal.sample model_source) "Server URL") ~label:(View_base.tr (Signal.sample model_source) "Server URL")
-                   ~accessibility_identifier:"field.base-url"
-                   ~on_input:
-                     (on_input send (fun text -> Model.ChangeBaseURL text))
-                   [];
-                 if_
-                   ~test:
-                     (Signal.map View_base.settings_base_url_invalid_
-                        model_source)
-                   (text ~foreground:"error-foreground"
-                      ~value:(View_base.tr (Signal.sample model_source) "Enter a valid HTTP or HTTPS URL.") []);
-               ];
-           ]);
-      if_
-        ~test:(Signal.map View_base.selected_graph_local_ model_source)
-        (column ~gap:8 ~cross:`stretch
-           [
-             text ~style_class:"subheadline semibold" ~padding_horizontal:16 ~foreground:"primary"
-               ~accessibility_identifier:"label.settings.advanced"
-               ~value:(View_base.tr (Signal.sample model_source) "Advanced") [];
-             android_settings_group ~padding:16
-               [ settings_export_row model_source context send ];
-           ]);
-      column ~gap:8 ~cross:`stretch
-        [
-          text ~style_class:"subheadline semibold" ~padding_horizontal:16 ~foreground:"primary"
-            ~accessibility_identifier:"label.settings.about"
-            ~value:(View_base.tr (Signal.sample model_source) "About") [];
-          android_settings_group ~gap:12 ~padding:16
-            [
-              row
-                [
-                  text ~value:(View_base.tr (Signal.sample model_source) "Version") [];
-                  spacer [];
-                  text
-                    ~value:
-                      (reactive (Signal.map View_base.settings_version model_source))
-                    ~foreground:"secondary" [];
-                ];
-              row
-                [
-                  text ~value:(View_base.tr (Signal.sample model_source) "Revision") [];
-                  spacer [];
-                  text
-                    ~value:
-                      (reactive (Signal.map View_base.settings_revision model_source))
-                    ~foreground:"secondary" [];
-                ];
-              settings_runtime_log_row model_source context send;
-            ];
-        ];
-      if_ ~test:cloud_enabled
-        (column ~gap:8 ~cross:`stretch
-           [
-             text ~style_class:"subheadline semibold" ~padding_horizontal:16 ~foreground:"primary"
-               ~accessibility_identifier:"label.settings.community"
-               ~value:(View_base.tr (Signal.sample model_source) "Community") [];
-             android_settings_group ~gap:12 ~padding:16
-               [
-                 keyed
-                   ~source:
-                     (Signal.map View_base.model_community_links
-                        model_source)
-                   ~key:View_base.settings_community_link_identifier
-                   ~cmp:compare
-                   ~mount:(fun link_source ->
-                     settings_community_link_row context model_source
-                       link_source send);
-               ];
-           ]);
-      if_ ~test:cloud_enabled
-        (android_settings_group ~padding:16
-           [
-             list_item ~icon:(`app "open-external") ~padding:0
-               ~accessibility_identifier:"link.settings.account-deletion"
-               ~on_press:(press send (Model.OpenExternalURL "https://logseq.com/account-deletion"))
-               ~text:(View_base.tr (Signal.sample model_source) "Request account deletion") [];
-             list_item ~icon:(`app "open-external") ~padding:0
-               ~accessibility_identifier:"link.settings.privacy-policy"
-               ~on_press:(press send (Model.OpenExternalURL "https://logseq.com/privacy-policy"))
-               ~text:(View_base.tr (Signal.sample model_source) "Privacy Policy") [];
-           ]);
-      if_ ~test:(Signal.map (fun current -> not (View_base.authentication_required_ current || View_base.local_only_mode_ current)) model_source)
-        (android_settings_group ~padding_horizontal:16 [settings_sign_out_row model_source context send]);
-    ]
+    [ primary; secondary ]
 
 (* Native grouped-settings form: a `form`-styled content column whose
    children are `heading` section delimiters and row nodes — the Apple
@@ -846,19 +880,46 @@ let runtime_log_actions model_source (context : Lui_ui.ui_context) send : t =
           ~text:(View_base.tr (Signal.sample model_source) "Share") [];
       ]
 
+let android_native_settings_host ~model_source ~title_key ~layout_tag ?body_tag
+    ?height ?style_class ~scroll_body ~on_dismiss mount_sheet : t =
+  custom (fun context parent ->
+    let node = Lui_ui.extension context "native-settings-host" in
+    attach context parent node;
+    Lui_ui.extension_property_signal context node "title"
+      (Signal.map (fun current -> StringValue (View_base.tr current title_key)) model_source);
+    Lui_ui.extension_property context node "layout-tag" (StringValue layout_tag);
+    Option.iter (fun tag ->
+      Lui_ui.extension_property context node "body-tag" (StringValue tag)) body_tag;
+    Lui_ui.extension_property context node "scroll-body" (BoolValue scroll_body);
+    Lui_ui.on_event context node (function
+      | ExtensionEvent (_, _, "dismiss", _) -> on_dismiss ()
+      | _ -> ());
+    let capture key elem = custom (fun context parent ->
+      let id = mount context ?parent elem in
+      Lui_ui.extension_property context node key (IntValue id);
+      id) in
+    let sheet_node =
+      View_base.sheet ~model_source
+        ~title:(View_base.tr (Signal.sample model_source) title_key)
+        ?height ?style_class ~accessibility_identifier:"sheet.settings"
+        ~on_dismiss
+        [ mount_sheet capture ]
+    in
+    ignore (mount context ~parent:node sheet_node);
+    node)
+
 let runtime_log_sheet (context : Lui_ui.ui_context) model_source send : t =
   if Lui_ui.host context = KotlinHost then
-    View_base.sheet ~model_source ~title:(View_base.tr (Signal.sample model_source) "Log") ~style_class:"navigation-content"
-      ~accessibility_identifier:"sheet.settings"
-      ~on_dismiss:(press send Model.DismissRuntimeLog)
-      [
+    android_native_settings_host ~model_source ~title_key:"Log"
+      ~layout_tag:"layout.runtime-log.sheet" ~style_class:"navigation-content"
+      ~scroll_body:false ~on_dismiss:(press send Model.DismissRuntimeLog)
+      (fun capture ->
         column ~grow:1.0 ~gap:12
           ~accessibility_identifier:"layout.runtime-log.sheet"
           [
-            runtime_log_screen context model_source send;
-            runtime_log_actions model_source context send;
-          ];
-      ]
+            capture "primary-id" (runtime_log_screen context model_source send);
+            capture "actions-id" (runtime_log_actions model_source context send);
+          ])
   else
     View_base.sheet ~model_source ~title:(View_base.tr (Signal.sample model_source) "Log") ~style_class:"navigation-content"
       ~accessibility_identifier:"sheet.settings.log"
@@ -868,36 +929,51 @@ let runtime_log_sheet (context : Lui_ui.ui_context) model_source send : t =
         runtime_log_actions model_source context send;
       ]
 
+let android_settings_actions model_source send : t =
+  let compact = Signal.map (fun model -> model.Model.viewport_width < 600) model_source in
+  let buttons () = [
+    button ~variant:`ghost ~accessibility_identifier:"button.connection.cancel"
+      ~text_alignment:`start
+      ~on_press:(press send Model.DismissSettings)
+      ~text:(View_base.tr (Signal.sample model_source) "Cancel") [];
+    button ~variant:`primary ~accessibility_identifier:"button.connection.apply"
+      ~text_alignment:`start
+      ~disabled_signal:(Signal.map View_base.settings_apply_disabled_ model_source)
+      ~on_press:(press send Model.ApplySettings)
+      ~text:(View_base.tr (Signal.sample model_source) "Apply") [];
+  ] in
+  stack ~padding_horizontal:24 ~padding_vertical:16 ~background:"background" [
+      if_ ~test:compact
+        (column ~gap:8 ~cross:`stretch ~background:"background"
+          ~accessibility_identifier:"toolbar.settings.actions" (buttons ()));
+      if_ ~test:(Signal.map not compact)
+        (row ~gap:12 ~main:`end_ ~background:"background"
+          ~accessibility_identifier:"toolbar.settings.actions"
+          (spacer ~grow:1.0 [] :: buttons ()));
+    ]
+
 let settings_main_sheet (context : Lui_ui.ui_context) model_source send :
     t =
   if Lui_ui.host context = KotlinHost then
-    View_base.sheet ~model_source ~title:(View_base.tr (Signal.sample model_source) "Settings") ~height:640
-      ~accessibility_identifier:"sheet.settings"
-      ~on_dismiss:(press send Model.DismissSettings)
-      [
+    let primary, secondary = settings_kotlin_sections context model_source send in
+    android_native_settings_host ~model_source ~title_key:"Settings"
+      ~layout_tag:"layout.settings.sheet" ~body_tag:"screen.settings"
+      ~height:640 ~scroll_body:true ~on_dismiss:(press send Model.DismissSettings)
+      (fun capture ->
         column ~grow:1.0 ~gap:12
           ~accessibility_identifier:"layout.settings.sheet"
           [
-            scroll ~grow:1.0 [ settings_screen context model_source send ];
-            row ~gap:12 ~main:`end_ ~padding_horizontal:24 ~padding_vertical:16
-              ~background:"background"
-              ~accessibility_identifier:"toolbar.settings.actions"
+            scroll ~grow:1.0
               [
-                spacer ~grow:1.0 [];
-                button ~variant:`ghost
-                  ~accessibility_identifier:"button.connection.cancel"
-                  ~on_press:(press send Model.DismissSettings)
-                  ~text:(View_base.tr (Signal.sample model_source) "Cancel") [];
-                button ~variant:`primary
-                  ~accessibility_identifier:"button.connection.apply"
-                  ~disabled_signal:
-                    (Signal.map View_base.settings_apply_disabled_
-                       model_source)
-                  ~on_press:(press send Model.ApplySettings)
-                  ~text:(View_base.tr (Signal.sample model_source) "Apply") [];
+                column ~gap:20 ~padding_horizontal:8 ~padding_vertical:16 ~cross:`stretch
+                  ~accessibility_identifier:"screen.settings"
+                  [
+                    capture "primary-id" primary;
+                    capture "secondary-id" secondary;
+                  ];
               ];
-          ];
-      ]
+            capture "actions-id" (android_settings_actions model_source send);
+          ])
   else
     View_base.sheet ~model_source ~title:(View_base.tr (Signal.sample model_source) "Settings") ~style_class:"navigation-form navigation-inline-title"
       ~accessibility_identifier:"sheet.settings"
@@ -1043,8 +1119,11 @@ let sync_status_sheet (context : Lui_ui.ui_context) model_source send : t =
                       ~accessibility_identifier:"sync.cursor" [];
                   ];
               ];
-
-
+                    if_ ~test:(Signal.map View_base.sync_error_present_ model_source)
+                      (box ~padding:12 ~background:"muted"
+                        [text ~accessibility_identifier:"sync.error"
+                           ~foreground:"destructive"
+                           ~value:(reactive (Signal.map View_base.sync_error_message model_source)) []]);
                   ];
               ];
             row ~gap:12 ~main:`end_ ~padding_horizontal:24 ~padding_vertical:16

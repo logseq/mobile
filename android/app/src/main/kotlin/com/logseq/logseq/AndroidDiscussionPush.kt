@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.Dispatchers
@@ -49,8 +50,11 @@ internal class AndroidDiscussionPush(private val context: Context) {
             storage.getBoolean("comments", true), storage.getBoolean("reactions", true))
 
     private fun save(value: DiscussionPushPreferences) {
-        storage.edit().putBoolean("enabled", value.enabled)
-            .putBoolean("comments", value.comments).putBoolean("reactions", value.reactions).apply()
+        storage.edit {
+            putBoolean("enabled", value.enabled)
+            putBoolean("comments", value.comments)
+            putBoolean("reactions", value.reactions)
+        }
     }
 
     suspend fun setPreferences(value: DiscussionPushPreferences, baseUrl: String, sessionToken: String?) = registration.withLock {
@@ -126,7 +130,7 @@ internal class AndroidDiscussionPush(private val context: Context) {
         deviceToken: String?, value: DiscussionPushPreferences, baseUrl: String, sessionToken: String,
     ) {
         val installationId = storage.getString("installation", null) ?: UUID.randomUUID().toString().also {
-            storage.edit().putString("installation", it).apply()
+            storage.edit { putString("installation", it) }
         }
         val payload = JSONObject().put("installationId", installationId)
         if (deviceToken != null) payload.put("platform", "fcm").put("token", deviceToken)

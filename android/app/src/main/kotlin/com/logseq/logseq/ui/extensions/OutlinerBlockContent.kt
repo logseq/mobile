@@ -130,7 +130,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.net.toUri
 import com.logseq.logseq.AndroidAudioPlayer
 import com.logseq.logseq.runtime.logseqIconResolver
 import kotlin.math.abs
@@ -153,8 +155,8 @@ import org.json.JSONObject
 // Block text matches iOS `.body` (17pt, ~22pt leading).
 internal val outlinerBodyStyle: TextStyle
     @Composable get() = MaterialTheme.typography.bodyLarge.copy(
-        fontSize = if (LocalPropertyValue.current) 16.sp else 17.sp,
-        lineHeight = if (LocalPropertyValue.current) 21.sp else 22.sp,
+        fontSize = (if (LocalPropertyValue.current) 16.sp else 17.sp) * com.logseq.logseq.LocalEditorAppearance.current.scale,
+        lineHeight = (if (LocalPropertyValue.current) 21.sp else 22.sp) * com.logseq.logseq.LocalEditorAppearance.current.scale,
     )
 
 internal object BlockImageCache {
@@ -929,10 +931,10 @@ private fun AnnotatedString.Builder.appendNode(node: JSONObject, decoration: Tex
         }
         "emphasis" -> {
             val style = when (node.optString("style")) {
-                "heading-1" -> SpanStyle(fontSize = 28.sp, fontWeight = FontWeight.Bold)
-                "heading-2" -> SpanStyle(fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                "heading-3" -> SpanStyle(fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                "heading-4", "heading-5", "heading-6" -> SpanStyle(fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                "heading-1" -> SpanStyle(fontSize = (28f / 17f).em, fontWeight = FontWeight.Bold)
+                "heading-2" -> SpanStyle(fontSize = (24f / 17f).em, fontWeight = FontWeight.Bold)
+                "heading-3" -> SpanStyle(fontSize = (20f / 17f).em, fontWeight = FontWeight.Bold)
+                "heading-4", "heading-5", "heading-6" -> SpanStyle(fontSize = (17f / 17f).em, fontWeight = FontWeight.Bold)
                 "bold" -> SpanStyle(fontWeight = FontWeight.Bold)
                 "italic" -> SpanStyle(fontStyle = FontStyle.Italic)
                 "underline" -> SpanStyle(textDecoration = TextDecoration.Underline)
@@ -1247,18 +1249,23 @@ internal fun themedHtmlContent(html: String, dark: Boolean, foreground: Int, lin
 
 @Composable
 private fun AndroidHtml(html: String) {
+    val textZoom = com.logseq.logseq.LocalEditorAppearance.current.sizePercent
     val scheme = MaterialTheme.colorScheme
     val dark = dev.lui.LocalLuiThemeDark.current ?: androidx.compose.foundation.isSystemInDarkTheme()
     val content = themedHtmlContent(html, dark, scheme.onSurface.toArgb(), scheme.primary.toArgb())
     AndroidView(factory = { context -> WebView(context).apply {
         setBackgroundColor(android.graphics.Color.TRANSPARENT)
+        settings.textZoom = textZoom
         webViewClient = WebViewClient()
         tag = content
         loadDataWithBaseURL(null, content, "text/html", "UTF-8", null)
-    } }, update = { view -> if (view.tag != content) {
-        view.tag = content
-        view.loadDataWithBaseURL(null, content, "text/html", "UTF-8", null)
-    } }, onRelease = { it.destroy() }, modifier = Modifier.fillMaxWidth().height(220.dp).testTag("block.rich.html"))
+    } }, update = { view ->
+        view.settings.textZoom = textZoom
+        if (view.tag != content) {
+            view.tag = content
+            view.loadDataWithBaseURL(null, content, "text/html", "UTF-8", null)
+        }
+    }, onRelease = { it.destroy() }, modifier = Modifier.fillMaxWidth().height(220.dp).testTag("block.rich.html"))
 }
 
 @Composable
@@ -1446,7 +1453,7 @@ private fun mediaHeaders(node: JSONObject): Map<String, String> {
 }
 
 internal fun androidEmbeddedMediaUri(value: String): Uri? {
-    val uri = runCatching { Uri.parse(value) }.getOrNull() ?: return null
+    val uri = runCatching { value.toUri() }.getOrNull() ?: return null
     return uri.takeIf { !value.isBlank() && it.scheme in listOf("http", "https") }
 }
 
@@ -1493,7 +1500,7 @@ internal fun AndroidCloze(text: String) {
         Text(
             if (revealed) text else "Tap to reveal",
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            style = MaterialTheme.typography.bodySmall,
+            style = if (revealed) outlinerBodyStyle else MaterialTheme.typography.bodySmall,
         )
     }
 }
@@ -1501,7 +1508,7 @@ internal fun AndroidCloze(text: String) {
 private fun openExternalUrl(context: android.content.Context, url: String) {
     if (url.isBlank()) return
     try {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
     } catch (_: ActivityNotFoundException) {
     }
 }

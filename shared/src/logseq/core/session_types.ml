@@ -111,6 +111,8 @@ type host_options =
   ; graph_search : (string -> Search.indexed_search_hit list) option
   ; graph_search_page : (?journal_day:int -> offset:int -> limit:int -> string -> Search_index.indexed_search_hit list * bool) option
   ; graph_maintain_search_index : (string -> bool) option
+  ; graph_flush_markdown_mirror : (force:bool -> mirror_root:string option -> asset_path:(string -> string option) -> (string * Markdown_mirror.report,string) result) option
+  ; graph_acknowledge_markdown_mirror : (graph_id:string -> revision:int -> (unit,string) result) option
   ; graph_maintain_storage : (unit -> bool) option
   ; graph_due_flashcards : (int -> Cards.due_card list) option
   ; graph_review_flashcard :
@@ -247,6 +249,8 @@ let default_options =
     graph_search = None;
     graph_search_page = None;
     graph_maintain_search_index = None;
+    graph_flush_markdown_mirror = None;
+    graph_acknowledge_markdown_mirror = None;
     graph_maintain_storage = None;
     graph_due_flashcards = None;
     graph_review_flashcard = None;

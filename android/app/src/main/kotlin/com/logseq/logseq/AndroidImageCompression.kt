@@ -3,8 +3,8 @@ package com.logseq.logseq
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
-import android.media.ExifInterface
 import android.os.Build
+import androidx.exifinterface.media.ExifInterface
 import java.io.DataInputStream
 import java.io.File
 

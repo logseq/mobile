@@ -6650,6 +6650,24 @@ let capture_dictionaries = [
 let dictionaries = capture_dictionaries @ dictionaries
 (* END generated capture translations *)
 
+let dictionaries = [
+  ("de", [
+    ("Text and cursor", "Schrift und Cursor");
+    ("Backups and history", "Sicherungen und Verlauf");
+    ("Dark theme", "Dunkles Design"); ("Black", "Schwarz");
+    ("Spell check", "Rechtschreibprüfung"); ("Auto-correction", "Autokorrektur");
+    ("System notifications", "Systembenachrichtigungen");
+    ("Automatic task reminders", "Automatische Aufgabenerinnerungen");
+    ("Export Graph SQLite DB", "SQLite-Datenbank exportieren");
+    ("Light", "Hell"); ("Dark", "Dunkel");
+    ("Advanced", "Erweitert"); ("About", "Über"); ("Check log", "Protokoll anzeigen");
+  ]);
+  ("zh-CN", [
+    ("Text and cursor", "文字与光标");
+    ("Backups and history", "备份与历史记录");
+  ]);
+] @ dictionaries
+
 let resolve language system_language =
   let value = if language = "system" then system_language else language in
   let value = String.lowercase_ascii (String.map (fun c -> if c = '_' then '-' else c) value) in

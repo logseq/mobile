@@ -19,7 +19,7 @@ let with_session f =
     let checkpoint = path ^ ".checkpoint" in
     graph.current := Some { Mobile_graph.conn; read_runtime = runtime;
       state = Sync_session.create_state "plain-1" "1" 42; checkpoint_path = checkpoint;
-      graph_id = "plain-1"; e2ee = false };
+      graph_id = "plain-1"; e2ee = false; markdown_mirror = Markdown_mirror.create (Filename.dirname path) };
     let options = Mobile_session.host_options host.database host.keyring None in
     let session = configure_plain_session (Session.create_session { options with
       load_graph_catalog = Some (fun () -> Some plain_graph_catalog) }) in

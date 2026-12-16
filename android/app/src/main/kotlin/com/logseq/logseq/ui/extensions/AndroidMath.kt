@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.createBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import ru.noties.jlatexmath.JLatexMathAndroid
@@ -45,14 +46,14 @@ private fun renderFormula(context: Context, key: FormulaKey): Bitmap? {
     return try {
         JLatexMathAndroid.init(context)
         val drawable = JLatexMathDrawable.builder(key.source)
-            .textSize(key.size).color(key.color).padding(2).build()
+            .textSize(key.size).color(key.color).build()
         val width = drawable.intrinsicWidth
         val height = drawable.intrinsicHeight
         // Keep pathological expressions readable without allocating huge images.
         if (width <= 0 || height <= 0 || width > 16_384 || height > 4096 || width.toLong() * height > 2_000_000) {
             null
         } else {
-            Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+            createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
                 drawable.draw(Canvas(it))
                 formulaCache.put(key, it)
             }
@@ -74,12 +75,15 @@ internal fun rememberFormulaBitmap(expression: String, size: Float): Bitmap? {
 @Composable
 internal fun AndroidMath(expression: String) {
     val density = LocalDensity.current
-    val size = with(density) { MaterialTheme.typography.bodyLarge.fontSize.toPx() }
+    val textStyle = MaterialTheme.typography.bodyLarge
+    val scale = com.logseq.logseq.LocalEditorAppearance.current.scale
+    val size = with(density) { (textStyle.fontSize * scale).toPx() }
     val bitmap = rememberFormulaBitmap(expression, size)
     Box(Modifier.testTag("block.rich.math").padding(vertical = 4.dp).horizontalScroll(rememberScrollState())) {
         val rendered = bitmap
         if (rendered == null) {
-            Text(expression, style = MaterialTheme.typography.bodyLarge)
+            Text(expression, style = MaterialTheme.typography.bodyLarge.copy(
+                fontSize = textStyle.fontSize * scale, lineHeight = textStyle.lineHeight * scale))
         } else {
             Image(
                 bitmap = rendered.asImageBitmap(),

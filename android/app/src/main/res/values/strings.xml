@@ -18,7 +18,7 @@
     <string name="shortcut_camera">Take Picture</string>
     <string name="shortcut_journal">Journal</string>
     <string name="shortcut_journal_long">Open today’s journal</string>
-    <string name="widget_brand">LOGSEQ</string>
+    <string name="widget_brand" translatable="false">LOGSEQ</string>
     <string name="widget_open_journal">Open journal →</string>
     <string name="widget_capture_title">Capture</string>
     <string name="widget_capture_subtitle">Add to today’s journal</string>
@@ -31,7 +31,8 @@
     <string name="widget_refresh_random_blocks">Refresh random blocks</string>
     <string name="widget_add_task">Add task</string>
     <string name="widget_set_status_for">Choose status for %1$s, currently %2$s</string>
-    <string name="widget_current_status">✓ %1$s</string>
+    <string name="widget_current_status" translatable="false">✓ %1$s</string>
+    <string name="widget_add_symbol" translatable="false">+</string>
     <string name="widget_status_update_failed">Could not update task status.</string>
     <string name="widget_graph_required">Open a graph in Deltos.</string>
     <string name="widget_graph_locked">Unlock the graph in Deltos.</string>

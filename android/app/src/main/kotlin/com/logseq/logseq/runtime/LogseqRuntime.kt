@@ -41,6 +41,8 @@ import com.logseq.logseq.AndroidRuntimeLogs
 import org.json.JSONObject
 import com.logseq.logseq.AndroidAppEntryParser
 import java.io.File
+import android.net.Uri
+import com.logseq.logseq.GraphBackupArchive
 
 // Kotlin port of the former Dart app state: owns the LUI
 // backend, the JNI bridge, the effect drain, bootstrap/restore, graph
@@ -58,7 +60,52 @@ internal class LogseqRuntime(
     private var widgetRefreshPending = false
     private var clipboardImageJob: Job? = null
     private var taskReminderJob: Job? = null
+    private var historyJob: Job? = null
+    private var historyRetryAfter = 0L
     private var pendingTaskReminder: AndroidTaskReminderTarget? = null
+
+    val editorAppearance = com.logseq.logseq.EditorAppearancePreferences(activity)
+    var editorAppearanceOpen by mutableStateOf(false)
+        private set
+
+    fun closeEditorAppearance() {
+        editorAppearanceOpen = false
+        scope.launch { hostUpdate("resume-settings", "null") }
+    }
+
+    fun handleEditorShortcut(action: com.logseq.logseq.EditorShortcutAction): Boolean {
+        if (action == com.logseq.logseq.EditorShortcutAction.OpenSettings) {
+            if (!ownsCore) return false
+            presentSettingsDestination(com.logseq.logseq.EditorSettingsDestination.General)
+            return true
+        }
+        if (!hasOpenGraph) return false
+        val current = editorAppearance.value
+        editorAppearance.update(when (action) {
+            com.logseq.logseq.EditorShortcutAction.Increase -> current.resized(10)
+            com.logseq.logseq.EditorShortcutAction.Decrease -> current.resized(-10)
+            com.logseq.logseq.EditorShortcutAction.Reset -> current.copy(sizePercent = 100)
+            com.logseq.logseq.EditorShortcutAction.OpenSettings -> current
+        })
+        return true
+    }
+
+    private fun presentSettingsDestination(destination: com.logseq.logseq.EditorSettingsDestination) {
+        when (destination) {
+            com.logseq.logseq.EditorSettingsDestination.Editor -> editorAppearanceOpen = true
+            com.logseq.logseq.EditorSettingsDestination.General -> {
+                editorAppearanceOpen = false
+                NativeEditorInput.flush()
+                scope.launch {
+                    try {
+                        flushGraphEditor()
+                        hostUpdate("open-settings", "null")
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (error: Exception) { reportError(error) }
+                }
+            }
+        }
+    }
 
     val platformServices = AndroidPlatformServices(activity)
     val authentication = CognitoAuthProvider(activity.applicationContext)
@@ -186,7 +233,16 @@ internal class LogseqRuntime(
     @Volatile private var appIsForeground = false
     @Volatile private var pendingSyncRequested = false
     @Volatile private var appliedServerT = -1L
+    @Volatile private var graphSelectionRevision = 0L
     @Volatile private var selectedGraphId = ""
+        set(value) {
+            if (field == value) return
+            field = value
+            graphSelectionRevision++
+            historyRetryAfter = 0L
+            graphFilesStatus = ""
+            graphHistoryStatus = ""
+        }
     @Volatile private var storageBaseUrl = ""
     private val graphSyncEligibility = CoreGraphSyncEligibility()
     private var pendingSyncJob: kotlinx.coroutines.Job? = null
@@ -199,6 +255,7 @@ internal class LogseqRuntime(
     private var activeBootstrap: kotlinx.coroutines.Job? = null
     private var activeBootstrapHadSession = false
     private var appearance by mutableStateOf("system")
+    private var language by mutableStateOf("system")
     private var automaticTaskReminders = false
     private var darkTheme by mutableStateOf(DEFAULT_DARK_THEME)
 
@@ -254,6 +311,7 @@ internal class LogseqRuntime(
                 isRestoringInitialGraph = storage.selectedGraphId.isNotEmpty() &&
                     storage.selectedGraphId in storage.localGraphIds
                 appearance = storage.settings.appearance
+                language = storage.settings.language
                 darkTheme = storage.settings.darkTheme
                 automaticTaskReminders = storage.settings.automaticTaskReminders
                 storageBaseUrl = storage.baseUrl
@@ -339,6 +397,7 @@ internal class LogseqRuntime(
                 }
                 launchDrain()
                 restoreCore(hasStoredSession, storage)
+                startLocalHistory()
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -566,7 +625,58 @@ internal class LogseqRuntime(
 
     fun onActivityStopped() {
         activityStopped = true
+        NativeEditorInput.flush()
+        scope.launch {
+            try {
+                flushGraphEditor()
+                if (canBackUpGraph) graphFileCall("saveGraphEditing", JSONObject())
+                maintainLocalHistory(force = true)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { graphHistoryStatus = "Local history could not be saved: ${error.message}" }
+        }
         scheduleStoppedWidgetRefresh()
+    }
+
+    private val localHistory by lazy {
+        GraphHistoryMaintenance(bridge::callCore,
+            mirrorRoot = File(activity.getExternalFilesDir(null) ?: activity.filesDir, "mirror"))
+    }
+
+    private fun startLocalHistory() {
+        historyJob?.cancel()
+        historyJob = scope.launch {
+            while (isActive) {
+                delay(if (activityStopped) 30_000L else if (hasOpenGraph && localHistory.renderingPending) 100L else 2_000L)
+                if (!activityStopped && hasOpenGraph) maintainLocalHistory()
+            }
+        }
+    }
+
+    private suspend fun maintainLocalHistory(force: Boolean = false) {
+        if (!ownsCore || !hasOpenGraph || !graphSyncEligibility.canUseLocalHistory()) return
+        if (!force && System.currentTimeMillis() < historyRetryAfter) return
+        val selection = graphSelectionRevision
+        try {
+            var result: GraphHistoryMaintenance.Result
+            do {
+                result = withContext(Dispatchers.IO) { localHistory.maintain(force) }
+                if (selection != graphSelectionRevision) return
+                if (force && result.pending) delay(10)
+            } while (force && result.pending)
+            if (result.warnings.isNotEmpty()) {
+                graphHistoryStatus = "History is incomplete:\n" + result.warnings.joinToString("\n")
+            } else if (result.commitId != null) graphHistoryStatus = "Local history saved (${result.commitId.take(8)})."
+            else if (result.confirmed) graphHistoryStatus = "Local history is up to date."
+            historyRetryAfter = 0L
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            if (selection != graphSelectionRevision) return
+            val message = "Local history could not be saved: ${error.message}"
+            if (graphHistoryStatus != message) logRuntime("warn", "core", message)
+            graphHistoryStatus = message
+            historyRetryAfter = System.currentTimeMillis() + 10_000L
+        }
     }
 
     private fun scheduleStoppedWidgetRefresh() {
@@ -764,6 +874,127 @@ internal class LogseqRuntime(
     var accountProfileOpen by androidx.compose.runtime.mutableStateOf(false)
         private set
 
+    var graphFilesOpen by mutableStateOf(false)
+        private set
+    var graphFilesBusy by mutableStateOf(false)
+        private set
+    var graphFilesStatus by mutableStateOf("")
+        private set
+    var graphHistoryStatus by mutableStateOf("")
+        private set
+    val canBackUpGraph: Boolean get() = hasOpenGraph && selectedGraphId.isNotBlank() && graphSyncEligibility.canUseLocalHistory()
+    val graphHistoryLocation: String get() =
+        File(activity.getExternalFilesDir(null) ?: activity.filesDir, "mirror/$selectedGraphId/markdown").path
+
+    fun closeGraphFiles() { if (!graphFilesBusy) graphFilesOpen = false }
+
+    fun saveHistoryNow() {
+        NativeEditorInput.flush()
+        scope.launch {
+            graphFilesBusy = true
+            graphHistoryStatus = "Saving local history…"
+            try {
+                flushGraphEditor()
+                graphFileCall("saveGraphEditing", JSONObject())
+                maintainLocalHistory(force = true)
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { graphHistoryStatus = "Local history could not be saved: ${error.message}" }
+            finally { graphFilesBusy = false }
+        }
+    }
+
+    private suspend fun graphFileCall(action: String, payload: JSONObject): JSONObject {
+        val raw = bridge.callCore(JSONObject().put("apiVersion", 1).put("method", "dispatch")
+            .put("params", JSONObject().put("action", action).put("payload", payload.toString())).toString())
+        val response = JSONObject(raw)
+        check(response.optBoolean("ok")) { response.optJSONObject("error")?.optString("message") ?: "Graph file operation failed" }
+        return response.getJSONObject("result")
+    }
+
+    fun createGraphBackup(uri: Uri) {
+        if (graphFilesBusy || !canBackUpGraph) return
+        NativeEditorInput.flush()
+        scope.launch {
+            graphFilesBusy = true
+            graphFilesStatus = "Creating backup…"
+            var staging: File? = null
+            var archive: File? = null
+            try {
+                flushGraphEditor()
+                val prepared = withContext(Dispatchers.IO) {
+                    java.nio.file.Files.createTempDirectory(activity.cacheDir.toPath(), "graph-backup-").toFile().also { staging = it }
+                }
+                val metadata = graphFileCall("prepareGraphBackup", JSONObject().put("stagingPath", prepared.path))
+                withContext(Dispatchers.IO) {
+                    val zip = File.createTempFile("graph-backup-", ".zip", activity.cacheDir).also { archive = it }
+                    zip.outputStream().use { GraphBackupArchive.write(prepared, it, metadata.getString("graphId"), metadata.getString("name")) }
+                    checkNotNull(activity.contentResolver.openOutputStream(uri, "w")) { "Could not open backup destination" }.use { output ->
+                        zip.inputStream().use { it.copyTo(output, 65536) }
+                    }
+                }
+                graphFilesStatus = "Backup saved."
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { graphFilesStatus = "Backup failed: ${error.message}" }
+            finally {
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { staging?.deleteRecursively(); archive?.delete() }
+                graphFilesBusy = false
+            }
+        }
+    }
+
+    fun restoreGraphBackup(uri: Uri) {
+        if (graphFilesBusy) return
+        NativeEditorInput.flush()
+        scope.launch {
+            graphFilesBusy = true
+            graphFilesStatus = "Checking backup…"
+            var staging: File? = null
+            var published = false
+            try {
+                flushGraphEditor()
+                val imported = withContext(Dispatchers.IO) {
+                    checkNotNull(activity.contentResolver.openInputStream(uri)) { "Could not open backup" }.use {
+                        GraphBackupArchive.read(it, activity.cacheDir).also { result -> staging = result.directory }
+                    }
+                }
+                val graph = java.util.UUID.randomUUID().toString()
+                val name = "${imported.name} (restored)"
+                graphFileCall("restoreGraphBackup", JSONObject().put("stagingPath", imported.directory.path)
+                    .put("graphId", graph).put("originalGraphId", imported.originalGraphId).put("name", name))
+                val graphs = File(platformEffects.loadStorageState().graphsDirectory)
+                withContext(Dispatchers.IO) {
+                    check(graphs.isDirectory || graphs.mkdirs()) { "Could not create graph directory" }
+                    val destination = File(graphs, graph)
+                    check(!destination.exists()) { "Restore destination already exists" }
+                    java.nio.file.Files.move(imported.directory.toPath(), destination.toPath())
+                    published = true
+                    staging = null
+                }
+                val recovered = bridge.callCore(JSONObject().put("apiVersion", 1).put("method", "dispatch")
+                    .put("params", JSONObject().put("action", "recoverLocalGraphs").put("payload",
+                        JSONObject().put("graphsDirectory", graphs.path).toString())).toString())
+                check(JSONObject(recovered).optBoolean("ok")) { "Restored files could not be added to the graph list" }
+                applyCoreResponse(recovered)
+                val opened = executeEffect(NativeEffect(0, "open-graph", graph))
+                check(opened.succeeded && opened is NativeEffectResolution.CoreResponse) { opened.message }
+                applyCoreResponse(opened.response)
+                graphFilesStatus = "Restored as $name."
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) {
+                graphFilesStatus = if (published) "The restored graph is saved, but could not be opened: ${error.message}"
+                    else "Restore failed: ${error.message}"
+            } finally {
+                withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { staging?.deleteRecursively() }
+                graphFilesBusy = false
+            }
+        }
+    }
+
+    private suspend fun flushGraphEditor() {
+        withContext(Dispatchers.Main) { NativeEditorInput.flush() }
+        withContext(drainDispatcher) { effectDrain?.drain(scope) }
+    }
+
     fun closeAccountProfile() {
         accountProfileOpen = false
         scope.launch { hostUpdate("resume-settings", "null") }
@@ -777,6 +1008,7 @@ internal class LogseqRuntime(
 
     private val mainThreadEffectKinds = setOf(
         "present-account-profile",
+        "present-graph-files",
         "present-attachment",
         "open-graph",
         "unlock-graph",
@@ -788,6 +1020,19 @@ internal class LogseqRuntime(
     )
 
     private suspend fun executeEffect(effect: NativeEffect): NativeEffectResolution {
+        if (effect.kind == "open-external-url" &&
+            com.logseq.logseq.EditorSettingsDestination.resolve(effect.text) != null) {
+            withContext(Dispatchers.Main) {
+                presentSettingsDestination(com.logseq.logseq.EditorSettingsDestination.resolve(effect.text)!!)
+            }
+            return NativeEffectResolution.Discard()
+        }
+        if (effect.kind in setOf("open-graph", "create-graph") && canBackUpGraph) {
+            try { graphFileCall("saveGraphEditing", JSONObject()) }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (error: Exception) { return NativeEffectResolution.Discard(false, "Save the current edit before switching graphs: ${error.message}") }
+            maintainLocalHistory(force = true)
+        }
         if (effect.kind in mainThreadEffectKinds) {
             return withContext(Dispatchers.Main) { executeEffectOnMain(effect) }
         }
@@ -822,6 +1067,10 @@ internal class LogseqRuntime(
     }
 
     private suspend fun executeEffectOnMain(effect: NativeEffect): NativeEffectResolution {
+        if (effect.kind == "present-graph-files") {
+            graphFilesOpen = true
+            return NativeEffectResolution.Discard()
+        }
         if (effect.kind == "present-account-profile") {
             accountProfileOpen = true
             return NativeEffectResolution.Discard()
@@ -896,6 +1145,7 @@ internal class LogseqRuntime(
         if (effect.kind == "save-settings" && resolution.succeeded) {
             val storage = platformEffects.loadStorageState()
             appearance = storage.settings.appearance
+            language = storage.settings.language
             darkTheme = storage.settings.darkTheme
             if (automaticTaskReminders != storage.settings.automaticTaskReminders) {
                 automaticTaskReminders = storage.settings.automaticTaskReminders
@@ -1121,7 +1371,14 @@ internal class LogseqRuntime(
                     )
                     .toString()
             )
-            AndroidAppEntryKind.SharedText, AndroidAppEntryKind.DeepLink -> applyAppEntryCoreRequest(entry.coreRequest())
+            AndroidAppEntryKind.DeepLink -> {
+                val link = entry.deepLink
+                val destination = com.logseq.logseq.EditorSettingsDestination.resolve(link?.get("url") as? String)
+                if (destination != null) {
+                    withContext(Dispatchers.Main) { presentSettingsDestination(destination) }
+                } else applyAppEntryCoreRequest(entry.coreRequest())
+            }
+            AndroidAppEntryKind.SharedText -> applyAppEntryCoreRequest(entry.coreRequest())
             AndroidAppEntryKind.TaskReminder -> {
                 val reminder = requireNotNull(entry.taskReminder)
                 if (CLOUD_AUTH_ENABLED && !hasAuthenticatedSession) return
@@ -1388,6 +1645,7 @@ internal class LogseqRuntime(
         }
     }
 
+    val effectiveLanguage: String get() = language
     val effectiveAppearance: String get() = appearance
     val effectiveDarkTheme: String get() = darkTheme
 }

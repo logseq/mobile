@@ -3,6 +3,7 @@ package com.logseq.logseq.runtime
 import android.app.Activity
 import android.os.Process
 import android.os.SystemClock
+import java.lang.ref.WeakReference
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -20,7 +21,12 @@ internal object AndroidLaunchMetrics {
     private val reported = ConcurrentHashMap.newKeySet<String>()
 
     /** Set by MainActivity so `journals_ui_ready` can call reportFullyDrawn. */
-    var activity: Activity? = null
+    private var activityReference = WeakReference<Activity>(null)
+    var activity: Activity?
+        get() = activityReference.get()
+        set(value) {
+            activityReference = WeakReference(value)
+        }
 
     fun report(name: String) {
         if (reported.add(name)) {

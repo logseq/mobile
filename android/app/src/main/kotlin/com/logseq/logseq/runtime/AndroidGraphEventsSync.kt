@@ -31,6 +31,9 @@ internal class CoreGraphSyncEligibility {
     private var syncAllowed = false
 
     @Synchronized
+    fun canUseLocalHistory(): Boolean = selectedGraphId != null && selectedGraphIsLocalOnly
+
+    @Synchronized
     fun update(response: String) {
         if (!response.contains("\"selectedGraphId\"") &&
             !response.contains("\"selectedGraphOrigin\"") &&

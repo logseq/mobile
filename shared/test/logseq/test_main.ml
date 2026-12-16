@@ -1,6 +1,8 @@
 let () =
   Alcotest.run "logseq"
     [
+      "graph_backup", Graph_backup_test.cases;
+      "markdown_mirror", Markdown_mirror_test.cases;
       "asset_files", Asset_files_test.cases;
       "pdf_annotation", Pdf_annotation_test.cases;
       "e2ee", E2ee_test.cases;
@@ -18,6 +20,7 @@ let () =
       "fractional_order", Fractional_order_test.cases;
       "live_sync", Live_sync_test.cases;
       "lui_host_update", Lui_host_update_test.cases;
+      "sidebar_navigation", Sidebar_navigation_test.cases;
       "lui_projection", Lui_projection_test.cases;
       "lui_snapshot", Lui_snapshot_test.cases;
       "journal_sync", Journal_sync_test.cases;

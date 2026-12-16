@@ -164,6 +164,8 @@ let host_options ?journal_tasks ?show_journal_tasks (database : Database.mobile_
     graph_is_local_only = Some (Graph.graph_runtime_is_local_only graph);
     encrypt_title =
       Some (fun graph_id title -> Keyring.encrypt_title ring graph_id title);
+    graph_flush_markdown_mirror = Some (Graph.flush_markdown_mirror graph);
+    graph_acknowledge_markdown_mirror = Some (Graph.acknowledge_markdown_mirror graph);
     import_asset_file = (fun uuid source_path -> Graph.import_asset_file graph uuid source_path);
     resolve_asset_path =
       (fun source_path -> Graph.resolve_asset_path graph source_path);
@@ -246,7 +248,21 @@ let shortcut_action host action payload =
        let* token = checked (Wire.optional_string fields "token") in
        let capture session =
          let action = if action = "captureLocalShortcutPhoto" then "addAsset" else "captureShortcutText" in
-         Rpc.dispatch session action payload
+         let response=Rpc.dispatch session action payload in
+         match List.assoc_opt "mirrorRoot" fields with
+         | Some (`String root) when root <> "" ->
+           (try let parsed=Yojson.Basic.from_string response in
+             if Yojson.Basic.Util.member "ok" parsed <> `Bool true then response else
+             let flush=ref(Rpc.dispatch session "flushMarkdownMirror" (Some (Yojson.Basic.to_string (`Assoc ["force",`Bool true;"mirrorRoot",`String root])))) in
+             let pending () = let json=Yojson.Basic.from_string !flush in
+               Yojson.Basic.Util.member "pending" (Yojson.Basic.Util.member "result" json)=`Bool true in
+             while pending () do flush:=Rpc.dispatch session "flushMarkdownMirror" (Some (Yojson.Basic.to_string (`Assoc ["force",`Bool false;"mirrorRoot",`String root]))) done;
+             let flush= !flush in
+             match parsed with
+             | `Assoc entries -> Yojson.Basic.to_string (`Assoc (("markdownMirror",Yojson.Basic.from_string flush)::entries))
+             | _ -> response
+           with _ -> response)
+         | _ -> response
        in
        match !(host.database.graph.current) with
        | Some opened when opened.graph_id = graph_id ->
@@ -287,6 +303,54 @@ let shortcut_action host action payload =
              then capture session else opened in
            Ok response))
 
+let backup_action (host : mobile_session) action payload =
+  let module Wire = Rpc_wire in
+  let save_current_edit () =
+    match !(host.database.graph.current) with
+    | None -> Ok ()
+    | Some _ ->
+      let saved = Rpc.dispatch !(host.session) "outlinerEvent" (Some {|{"type":"saveEditing"}|}) in
+      (try
+         let json = Yojson.Basic.from_string saved in
+         if Yojson.Basic.Util.member "ok" json = `Bool true then Ok ()
+         else Error "Save the current edit successfully before creating or restoring a backup"
+       with _ -> Error "Could not save the current edit") in
+  Wire.action_response
+    (let ( let* ) = Result.bind in
+     let checked result = Wire.graph_workflow_result "graph_backup_failed" result in
+     let* fields = Wire.action_fields action (Option.value ~default:"" payload) in
+     let* staging_path = checked (Wire.required_string fields "stagingPath") in
+     if action = "prepareGraphBackup" then
+       match !(host.database.graph.current) with
+       | None -> Error ("graph_backup_failed", "Open a local graph before backing it up")
+       | Some opened ->
+         let* () = checked (if opened.e2ee then Error "Encrypted graphs cannot be backed up in local mode" else Ok ()) in
+         let* () = checked (save_current_edit ()) in
+         let db = Datascript.conn_db opened.read_runtime.conn in
+         let state = !((!(host.session)).Types.state) in
+         let name = match List.find_opt (fun (graph : Api.api_graph) -> graph.id = opened.graph_id)
+             (state.local_graphs @ state.available_graphs) with
+           | Some graph -> graph.name
+           | None -> (match Datascript.entid db "db/ident" (Datascript.Keyword "logseq.kv/graph-name") with
+             | Some eid -> Option.value ~default:"Graph" (Graph_read.string_value (Graph_read.value db eid "kv/value"))
+             | None -> "Graph") in
+         let directory = Filename.dirname opened.checkpoint_path in
+         let* () = checked (Graph_backup.prepare
+             ~active_path:(Filename.concat directory "graph.sqlite")
+             ~projection_path:(Filename.concat directory "projection.sqlite")
+             ~graph_id:opened.graph_id ~staging_path
+             ~model:(!((!(host.session)).Types.state)).model) in
+         Ok (Wire.success (`Assoc ["graphId", `String opened.graph_id; "name", `String name]))
+     else
+       let* () = checked (save_current_edit ()) in
+       let* graph_id = checked (Wire.required_string fields "graphId") in
+       let* original_graph_id = checked (Wire.required_string fields "originalGraphId") in
+       let* name = checked (Wire.required_string fields "name") in
+       let* () = checked (if Ref_text.is_uuid graph_id && not (String_kit.is_blank name)
+         then Ok () else Error "Restore requires a new graph UUID and a name") in
+       let* () = checked (Graph_backup.restore ~staging_path ~graph_id ~original_graph_id ~name) in
+       Ok (Wire.success (`Assoc ["graphId", `String graph_id; "name", `String name])))
+
 let call (host : mobile_session) request =
   match Payload.database_open_path request with
   | Some path ->
@@ -306,6 +370,9 @@ let call (host : mobile_session) request =
         match action with
         | "shortcutGraphs" | "captureLocalShortcutText" | "captureLocalShortcutPhoto" ->
           shortcut_action host action payload
+        | "prepareGraphBackup" | "restoreGraphBackup" -> backup_action host action payload
+        | "saveGraphEditing" ->
+          Rpc.dispatch session "outlinerEvent" (Some {|{"type":"saveEditing"}|})
         | _ -> Rpc.dispatch session action payload)
       request
 

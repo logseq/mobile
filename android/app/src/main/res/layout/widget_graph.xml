@@ -31,7 +31,7 @@
             android:layout_height="match_parent"
             android:contentDescription="@string/widget_add_task"
             android:gravity="center"
-            android:text="+"
+            android:text="@string/widget_add_symbol"
             android:textColor="@color/widget_primary"
             android:textSize="24sp"
             android:visibility="gone" />

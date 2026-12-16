@@ -265,6 +265,20 @@ let return_splits_the_current_or_atomic_native_text () =
         " text" );
     ]
 
+let native_completion_acceptance_uses_the_latest_atomic_draft () =
+  let current = start context "a" "/zzzzzz" 7 in
+  check_eq current.autocomplete (Some (request State.Command "zzzzzz"));
+  let next, commands = step context current (State.Return_pressed_with_text (text "/zzzzzzx" 8)) in
+  check_eq ~msg:"no-result completion keeps the newly typed character" commands [];
+  check_eq next.autocomplete (Some (request State.Command "zzzzzzx"));
+  check_eq (Option.map (fun (editing : State.editor_draft) -> editing.title, editing.caret) next.editing)
+    (Some ("/zzzzzzx", 8));
+  let matching = start context "a" "/date" 5 in
+  let next, commands = step context matching (State.Return_pressed_with_text (text "/datezzzzzz" 11)) in
+  check_eq ~msg:"the stale matching query cannot accept a command after new input" commands [];
+  check_eq (Option.map (fun (editing : State.editor_draft) -> editing.title) next.editing)
+    (Some "/datezzzzzz")
+
 let backspace_merges_current_or_atomic_text () =
   let editing =
     advance context State.empty
@@ -565,6 +579,23 @@ let structural_toolbar_keeps_the_editing_block_focused () =
         State.Outdent,
         "page" );
     ]
+
+let indent_reveals_the_parent_without_losing_the_composing_editor () =
+  let blocks = [row "a" "page" "a0"; row "a-child" "a" "a0";
+    row "b" "page" "a1"; row "other" "page" "a2"; row "other-child" "other" "a0"] in
+  let ctx = context_for blocks in
+  let current = advance ctx State.empty [State.Toggle_collapsed "a"; State.Toggle_collapsed "other";
+    State.Tap_block "b"; State.Text_composing (text "ni" 2)] in
+  let next, commands = step ctx current (State.Toolbar State.Indent) in
+  check_eq (State.editing_uuid next) (Some "b");
+  check_eq ~msg:"the composing draft and caret survive indentation" next.editing current.editing;
+  check_eq ~msg:"only the edited block's new parent is revealed" (State.collapsed_uuids next) ["other"];
+  let reparented = List.map (fun (block : Model.block) ->
+    match List.find_opt (fun (move : Ops.pending_move) -> move.uuid = block.uuid) (moves commands) with
+    | Some move -> {block with parent_id = Some move.parent_uuid; order = Some move.order}
+    | None -> block) blocks in
+  check ~msg:"the editor remains mounted after the structural transaction"
+    (List.mem "b" (visible_ids (context_for reparented) next))
 
 let toolbar_inserts_at_caret_and_finishes_editing_for_media () =
   List.iter
@@ -1268,6 +1299,8 @@ let cases =
     case "task toolbar preserves the editor" task_toolbar_preserves_the_editor;
     case "return splits the current or atomic native text"
       return_splits_the_current_or_atomic_native_text;
+    case "native completion acceptance uses the latest atomic draft"
+      native_completion_acceptance_uses_the_latest_atomic_draft;
     case "backspace merges current or atomic text"
       backspace_merges_current_or_atomic_text;
     case "first block backspace preserves content and journal boundaries"
@@ -1289,6 +1322,8 @@ let cases =
       drop_rejects_descendants_and_valid_drop_clears_selection;
     case "structural toolbar keeps the editing block focused"
       structural_toolbar_keeps_the_editing_block_focused;
+    case "indent reveals the parent without losing the composing editor"
+      indent_reveals_the_parent_without_losing_the_composing_editor;
     case
       "toolbar inserts at caret and targets media without leaving editor"
       toolbar_inserts_at_caret_and_finishes_editing_for_media;

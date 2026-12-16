@@ -11,7 +11,6 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
-import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -32,6 +31,9 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.graphics.vector.VectorPath
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.drawable.toDrawable
+import androidx.core.graphics.toColorInt
 import com.logseq.logseq.runtime.WidgetTaskStatusChange
 import com.logseq.logseq.runtime.masterIcons
 import org.json.JSONObject
@@ -108,7 +110,7 @@ class WidgetStatusMenuActivity : Activity() {
         }.coerceIn(display.top, display.bottom - height)
         popup = PopupWindow(scroll, width, height, true).apply {
             elevation = dp(8).toFloat()
-            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            setBackgroundDrawable(Color.TRANSPARENT.toDrawable())
             isOutsideTouchable = true
             setOnDismissListener { finish() }
             showAtLocation(root, Gravity.TOP or Gravity.LEFT, left, top)
@@ -174,10 +176,10 @@ internal fun widgetStatusIcon(context: Context, appearance: JSONObject?): Bitmap
     val dark = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     val hex = appearance?.optString(if (dark) "dark" else "light").orEmpty()
     val color = runCatching {
-        Color.parseColor(if (hex.length == 9) "#" + hex.takeLast(2) + hex.substring(1, 7) else hex)
+        (if (hex.length == 9) "#" + hex.takeLast(2) + hex.substring(1, 7) else hex).toColorInt()
     }.getOrDefault(context.getColor(R.color.widget_secondary))
     val size = (22 * context.resources.displayMetrics.density).roundToInt().coerceAtLeast(1)
-    val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val bitmap = createBitmap(size, size, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
     canvas.scale(size / vector.viewportWidth, size / vector.viewportHeight)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }

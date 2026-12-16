@@ -405,6 +405,7 @@ type logseq_effect =
   | DeleteLocalGraphEffect of int * string
   | SaveSettingsEffect of int * settings_projection
   | ExportGraphDatabaseEffect of int
+  | PresentGraphFilesEffect of int
   | OpenExternalURLEffect of int * string
   | RefreshRuntimeLogEffect of int * string * bool * bool
   | ShareRuntimeLogEffect of int
@@ -754,6 +755,7 @@ type logseq_action =
   | ChangeBaseURL of string
   | ApplySettings
   | ExportGraphDatabase
+  | PresentGraphFiles
   | SetTaskNotificationsBlocked of bool
   | SetBackgroundRefresh of background_refresh
   | OpenExternalURL of string
