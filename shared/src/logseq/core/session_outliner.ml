@@ -536,6 +536,7 @@ let has_pending_operations (session : Types.session) =
   let s = Types.state session in
   s.semantic_queue <> []
   || s.semantic_active <> None
+  || s.active_title <> None
   || s.pending_sync <> None
   || Model.pending_blocks s.model <> []
 

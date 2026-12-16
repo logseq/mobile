@@ -845,6 +845,7 @@ let native_outliner_row ?payload_model_source ~allow_drag ~trailing_inset model_
     let row = View_rows.retained_row_value retained in
     Yojson.Basic.to_string (`Assoc [
       "uuid", `String row.row_uuid; "title", `String row.row_title;
+      "largeTitle", `Bool (String_kit.is_large_title row.row_title);
       "scrollAnchorID", `String (Option.fold ~none:row.row_uuid
         ~some:(fun scope -> scope ^ "/" ^ row.row_uuid) retained.edit_scope);
       "embedSourceUuid", (match row.row_embed_source_uuid with Some uuid -> `String uuid | None -> `Null);

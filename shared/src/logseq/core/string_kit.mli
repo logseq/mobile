@@ -1,6 +1,7 @@
 (** Small string helpers replacing the clojure.string surface used by the
     ported core. All operations are byte-based, like the originals. *)
 
+val is_large_title : string -> bool
 val starts_with : prefix:string -> string -> bool
 val ends_with : suffix:string -> string -> bool
 val includes : sub:string -> string -> bool

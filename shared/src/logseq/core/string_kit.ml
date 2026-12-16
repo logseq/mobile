@@ -1,6 +1,9 @@
 (* Small string helpers matching the clojure.string / seq operations the
    ported code relies on. *)
 
+(* Desktop offloads block titles above 4096 UTF-8 bytes. *)
+let is_large_title title = String.length title > 4096
+
 let starts_with ~prefix s =
   let plen = String.length prefix in
   String.length s >= plen && String.sub s 0 plen = prefix

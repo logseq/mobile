@@ -266,7 +266,8 @@ let rec outline_row_from_block youtube_target_url opens_as_page depth
           outline_row_from_block (string_member "youtubeTargetURL" fields)
             false 0 false (bool_member "isCollapsed" fields) fields)
           (list_member "embedChildren" fields);
-        row_display_type = string_member "displayType" fields; row_loaded = not (bool_member "isShell" fields);
+        row_display_type = (if String_kit.is_large_title row_title then None else string_member "displayType" fields);
+        row_loaded = not (bool_member "isShell" fields);
         row_cached = false;
         query_json = (match List.assoc_opt "query" fields with
           | Some (`Assoc _ as value) -> Yojson.Basic.to_string value | _ -> "");

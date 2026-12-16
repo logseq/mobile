@@ -350,8 +350,38 @@ let a_late_socket_frame_cannot_write_into_another_graph () =
     check_eq (Mobile.sync_cursor host) (Some 42);
     check_eq (title (Ds.conn_db opened.conn) block) (Some "Old"))
 
+let offloaded_title_survives_reopen () =
+  with_graph (fun dir path host opened ->
+    let session = Rpc_test.configure_plain_session (Rpc_session.create_session
+        { Rpc_session.default_options with
+          load_graph_catalog = Some (fun () -> Some Rpc_test.plain_graph_catalog);
+          pending_titles = Mobile.pending_titles host }) in
+    let article = String.make 12000 'a' ^ " — end" in
+    let obj = V.Map [ V.Keyword "asset-uuid", V.String child;
+                      V.Keyword "asset-type", V.String "txt" ] in
+    ok (Mobile.apply_sync_event host (message 43 [row 43 [
+      add (lookup block) "block/title" (V.String "");
+      add (lookup block) "logseq.property.sync/large-title-object" obj ]]));
+    check_eq (Mobile.sync_cursor host) (Some 43);
+    let response = Rpc_test.dispatch_json session "beginPendingSync" "" in
+    let request = match Rpc_test.pending_request response with
+      | None -> fail ("No title download at t=43, title=" ^
+                      Option.value ~default:"<missing>" (title (Runtime.db opened.read_runtime) block))
+      | Some request -> request in
+    Alcotest.(check string) "title download" "GET" (Yojson.Basic.Util.to_string (Rpc_test.member "method" request));
+    check_eq (Rpc_test.member "url" request)
+      (`String ("http://127.0.0.1:8787/assets/plain-1/" ^ child ^ ".txt"));
+    let result = Rpc_test.dispatch_json session "completePendingSync" (Yojson.Basic.to_string
+      (`Assoc ["id", Rpc_test.member "id" request; "status", `Int 200; "body", `String article])) in
+    check_eq (Rpc_test.pending_request result) None;
+    check_eq (title (Runtime.db opened.read_runtime) block) (Some article);
+    check_eq (Ops.list path) [];
+    ok (Mobile.open_graph host (open_payload dir false));
+    check_eq (title (Option.get (Mobile.authoritative_db host)) block) (Some article))
+
 let cases =
-  [ case "canonical journal rows and stable refs" journal_applies_canonical_rows_and_stable_refs;
+  [ case "offloaded desktop title survives reopen" offloaded_title_survives_reopen;
+    case "canonical journal rows and stable refs" journal_applies_canonical_rows_and_stable_refs;
     case "outliner edits preserve creation time and sync edit time"
       outliner_edits_keep_creation_time_and_sync_edit_time;
     case "stored overlay survives remote writes and restart" overlay_replays_stored_datoms_and_survives_restart;

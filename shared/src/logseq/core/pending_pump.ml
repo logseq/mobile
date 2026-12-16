@@ -20,10 +20,12 @@ let pending_sync_error session =
 
 let pending_request_json (session : Types.session) =
   let s = Types.state session in
-  let request = match s.semantic_active with
-  | Some active ->
+  let request = match s.semantic_active, s.active_title with
+  | Some active, _ ->
     Rpc.request_json active.id active.request None "application/json" []
-  | None ->
+  | None, Some active ->
+    Rpc.request_json active.request_id active.request None "text/plain" []
+  | None, None ->
     (match s.pending_sync with
      | Some pump ->
        (match !(pump.active) with
@@ -215,15 +217,27 @@ let rec singleton_intent = function
 let batch_max_operations = 50
 let batch_max_bytes = 1_000_000
 
-let activate_semantic_request (session : Types.session) config accepted =
+let activate_title (session : Types.session) (config : Api.api_config) = function
+  | [] -> ()
+  | (download : Types.title_download) :: remaining_titles ->
+    let s = Types.state session in
+    let request_id = s.next_pending_request_id + 1 in
+    let request = Api.request config "GET"
+        ("/assets/" ^ Api.url_encode config.graph_id ^ "/" ^ Api.url_encode download.asset_uuid ^ ".txt") None in
+    session.state := { s with next_pending_request_id = request_id;
+      active_title = Some { request_id; request; download; remaining_titles } }
+
+let activate_semantic_request (session : Types.session) (config : Api.api_config) accepted =
   let s = Types.state session in
+  let download_titles () =
+    activate_title session config ((Types.host session).pending_titles config.graph_id) in
   let caught_up = match Types.projection_server_t session, s.accepted_server_t with
     | Some local, Some latest -> local >= latest | _ -> true in
   (* Drain the file queue before waiting for the graph socket. This also lets
      metadata for a photo selection share one transaction batch. *)
-  if s.semantic_active = None && s.pending_sync = None && caught_up then
+  if s.semantic_active = None && s.pending_sync = None && s.active_title = None && caught_up then
     match s.semantic_queue with
-    | [] -> ()
+    | [] -> download_titles ()
     | first :: _ ->
       let latest = Option.value (Types.submission_server_t session) ~default:first.operation.base_t in
       let before = Option.fold ~none:latest ~some:(max latest) accepted in
@@ -264,7 +278,7 @@ let activate_semantic_request (session : Types.session) config accepted =
         | _ -> List.rev members, List.rev wires in
       let members, wires = pack overhead [] [] candidates prepared in
       match members with
-      | [] -> ()
+      | [] -> download_titles ()
       | pending :: following ->
         let rec drop n values = if n = 0 then values else match values with
           | [] -> [] | _ :: rest -> drop (n - 1) rest in
@@ -351,9 +365,10 @@ let begin_pending_sync (session : Types.session) (config : Api.api_config) =
     restore_semantic_queue session;
     let pending = Model.pending_blocks (Types.state session).model in
     let assets = List.filter (fun b -> b.Model.is_asset) pending in
-    if assets = [] then activate_semantic_request session config None;
+    if assets = [] && (pending = [] || (Types.state session).semantic_queue <> []) then
+      activate_semantic_request session config None;
     let s = Types.state session in
-    if s.semantic_active = None && s.pending_sync = None && pending <> [] then begin
+    if s.semantic_active = None && s.pending_sync = None && s.active_title = None && pending <> [] then begin
       let authoritative = Hashtbl.create 64 in
       (match (Types.host session).authoritative_graph_blocks with
        | Some load ->
@@ -805,6 +820,10 @@ let complete_pending_sync (session : Types.session) payload =
   let complete ~semantic expected failure_ids label handle =
     let ( let* ) = Result.bind in
     let* _ = validate_completion_id input expected in
+    (* A successful text response can itself contain JSON resembling a sync message. *)
+    let failure = match (Types.state session).active_title, Json_util.member "status" input with
+      | Some _, `Int 200 -> completion_error input
+      | _ -> completion_failure input in
     let transient = completion_error input <> None ||
       (match Json_util.member "status" input with
        | `Int status -> status = 408 || status = 429 || (status >= 500 && status <= 599)
@@ -817,17 +836,17 @@ let complete_pending_sync (session : Types.session) payload =
       session.state := { !(session.state) with
         pending_retry = Some { Types.request_id = expected; attempt = attempt + 1;
           delay_ms = 1000 lsl attempt };
-        pending_sync_error = (if semantic then completion_failure input else None) };
+        pending_sync_error = (if semantic then failure else None) };
       Ok ()
     end else begin
       let* () = handle () in
       session.state := { !(session.state) with pending_retry = None;
-        pending_sync_error = completion_failure input };
+        pending_sync_error = failure };
       Ok ()
     end in
     let failure = match result with
       | Ok () when retrying && not semantic -> None
-      | Ok () -> completion_failure input
+      | Ok () -> failure
       | Error message -> Some message in
     session.state := { !(session.state) with pending_sync_error = failure };
     if not semantic || (transient && attempt < 3) || Result.is_error result then
@@ -853,8 +872,29 @@ let complete_pending_sync (session : Types.session) payload =
     | Some id -> id <= (Types.state session).next_pending_request_id
     | None -> false
   in
-  match (Types.state session).semantic_active with
-  | Some active ->
+  let state = Types.state session in
+  match state.semantic_active, state.active_title with
+  | None, Some active ->
+    if stale active.request_id then Ok ()
+    else
+      let result = complete ~semantic:false active.request_id
+        ["title/" ^ active.download.asset_uuid] "Download block text"
+        (fun () ->
+          let ( let* ) = Result.bind in
+          let* response = parse_transport_completion input active.request_id in
+          session.state := { !(session.state) with active_title = None };
+          let result = match response with
+            | Ok response when response.status = 200 -> active.download.restore response.body
+            | Ok response when response.status >= 200 && response.status < 300 ->
+              Error "Incomplete large block download"
+            | _ -> Ok () in
+          Option.iter (fun config -> activate_title session config active.remaining_titles) state.config;
+          result) in
+      (* Once consumed, publish the recorded failure and next request together. *)
+      (match (Types.state session).active_title with
+       | Some next when next.request_id = active.request_id -> result
+       | _ -> Ok ())
+  | Some active, _ ->
     if stale active.id then Ok ()
     else
       let operation = active.pending.operation in
@@ -870,7 +910,7 @@ let complete_pending_sync (session : Types.session) payload =
         ^ " (" ^ Option.value ~default:operation.operation_id target ^ ")" in
       complete ~semantic:true active.id
         (List.map (fun (pending : Types.semantic_pending) -> pending.operation.operation_id) (semantic_members active)) label (fun () -> complete_semantic_response session active input)
-  | None ->
+  | None, None ->
     (match (Types.state session).pending_sync with
      | Some pump ->
        (match !(pump.active) with
@@ -912,4 +952,5 @@ let cancel_pending_sync (session : Types.session) =
       | Some active -> cleanup_pending_active session active
       | None -> ())
    | None -> ());
-  session.state := { !(session.state) with pending_sync = None; pending_retry = None; pending_sync_error = None }
+  session.state := { !(session.state) with pending_sync = None; active_title = None;
+    pending_retry = None; pending_sync_error = None }

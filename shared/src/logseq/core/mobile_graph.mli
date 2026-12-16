@@ -28,6 +28,7 @@ val configure_identity : mobile_graph -> string -> unit
 val import_asset_file : mobile_graph -> string -> string -> (string, string) result
 val resolve_asset_path : ?migrate:bool -> mobile_graph -> string -> string
 val sync_cursor : mobile_graph -> int option
+val pending_titles : mobile_graph -> string -> Session_types.title_download list
 val blocks : mobile_graph -> Cache_model.block list option
 val projected_db : mobile_graph -> Datascript.db option
 val authoritative_db : mobile_graph -> Datascript.db option

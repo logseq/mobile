@@ -19,10 +19,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -51,6 +54,7 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -168,6 +172,7 @@ private data class OutlinerRowPayload(
     val editing: Boolean,
     val allowsDrag: Boolean,
     val hasCustomContent: Boolean,
+    val largeTitle: Boolean,
     val openLabel: String,
     val collapseLabel: String,
     val status: OutlinerRowStatus?,
@@ -241,6 +246,7 @@ private fun parseOutlinerRowPayload(encoded: String?): OutlinerRowPayload? {
         editing = raw.optBoolean("editing"),
         allowsDrag = raw.optBoolean("allowsDrag", true),
         hasCustomContent = raw.optBoolean("hasCustomContent"),
+        largeTitle = raw.optBoolean("largeTitle"),
         openLabel = raw.optString("openLabel"),
         collapseLabel = raw.optString("collapseLabel"),
         status = status,
@@ -481,7 +487,7 @@ private fun OutlinerBlockRow(
                                 .padding(horizontal = 4.dp, vertical = 6.dp),
                         )
                     }
-                    if (!row.hasCustomContent && row.tags.isEmpty()) {
+                    if (!row.largeTitle && !row.hasCustomContent && row.tags.isEmpty()) {
                         OutlinerRowRichBody(
                             modifier = Modifier.weight(1f).clipToBounds(),
                             context = context,
@@ -496,7 +502,15 @@ private fun OutlinerBlockRow(
                         )
                     } else {
                         Column(Modifier.weight(1f).clipToBounds()) {
-                            if (row.hasCustomContent) {
+                            if (row.largeTitle) {
+                                val windowHeight = LocalWindowInfo.current.containerSize.height
+                                val maxHeight = with(LocalDensity.current) { windowHeight.toDp() * 0.8f }
+                                Text(
+                                    text = row.title,
+                                    modifier = Modifier.fillMaxWidth().heightIn(max = maxHeight)
+                                        .verticalScroll(rememberScrollState()),
+                                )
+                            } else if (row.hasCustomContent) {
                                 context.Children()
                             } else {
                                 OutlinerRowRichBody(

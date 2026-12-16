@@ -50,6 +50,7 @@ struct OutlinerRowPayload: Decodable, Equatable {
     let scrollAnchorID: String?
     let embedSourceUuid: String?
     let title: String
+    let largeTitle: Bool?
     let markup: [LogseqMarkupNode]
     let depth: Int
     let hasChildren: Bool
@@ -321,6 +322,7 @@ private struct OutlinerHostedBlockRow<Content: View>: UIViewControllerRepresenta
     let row: OutlinerRowPayload
     let playback: LGYouTubePlaybackState
     @State private var titleWidth: CGFloat = 0
+    @State private var articleHeight: CGFloat = .infinity
     #if os(iOS)
     @State private var dropDestination: OutlinerDropDestination?
     @State private var cappedRichRowInset: CGFloat?
@@ -390,7 +392,9 @@ private struct OutlinerHostedBlockRow<Content: View>: UIViewControllerRepresenta
     #if os(iOS)
     private func content(interactions: OutlinerBlockInteractions.Configuration? = nil) -> some View {
         Group {
-            if !hasCustomContent && OutlinerTextRow.supports(row) {
+            if row.largeTitle == true {
+                swiftUIContent
+            } else if !hasCustomContent && OutlinerTextRow.supports(row) {
                 OutlinerTextRow(row: row,
                     emit: { name, uuid, values in emit(name, uuid: uuid, extra: values) },
                     onOpenLink: { url in
@@ -654,7 +658,16 @@ private struct OutlinerHostedBlockRow<Content: View>: UIViewControllerRepresenta
             }
             #endif
             VStack(alignment: .leading, spacing: 2) {
-                if hasCustomContent, let editor = context.childIDs.first {
+                if row.largeTitle == true {
+                    ScrollView(.vertical) {
+                        Text(verbatim: row.title)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { articleHeight = $0 }
+                    }
+                    .containerRelativeFrame(.vertical) { height, _ in min(articleHeight, height * 0.8) }
+                    .scrollBounceBehavior(.basedOnSize)
+                } else if hasCustomContent, let editor = context.childIDs.first {
                     context.content(for: editor)
                         .font(row.markup.contains { $0.type == .codeBlock } ? .caption : .body)
                         #if os(iOS)

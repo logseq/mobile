@@ -17,7 +17,9 @@ let builtin db id = get db id "logseq.property/built-in?" = Some (D.Bool true)
     ["block/"; "db/"; "logseq.class/"; "logseq.kv/"; "logseq.property/"; "logseq.property."]
 let journal db id = get db id "block/journal-day" <> None || tagged db id "logseq.class/Journal"
 let can_edit db id = not (builtin db id || journal db id)
-let can_rename_page db id = is_page db id && can_edit db id
+let can_edit_title db id =
+  can_edit db id && not (String_kit.is_large_title (text (get db id "block/title")))
+let can_rename_page db id = is_page db id && can_edit_title db id
 let can_delete ?(now = int_of_float (Unix.gettimeofday () *. 1000.)) db id =
   not (builtin db id)
   && get db id "logseq.property/hide?" <> Some (D.Bool true)

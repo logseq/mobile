@@ -51,6 +51,18 @@ type semantic_pending =
   { operation : Pending_ops.pending_operation
   }
 
+type title_download =
+  { asset_uuid : string
+  ; restore : string -> (unit, string) result
+  }
+
+type active_title =
+  { request_id : int
+  ; request : Api.api_request
+  ; download : title_download
+  ; remaining_titles : title_download list
+  }
+
 type semantic_active =
   { id : int
   ; pending : semantic_pending
@@ -82,6 +94,7 @@ type host_options =
   ; import_snapshot : (string -> (unit, string) result) option
   ; model_for_graph : (string -> Cache_model.model) option
   ; apply_sync_event : (string -> (unit, string) result) option
+  ; pending_titles : string -> title_download list
   ; sync_cursor : (unit -> int option) option
   ; graph_blocks : (unit -> Cache_model.block list option) option
   ; graph_db : (unit -> Datascript.db option) option
@@ -171,6 +184,7 @@ type session_state =
   ; next_pending_request_id : int
   ; semantic_queue : semantic_pending list
   ; semantic_active : semantic_active option
+  ; active_title : active_title option
   ; outliner_state : Outliner_state.outliner_state
   ; outliner_optimistic_blocks : Cache_model.block list option
   ; outliner_commands : Outliner_effects.outliner_platform_command list
