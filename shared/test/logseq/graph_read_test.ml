@@ -715,6 +715,9 @@ let title_normalization_resolves_unique_names_and_shares_new_tags_across_titles
         [ field "db/ident" (Ds.Keyword "logseq.class/Tag") ];
       page "project-tag-uuid" "project" "Project"
         [ refs "block/tags" [ "tag-class" ] ];
+      page "test-tag-uuid" "test" "test"
+        [ refs "block/tags" [ "tag-class" ] ];
+      page "test-page-uuid" "test" "test" [ refs "block/tags" [ "test-tag-uuid" ] ];
       page "roadmap-page-uuid" "roadmap" "Roadmap" [];
       page "dup-a-uuid" "dup" "Dup" [];
       page "dup-b-uuid" "dup" "Dup" [];
@@ -731,6 +734,8 @@ let title_normalization_resolves_unique_names_and_shares_new_tags_across_titles
       ( "Ship [[Roadmap]] as #project and #[[Project]]",
         "Ship [[roadmap-page-uuid]] as #[[project-tag-uuid]] and #[[project-tag-uuid]]" );
       ("todo #PROJECT.", "todo #[[project-tag-uuid]].");
+      ("[[Test]] #test", "[[test-page-uuid]] #[[test-tag-uuid]]");
+      ("[[Project]]", "[[project-tag-uuid]]");
       ("see [[Dup]] and #nothing", "see [[Dup]] and #nothing");
       ("#roadmap stays", "#roadmap stays");
       ("kept [[roadmap-page-uuid]]", "kept [[roadmap-page-uuid]]");

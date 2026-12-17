@@ -827,37 +827,47 @@ let node_is_property db uuid =
   | Some eid -> entity_is_instance_of db eid "logseq.class/Property"
   | None -> false
 
-let unique_named_uuid require_tag db name =
-  let key = String.lowercase_ascii (S.trim name) in
+let named_entities db name =
   let index = if Ds.Schema.schema_attr_is_avet_accessible db.Ds.schema "block/name"
     then Ds.Avet else Ds.Aevt in
-  let named name = Ds.Db.datoms db index ~a:"block/name" ~v:(Ds.String name) () in
+  Ds.Db.datoms db index ~a:"block/name" ~v:(Ds.String name) ()
+  |> Seq.filter_map (fun (d : Ds.datom) -> if page_is_hidden db d.e then None else Some d.e)
+  |> List.of_seq
+
+(* A lone tag remains linkable, but it must not obscure a unique page of
+   the same name. Keep genuinely ambiguous matches ambiguous. *)
+let prefer_page db = function
+  | _ :: _ :: _ as matches ->
+    (match List.filter (fun eid -> not (has_tag db eid "logseq.class/Tag")) matches with
+     | [page] -> [page]
+     | _ -> matches)
+  | matches -> matches
+
+let namespace_matches db parent name =
+  named_entities db name
+  |> List.filter (fun eid -> namespace_parent db eid = parent)
+  |> prefer_page db
+
+let unique_named_uuid require_tag db name =
+  let key = String.lowercase_ascii (S.trim name) in
   if key = "" then None
   else if not require_tag && String.contains key '/' then (
     let rec resolve parent = function
       | [] -> Option.bind parent (uuid_for_eid db)
       | part :: rest ->
-        let name = S.trim part in
-        let matches = named name
-          |> Seq.filter (fun (d : Ds.datom) -> not (page_is_hidden db d.e)
-            && namespace_parent db d.e = parent)
-          |> List.of_seq in
-        match matches with [d] -> resolve (Some d.Ds.e) rest | _ -> None in
+        match namespace_matches db parent (S.trim part) with
+        | [eid] -> resolve (Some eid) rest
+        | _ -> None in
     resolve None (String.split_on_char '/' key))
   else (
+    let matches = named_entities db key in
     let matches =
-      List.of_seq (named key)
-      |> List.map (fun (datom : Ds.datom) -> datom.e)
-      |> List.filter (fun eid ->
-        not (page_is_hidden db eid)
-        && (not require_tag || (entity_is_instance_of db eid "logseq.class/Tag"
-             && tag_available_for_completion db eid)))
-    in
-    (* Prefer an unqualified page when a namespace also has this leaf name. *)
-    let matches = if require_tag then matches else
-      match List.filter (fun eid -> namespace_parent db eid = None) matches with
-      | [] -> matches
-      | roots -> roots in
+      if require_tag then List.filter (fun eid ->
+        entity_is_instance_of db eid "logseq.class/Tag" && tag_available_for_completion db eid) matches
+      else
+        (* Prefer an unqualified page when a namespace also has this leaf name. *)
+        let roots = List.filter (fun eid -> namespace_parent db eid = None) matches in
+        prefer_page db (if roots = [] then matches else roots) in
     match matches with
     | [ eid ] -> uuid_for_eid db eid
     | _ -> None)

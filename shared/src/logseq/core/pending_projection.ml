@@ -949,12 +949,8 @@ let rec compile_with_literals literal_blocks updated_at db (intent : Ops.pending
       let rec create db parent reversed = function
         | [] -> Ok (List.rev reversed)
         | title :: rest ->
-          let existing = Ds.Db.datoms db Ds.Avet ~a:"block/name" ~v:(Ds.String (Node_title.name title)) ()
-            |> Seq.filter (fun (d : Ds.datom) -> not (Graph_read.page_is_hidden db d.e)
-              && Graph_read.namespace_parent db d.e = parent)
-            |> List.of_seq in
-          match existing with
-          | [d] -> create db (Some d.Ds.e) reversed rest
+          match Graph_read.namespace_matches db parent (Node_title.name title) with
+          | [eid] -> create db (Some eid) reversed rest
           | _ :: _ -> Error "Multiple pages share this path"
           | [] ->
             let uuid = if rest = [] then value.uuid else match Ds.squuid () with Ds.Uuid uuid -> uuid | _ -> assert false in

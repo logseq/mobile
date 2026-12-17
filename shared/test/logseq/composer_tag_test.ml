@@ -272,6 +272,61 @@ let adjacent_reference_tags_target_the_page () =
     sync_all runtime conn))
     ["Workspace", "Workspace"; "New destination", "New destination"]
 
+let same_name_reference_and_tag () =
+  let module E = Editor_command_test in
+  List.iter (fun (existing, autosave) ->
+    R.with_runtime ~normalize_titles:true (fun session runtime conn ->
+      let lookup tag = Graph_read.unique_named_uuid tag (Graph_runtime.db runtime) "test" in
+      let choice = if existing then (
+        succeed (send session (tags [] ["test"]));
+        Option.get (lookup true))
+        else "test" in
+      ignore (E.event session "tapBlock" ["uuid", `String R.gamma]);
+      let title = "[[test]]#test" in
+      ignore (E.type_at session title (String_kit.utf16_length title));
+      if autosave then E.save session;
+      ignore (E.choose session choice);
+      ignore (E.event session "cancelEditing" []);
+      let page = Option.get (lookup false) and tag = Option.get (lookup true) in
+      let verify () =
+        check ~msg:"page and tag remain distinct" (page <> tag);
+        check ~msg:"only the referenced page receives the tag"
+          (List.mem "test" (tag_titles runtime page)
+           && not (List.mem "test" (tag_titles runtime R.gamma))
+           && not (List.mem "test" (tag_titles runtime tag)));
+        check_eq ~msg:(Printf.sprintf "link targets tagged page (existing tag %b, autosave %b)" existing autosave)
+          (E.value runtime R.gamma "block/title") (Some (Datascript.String ("[[" ^ page ^ "]]")))
+      in
+      verify ();
+      sync_all runtime conn;
+      verify ()))
+    [false, false; false, true; true, false; true, true]
+
+let same_name_page_preserves_tag_links_and_supports_children () =
+  R.with_runtime ~normalize_titles:true (fun session runtime conn ->
+    let module E = Editor_command_test in
+    let edit uuid title =
+      ignore (E.event session "tapBlock" ["uuid", `String uuid]);
+      ignore (E.type_at session title (String_kit.utf16_length title)) in
+    let finish () = ignore (E.event session "cancelEditing" []) in
+    edit Q.beta ("[[" ^ Q.project ^ "]]");
+    finish ();
+    edit R.gamma "📄 [[Project]]#Project";
+    ignore (E.choose session Q.project);
+    finish ();
+    edit Q.beta "[[Project]] revised";
+    finish ();
+    succeed (send session ~body:"[[Project/Child]]" (tags [] []));
+    sync_all runtime conn;
+    let db = Graph_runtime.db runtime in
+    let page = Option.get (Graph_read.unique_named_uuid false db "Project") in
+    let child = Option.get (Graph_read.unique_named_uuid false db "Project/Child") in
+    let eid = Option.get (Datascript.entid db "block/uuid" (Datascript.Uuid child)) in
+    check_eq (Option.bind (Graph_read.namespace_parent db eid) (Graph_read.uuid_for_eid db)) (Some page);
+    check_eq (E.value runtime R.gamma "block/title") (Some (Datascript.String ("📄 [[" ^ page ^ "]]")));
+    check_eq ~msg:"editing a prior link to the tag preserves its target"
+      (E.value runtime Q.beta "block/title") (Some (Datascript.String ("[[" ^ Q.project ^ "]] revised"))))
+
 let rename_page_rejects_hashes_without_writes () = R.with_runtime (fun session runtime _ ->
   let rename = member "rename" (member "nodeProperties" (Node_property_test.result (Node_property_test.read session Q.page))) in
   let before = Graph_runtime.pending_operations runtime in
@@ -494,6 +549,8 @@ let editing_a_note_does_not_recreate_its_deleted_tag () = with_title_normalizati
   check_eq (lookup "Weekly Review") None)
 
 let cases = [
+  case "same-name page preserves tag links and supports children" same_name_page_preserves_tag_links_and_supports_children;
+  case "same-name page and adjacent tag keep distinct identities through sync" same_name_reference_and_tag;
   case "unrelated edits preserve existing links to hidden live pages" editing_a_note_preserves_its_hidden_page_link;
   case "editing a note keeps a deleted inline tag as literal text" editing_a_note_does_not_recreate_its_deleted_tag;
   case "creating children reuses desktop namespace roots under Library" desktop_namespace_roots_are_reused;
