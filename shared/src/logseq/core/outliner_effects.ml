@@ -306,20 +306,31 @@ let command base_t now fresh_uuid context cmd =
     (match context.State.db with
      | None -> Error "Open a graph before tagging a reference"
      | Some db ->
-       let target, created =
-         let existing = if Ref_text.is_uuid name then
-             Option.map (fun _ -> name) (Datascript.entid db "block/uuid" (Datascript.Uuid name))
-           else Graph_read.unique_named_uuid false db name in
-         match existing with
-         | Some uuid -> uuid, []
-         | None when Ref_text.is_uuid name -> "", []
-         | None -> let uuid = fresh_uuid () in uuid, [Ops.Create_page {uuid; title = name; created_at = now ()}] in
-       if target = "" then Error "The referenced node no longer exists" else
-       let tag, created = match List.find_opt (fun (tag : State.outliner_candidate) -> tag.value = value) context.tags with
-         | Some tag -> tag.value, created
-         | None -> let uuid = fresh_uuid () in uuid,
-             created @ [Ops.Create_tag {uuid; title = String.trim value; created_at = now ()}] in
-       Ok (result [operation base_t fresh_uuid (Ops.Atomic (created @ [Ops.Add_tag {uuid = target; tag_uuid = tag}]))] []))
+       (* Desktop resolves the selected class before looking up the adjacent
+          reference. A newly created tag is itself a valid page target. *)
+       let tag, label, classes =
+         match List.find_opt (fun (tag : State.outliner_candidate) -> tag.value = value) context.tags with
+         | Some tag -> tag.value, tag.label, []
+         | None ->
+           let title = String.trim value in
+           match Graph_read.unique_named_uuid true db title with
+           | Some uuid -> uuid, title, []
+           | None ->
+             let uuid = fresh_uuid () in
+             uuid, title, [Ops.Create_tag {uuid; title; created_at = now ()}] in
+       let same_name = Node_title.name name = Node_title.name label in
+       let* target, pages =
+         if Ref_text.is_uuid name then
+           if Option.is_some (Datascript.entid db "block/uuid" (Datascript.Uuid name))
+           then Ok (name, []) else Error "The referenced node no longer exists"
+         else match Graph_read.unique_named_uuid ~pending_tag:same_name false db name with
+           | Some uuid -> Ok (uuid, [])
+           | None when same_name -> Ok (tag, [])
+           | None ->
+             let uuid = fresh_uuid () in
+             Ok (uuid, [Ops.Create_page {uuid; title = name; created_at = now ()}]) in
+       let intents = pages @ classes @ [Ops.Add_tag {uuid = target; tag_uuid = tag}] in
+       Ok (result [operation base_t fresh_uuid (Ops.Atomic intents)] []))
   | State.Insert_root_block value ->
     let lower =
       match List.rev (sorted_siblings context (Some value.State.page_uuid)) with

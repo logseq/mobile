@@ -351,32 +351,7 @@ let epoch_ms_of_iso_string s : epoch_ms option =
 end
 
 module Unicode = struct
-(* UTF-8 codec (scalar values as ints). *)
-let decode_utf8 (s : string) : int list =
-  let len = String.length s in
-  let byte i = Char.code (String.get s i) in
-  let rec loop i acc =
-    if i >= len then List.rev acc
-    else
-      let b0 = byte i in
-      if b0 < 0x80 then loop (i + 1) (b0 :: acc)
-      else if b0 < 0xC0 then loop (i + 1) (0xFFFD :: acc)
-      else if b0 < 0xE0 && i + 1 < len then
-        loop (i + 2) (((b0 land 0x1F) lsl 6 lor (byte (i + 1) land 0x3F)) :: acc)
-      else if b0 < 0xF0 && i + 2 < len then
-        loop (i + 3)
-          (((b0 land 0x0F) lsl 12 lor ((byte (i + 1) land 0x3F) lsl 6)
-            lor (byte (i + 2) land 0x3F))
-          :: acc)
-      else if i + 3 < len then
-        loop (i + 4)
-          (((b0 land 0x07) lsl 18 lor ((byte (i + 1) land 0x3F) lsl 12)
-            lor ((byte (i + 2) land 0x3F) lsl 6)
-            lor (byte (i + 3) land 0x3F))
-          :: acc)
-      else acc |> List.rev
-  in
-  loop 0 []
+let decode_utf8 = Unicode_text.decode_utf8
 
 let encode_utf8 (cps : int list) : string =
   let buf = Buffer.create 64 in
@@ -402,26 +377,7 @@ let encode_utf8 (cps : int list) : string =
     cps;
   Buffer.contents buf
 
-(* String.prototype.toLowerCase — per-codepoint full simple case mapping. *)
-let lowercase (s : string) : string =
-  let scalars = Array.of_list (decode_utf8 s) in
-  let cased_after = Array.make (Array.length scalars) false in
-  let following = ref false in
-  for index = Array.length scalars - 1 downto 0 do
-    cased_after.(index) <- !following;
-    let value = Uchar.unsafe_of_int scalars.(index) in
-    if not (Uucp.Case.is_case_ignorable value) then following := Uucp.Case.is_cased value
-  done;
-  let output = Buffer.create (String.length s) and preceding = ref false in
-  Array.iteri (fun index cp ->
-    let value = Uchar.unsafe_of_int cp in
-    (* JavaScript's default lowercase includes the contextual Final_Sigma rule. *)
-    if cp = 0x03A3 && !preceding && not cased_after.(index) then Buffer.add_utf_8_uchar output (Uchar.of_int 0x03C2)
-    else (match Uucp.Case.Map.to_lower value with
-      | `Self -> Buffer.add_utf_8_uchar output value
-      | `Uchars values -> List.iter (Buffer.add_utf_8_uchar output) values);
-    if not (Uucp.Case.is_case_ignorable value) then preceding := Uucp.Case.is_cased value) scalars;
-  Buffer.contents output
+let lowercase = Unicode_text.lowercase
 
 (* String.prototype.toUpperCase — per-codepoint full simple case mapping. *)
 let uppercase (s : string) : string =

@@ -1504,7 +1504,12 @@ let choose_completion context (state : outliner_state) value =
         | None -> None
         | Some hash -> Ref_text.references editing.title |> List.find_opt (fun reference ->
             reference.Ref_text.kind = Ref_text.Page && reference.end_pos = hash)
-            |> Option.map (fun reference -> reference.Ref_text.name) in
+            |> Option.map (fun reference ->
+              let name = reference.Ref_text.name in
+              if Ref_text.is_uuid name then name else
+              Option.bind (content_block context editing.content_uuid)
+                (fun block -> Graph_read.known_title block.references name)
+              |> Option.value ~default:name) in
       match remove_tag_token editing with
       | Some editing ->
         step

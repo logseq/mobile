@@ -132,11 +132,21 @@ let inline_tag_names = Ref_text.tag_names
 let eid_for_node db value =
   match Ds.entid db "block/uuid" (Ds.Uuid value) with
   | Some eid -> Some eid
-  | None -> named_page_eid db (String.lowercase_ascii value)
+  | None -> named_page_eid db (Node_title.name value)
+
+let eid_for_tag db name =
+  match Ds.entid db "block/uuid" (Ds.Uuid name) with
+  | Some _ as eid -> eid
+  | None -> Option.bind (Graph_read.unique_named_uuid true db name)
+      (fun uuid -> Ds.entid db "block/uuid" (Ds.Uuid uuid))
 
 let refs_for_title db title =
-  List.sort_uniq compare
-    (List.filter_map (eid_for_node db) (page_names title))
+  Ref_text.metadata_references title
+  |> List.filter_map (fun reference ->
+    match reference.Ref_text.kind with
+    | Page -> eid_for_node db reference.name
+    | Tag -> eid_for_tag db reference.name)
+  |> List.sort_uniq compare
 
 let tag_eids_for_title db title =
   match Ds.entid db "db/ident" (Ds.Keyword "logseq.class/Tag") with
@@ -144,7 +154,7 @@ let tag_eids_for_title db title =
     List.sort_uniq compare
       (List.filter_map
          (fun name ->
-           match eid_for_node db name with
+           match eid_for_tag db name with
            | Some eid
              when has_ref db eid "block/tags" tag_class_eid
                   && Graph_read.tag_available_for_completion db eid ->
@@ -363,7 +373,7 @@ let unlink_deleted_page db eid uuid =
          || List.mem (Graph_read.display_type_for_eid db source) [Some "code"; Some "math"] then None
       else
         Option.bind (Graph_read.string_value (Graph_read.value db source "block/title")) (fun title ->
-          let unlinked = Ref_text.unlink uuid label title in
+          let unlinked = Ref_text.unlink ~resolve_tag:(Graph_read.unique_named_uuid true db) uuid label title in
           if title = unlinked then None else
             let source = Ds.Entity_id source in
             Some [Ds.Add (source, "block/title", Ds.String unlinked);
@@ -949,12 +959,8 @@ let rec compile_with_literals literal_blocks updated_at db (intent : Ops.pending
       let rec create db parent reversed = function
         | [] -> Ok (List.rev reversed)
         | title :: rest ->
-          let existing = Ds.Db.datoms db Ds.Avet ~a:"block/name" ~v:(Ds.String (Node_title.name title)) ()
-            |> Seq.filter (fun (d : Ds.datom) -> not (Graph_read.page_is_hidden db d.e)
-              && Graph_read.namespace_parent db d.e = parent)
-            |> List.of_seq in
-          match existing with
-          | [d] -> create db (Some d.Ds.e) reversed rest
+          match Graph_read.namespace_matches db parent (Node_title.name title) with
+          | [eid] -> create db (Some eid) reversed rest
           | _ :: _ -> Error "Multiple pages share this path"
           | [] ->
             let uuid = if rest = [] then value.uuid else match Ds.squuid () with Ds.Uuid uuid -> uuid | _ -> assert false in
@@ -991,7 +997,7 @@ let rec compile_with_literals literal_blocks updated_at db (intent : Ops.pending
                   (Ds.Keyword ("user.class/tag-" ^ value.uuid)) )
             ; ( "block/name"
               , Ds.One_value
-                  (Ds.String (String.lowercase_ascii value.title)) )
+                  (Ds.String (Node_title.name value.title)) )
             ; ("block/title", Ds.One_value (Ds.String value.title))
             ; ( "block/tags"
               , Ds.Many_values

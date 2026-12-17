@@ -93,10 +93,13 @@ let hashtag_boundaries source first last =
   && (first = 0 || source.[first - 1] = '(' || whitespace_at source (previous (first - 1)))
   && after last
 
-let parse_references ?(include_alias = false) make title =
+let parse_references ?(include_alias = false) ?(adjacent_tags = false) make title =
+  let page_end = ref (-1) in
   let add ?alias kind name start_pos end_pos acc =
     let name = String.trim (unbracket name) in
-    if name = "" then acc else make { kind; name; start_pos; end_pos } alias :: acc
+    if name = "" then acc else (
+      if kind = Page then page_end := end_pos;
+      make { kind; name; start_pos; end_pos } alias :: acc)
   in
   let rec inlines source offset allow_tags acc =
     match Angstrom.parse_string ~consume:Angstrom.Consume.All
@@ -115,6 +118,7 @@ let parse_references ?(include_alias = false) make title =
             if String_kit.starts_with ~prefix:"[[" name
                && not (String_kit.ends_with ~suffix:"]]" name) then acc
             else if not (is_uuid (unbracket name))
+                    && not (adjacent_tags && start_pos = !page_end)
                     && not (hashtag_boundaries title start_pos end_pos) then acc
             else add Tag name start_pos end_pos acc
           | Inline.Nested_link link ->
@@ -166,9 +170,22 @@ let references title = parse_references (fun reference _ -> reference) title
 
 let page_names title = List.map (fun reference -> reference.name) (references title)
 
+(* Desktop extracts tag metadata after a wiki link even though the
+   hashtag itself has no whitespace boundary and stays literal in the title. *)
+let metadata_references title = parse_references ~adjacent_tags:true (fun reference _ -> reference) title
+
 let tag_names title =
-  List.filter_map (fun reference ->
-    if reference.kind = Tag then Some reference.name else None) (references title)
+  metadata_references title
+  |> List.filter_map (fun reference ->
+    if reference.kind = Tag then Some reference.name else None)
+
+let adjacent_tag_names title =
+  if not (String.contains title '#' && String_kit.includes ~sub:"]]#" title) then []
+  else metadata_references title
+    |> List.filter_map (fun reference ->
+      if reference.kind = Tag && reference.start_pos > 0 && title.[reference.start_pos - 1] = ']'
+         && not (is_uuid reference.name)
+      then Some reference.name else None)
 
 (* Completion uses the whole source, including syntax to the right of the caret.
    mldoc positions are byte offsets; callers convert native UTF-16 carets first.
@@ -222,7 +239,7 @@ let completion_prefix title caret =
     (Mldoc.Parser.parse config title);
   if !blocked then "" else String.sub title !floor (caret - !floor)
 
-let rewrite ?(include_alias = false) resolve title =
+let rewrite ?(include_alias = false) ?(adjacent_tags = false) resolve title =
   let result = Buffer.create (String.length title) in
   let offset = ref 0 in
   List.iter (fun (reference, alias) ->
@@ -232,16 +249,18 @@ let rewrite ?(include_alias = false) resolve title =
       Buffer.add_substring result title !offset (reference.start_pos - !offset);
       Buffer.add_string result replacement;
       offset := reference.end_pos)
-    (parse_references ~include_alias (fun reference alias -> reference, alias) title);
+    (parse_references ~include_alias ~adjacent_tags (fun reference alias -> reference, alias) title);
   Buffer.add_substring result title !offset (String.length title - !offset);
   Buffer.contents result
 
-let unlink uuid label title =
-  rewrite ~include_alias:true (fun reference alias ->
-    if reference.name <> uuid then None
-    else match reference.kind with
-      | Page -> Some (Option.value ~default:label alias)
-      | Tag -> Some ("\\#" ^ label)) title
+let unlink ~resolve_tag uuid label title =
+  rewrite ~include_alias:true ~adjacent_tags:true (fun reference alias ->
+    match reference.kind with
+    | Page when reference.name = uuid -> Some (Option.value ~default:label alias)
+    | Tag when reference.name = uuid -> Some ("\\#" ^ label)
+    | Tag when not (is_uuid reference.name) && resolve_tag reference.name = Some uuid ->
+      Some ("\\#" ^ reference.name)
+    | _ -> None) title
 
 let to_text tag_title ref_title title =
   rewrite (fun reference _ ->

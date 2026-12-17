@@ -827,54 +827,97 @@ let node_is_property db uuid =
   | Some eid -> entity_is_instance_of db eid "logseq.class/Property"
   | None -> false
 
-let unique_named_uuid require_tag db name =
-  let key = String.lowercase_ascii (S.trim name) in
+let named_entities db name =
   let index = if Ds.Schema.schema_attr_is_avet_accessible db.Ds.schema "block/name"
     then Ds.Avet else Ds.Aevt in
-  let named name = Ds.Db.datoms db index ~a:"block/name" ~v:(Ds.String name) () in
+  Ds.Db.datoms db index ~a:"block/name" ~v:(Ds.String name) ()
+  |> Seq.filter_map (fun (d : Ds.datom) -> if page_is_hidden db d.e then None else Some d.e)
+  |> List.of_seq
+
+(* A lone tag remains linkable, but it must not obscure a unique page of
+   the same name. Keep genuinely ambiguous matches ambiguous. *)
+let prefer_page db = function
+  | _ :: _ :: _ as matches ->
+    (match List.filter (fun eid -> not (has_tag db eid "logseq.class/Tag")) matches with
+     | [page] -> [page]
+     | _ -> matches)
+  | matches -> matches
+
+let namespace_entities db parent name =
+  named_entities db name
+  |> List.filter (fun eid -> namespace_parent db eid = parent)
+
+let namespace_matches db parent name =
+  prefer_page db (namespace_entities db parent name)
+
+(* Only prefer a page over a tag among branches containing the whole path.
+   A child that already exists under the tag must keep its identity. *)
+let rec resolve_path db parent = function
+  | [] -> Option.bind parent (uuid_for_eid db)
+  | part :: rest ->
+    let paths = namespace_entities db parent (S.trim part)
+      |> List.filter_map (fun eid ->
+        Option.map (fun uuid -> eid, uuid) (resolve_path db (Some eid) rest)) in
+    match prefer_page db (List.map fst paths) with
+    | [eid] -> List.assoc_opt eid paths
+    | _ -> None
+
+(* Old mobile tags kept uppercase non-ASCII letters in block/name. Only
+   consult the tag index on a miss for a name that can differ this way. *)
+let legacy_named_tags db key =
+  if not (String.exists (fun c -> Char.code c >= 128) key
+          && List.exists (fun cp -> cp >= 128 && Uucp.Case.is_cased (Uchar.of_int cp))
+               (Unicode_text.decode_utf8 key)) then []
+  else match Ds.entid db "db/ident" (Ds.Keyword "logseq.class/Tag") with
+    | None -> []
+    | Some tag ->
+      Ds_value.datoms_by_ref db Ds.Aevt "block/tags" tag
+      |> Seq.filter_map (fun (d : Ds.datom) ->
+        match string_value (value db d.e "block/name") with
+        | Some name when Unicode_text.node_name name = key && not (page_is_hidden db d.e) -> Some d.e
+        | _ -> None)
+      |> List.of_seq
+
+let unique_named_uuid ?(pending_tag = false) require_tag db name =
+  let key = Unicode_text.node_name (S.trim name) in
   if key = "" then None
-  else if not require_tag && String.contains key '/' then (
-    let rec resolve parent = function
-      | [] -> Option.bind parent (uuid_for_eid db)
-      | part :: rest ->
-        let name = S.trim part in
-        let matches = named name
-          |> Seq.filter (fun (d : Ds.datom) -> not (page_is_hidden db d.e)
-            && namespace_parent db d.e = parent)
-          |> List.of_seq in
-        match matches with [d] -> resolve (Some d.Ds.e) rest | _ -> None in
-    resolve None (String.split_on_char '/' key))
+  else if not require_tag && String.contains key '/' then
+    resolve_path db None (String.split_on_char '/' key)
   else (
+    let matches = named_entities db key in
     let matches =
-      List.of_seq (named key)
-      |> List.map (fun (datom : Ds.datom) -> datom.e)
-      |> List.filter (fun eid ->
-        not (page_is_hidden db eid)
-        && (not require_tag || (entity_is_instance_of db eid "logseq.class/Tag"
-             && tag_available_for_completion db eid)))
-    in
-    (* Prefer an unqualified page when a namespace also has this leaf name. *)
-    let matches = if require_tag then matches else
-      match List.filter (fun eid -> namespace_parent db eid = None) matches with
-      | [] -> matches
-      | roots -> roots in
+      if require_tag then
+        let tags = List.filter (fun eid -> entity_is_instance_of db eid "logseq.class/Tag") matches in
+        List.filter (tag_available_for_completion db) (if tags = [] then legacy_named_tags db key else tags)
+      else if matches = [] then legacy_named_tags db key
+      else
+        (* Prefer an unqualified page when a namespace also has this leaf name. *)
+        let roots = List.filter (fun eid -> namespace_parent db eid = None) matches in
+        (if roots = [] then matches else roots) in
     match matches with
     | [ eid ] -> uuid_for_eid db eid
+    (* Like master's get-first-page-by-name, a page/tag collision uses
+       the oldest entity unless the editor already has a bound reference. *)
+    | first :: rest when not require_tag
+        && (pending_tag || List.exists (fun eid -> has_tag db eid "logseq.class/Tag") matches) ->
+      uuid_for_eid db (List.fold_left min first rest)
     | _ -> None)
 
 let known_title summaries name =
-  let key = String.lowercase_ascii (S.trim name) in
+  let key = Unicode_text.node_name (S.trim name) in
   if key = "" then None
   else (
     let matches =
       List.filter
         (fun (summary : Model.entity_summary) ->
-          String.lowercase_ascii summary.title = key)
+          Unicode_text.node_name summary.title = key)
         summaries
     in
     match matches with
     | [ summary ] -> Some summary.Model.uuid
     | _ -> None)
+
+module Tag_names = Map.Make (String)
 
 let normalize_title_text create_tag db uuid title =
   let refs, tags =
@@ -888,19 +931,27 @@ let normalize_title_text create_tag db uuid title =
     | Some uuid as found when Option.exists (fun eid -> not (recycled db eid))
         (Ds.entid db "block/uuid" (Ds.Uuid uuid)) -> found
     | _ -> None in
+  let resolve_tag name =
+    match live (known_title tags name) with
+    | Some uuid -> Some uuid
+    | None ->
+      (match unique_named_uuid true db name with
+       | Some uuid -> Some uuid
+       | None -> create_tag name) in
+  let adjacent = Ref_text.adjacent_tag_names title
+    |> List.fold_left (fun names name ->
+      match resolve_tag name with
+      | None -> names
+      | Some id -> Tag_names.add (Unicode_text.node_name name) id names) Tag_names.empty in
   Ref_text.to_ids
     (fun name ->
-      match live (known_title (refs @ tags) name) with
-      | Some uuid -> Some uuid
-      | None -> unique_named_uuid false db name)
-    (fun name ->
-      match live (known_title tags name) with
+      match live (known_title refs name) with
       | Some uuid -> Some uuid
       | None ->
-        (match unique_named_uuid true db name with
+        (match Tag_names.find_opt (Unicode_text.node_name name) adjacent with
          | Some uuid -> Some uuid
-         | None -> create_tag name))
-    title
+         | None -> unique_named_uuid false db name))
+    resolve_tag title
 
 type created_tags =
   { entries : (string * string) list ref
@@ -910,13 +961,13 @@ let normalize_titles_creating_tags db fresh_uuid uuid titles =
   let created = { entries = ref [] } in
   let create_tag name =
     let name = S.trim name in
-    let key = String.lowercase_ascii name in
+    let key = Unicode_text.node_name name in
     if key = "" then None
     else
       match
         List.find_map
           (fun (uuid, existing) ->
-            if String.lowercase_ascii existing = key then Some uuid else None)
+            if Unicode_text.node_name existing = key then Some uuid else None)
           !(created.entries)
       with
       | Some uuid -> Some uuid

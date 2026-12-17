@@ -25,24 +25,7 @@ let can_delete ?(now = int_of_float (Unix.gettimeofday () *. 1000.)) db id =
   && get db id "logseq.property/hide?" <> Some (D.Bool true)
   && G.int_value (get db id "block/journal-day") <> Some (Cache_model.journal_day_for_ms now)
 
-let nfc text =
-  let normalizer = Uunf.create `NFC in
-  let result = Buffer.create (String.length text) in
-  let rec add value = match Uunf.add normalizer value with
-    | `Uchar value -> Buffer.add_utf_8_uchar result value; add `Await
-    | `Await | `End -> () in
-  let rec loop index =
-    if index < String.length text then (
-      let value = String.get_utf_8_uchar text index in
-      add (`Uchar (Uchar.utf_decode_uchar value));
-      loop (index + Uchar.utf_decode_length value)) in
-  loop 0; add `End; Buffer.contents result
-
-let name title =
-  let title = U.lowercase title in
-  let title = if String.starts_with ~prefix:"/" title then String.sub title 1 (String.length title - 1) else title in
-  let title = if String.ends_with ~suffix:"/" title then String.sub title 0 (String.length title - 1) else title in
-  nfc title
+let name = Unicode_text.node_name
 
 let duplicate db id title =
   let property = is_property db id in
