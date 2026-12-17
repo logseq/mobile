@@ -302,39 +302,35 @@ let command base_t now fresh_uuid context cmd =
           in
           Ok (result [ create; add ] [])
     else Error "tag target block no longer exists"
-  | State.Assign_reference_tag (reference, value, editing) ->
-    let name = reference.name in
+  | State.Assign_reference_tag (name, value) ->
     (match context.State.db with
      | None -> Error "Open a graph before tagging a reference"
      | Some db ->
-       let target, created =
-         let existing = if Ref_text.is_uuid name then
-             Option.map (fun _ -> name) (Datascript.entid db "block/uuid" (Datascript.Uuid name))
-           else match Graph_read.unique_named_uuid false db name with
-             (* A lone tag can normally be linked by name. In [[name]]#name
-                the selected tag and the page receiving it must be distinct. *)
-             | Some uuid when uuid = value -> None
-             | target -> target in
-         match existing with
-         | Some uuid -> uuid, []
-         | None when Ref_text.is_uuid name -> "", []
-         | None -> let uuid = fresh_uuid () in uuid, [Ops.Create_page {uuid; title = name; created_at = now ()}] in
-       if target = "" then Error "The referenced node no longer exists" else
-       let selected = List.find_opt (fun (tag : State.outliner_candidate) -> tag.value = value) context.tags in
-       let tag, created = match selected with
-         | Some tag -> tag.value, created
-         | None -> let uuid = fresh_uuid () in uuid,
-             created @ [Ops.Create_tag {uuid; title = String.trim value; created_at = now ()}] in
-       let assign = operation base_t fresh_uuid (Ops.Atomic (created @ [Ops.Add_tag {uuid = target; tag_uuid = tag}])) in
-       (* Autosave may already have linked the draft to the lone tag. Bind
-          only the reference the user just tagged, leaving other links intact. *)
-       let save = match selected with
-         | Some tag when Node_title.name name = Node_title.name tag.label ->
-           let title = State.replace_range editing.title reference.start_pos reference.end_pos ("[[" ^ target ^ "]]") in
-           [operation base_t fresh_uuid (Ops.Save_title {uuid = editing.content_uuid;
-              expected_title = editing.expected_title; title})]
-         | _ -> [] in
-       Ok (result (assign :: save) []))
+       (* Desktop resolves the selected class before looking up the adjacent
+          reference. A newly created tag is itself a valid page target. *)
+       let tag, label, classes =
+         match List.find_opt (fun (tag : State.outliner_candidate) -> tag.value = value) context.tags with
+         | Some tag -> tag.value, tag.label, []
+         | None ->
+           let title = String.trim value in
+           match Graph_read.unique_named_uuid true db title with
+           | Some uuid -> uuid, title, []
+           | None ->
+             let uuid = fresh_uuid () in
+             uuid, title, [Ops.Create_tag {uuid; title; created_at = now ()}] in
+       let same_name = Node_title.name name = Node_title.name label in
+       let* target, pages =
+         if Ref_text.is_uuid name then
+           if Option.is_some (Datascript.entid db "block/uuid" (Datascript.Uuid name))
+           then Ok (name, []) else Error "The referenced node no longer exists"
+         else match Graph_read.unique_named_uuid ~pending_tag:same_name false db name with
+           | Some uuid -> Ok (uuid, [])
+           | None when same_name -> Ok (tag, [])
+           | None ->
+             let uuid = fresh_uuid () in
+             Ok (uuid, [Ops.Create_page {uuid; title = name; created_at = now ()}]) in
+       let intents = pages @ classes @ [Ops.Add_tag {uuid = target; tag_uuid = tag}] in
+       Ok (result [operation base_t fresh_uuid (Ops.Atomic intents)] []))
   | State.Insert_root_block value ->
     let lower =
       match List.rev (sorted_siblings context (Some value.State.page_uuid)) with

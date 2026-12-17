@@ -848,7 +848,7 @@ let namespace_matches db parent name =
   |> List.filter (fun eid -> namespace_parent db eid = parent)
   |> prefer_page db
 
-let unique_named_uuid require_tag db name =
+let unique_named_uuid ?(pending_tag = false) require_tag db name =
   let key = String.lowercase_ascii (S.trim name) in
   if key = "" then None
   else if not require_tag && String.contains key '/' then (
@@ -867,9 +867,14 @@ let unique_named_uuid require_tag db name =
       else
         (* Prefer an unqualified page when a namespace also has this leaf name. *)
         let roots = List.filter (fun eid -> namespace_parent db eid = None) matches in
-        prefer_page db (if roots = [] then matches else roots) in
+        (if roots = [] then matches else roots) in
     match matches with
     | [ eid ] -> uuid_for_eid db eid
+    (* Like master's get-first-page-by-name, a page/tag collision uses
+       the oldest entity unless the editor already has a bound reference. *)
+    | first :: rest when not require_tag
+        && (pending_tag || List.exists (fun eid -> has_tag db eid "logseq.class/Tag") matches) ->
+      uuid_for_eid db (List.fold_left min first rest)
     | _ -> None)
 
 let known_title summaries name =
@@ -886,6 +891,8 @@ let known_title summaries name =
     | [ summary ] -> Some summary.Model.uuid
     | _ -> None)
 
+module Tag_names = Map.Make (String)
+
 let normalize_title_text create_tag db uuid title =
   let refs, tags =
     match Ds.entid db "block/uuid" (Ds.Uuid uuid) with
@@ -898,19 +905,27 @@ let normalize_title_text create_tag db uuid title =
     | Some uuid as found when Option.exists (fun eid -> not (recycled db eid))
         (Ds.entid db "block/uuid" (Ds.Uuid uuid)) -> found
     | _ -> None in
+  let resolve_tag name =
+    match live (known_title tags name) with
+    | Some uuid -> Some uuid
+    | None ->
+      (match unique_named_uuid true db name with
+       | Some uuid -> Some uuid
+       | None -> create_tag name) in
+  let adjacent = Ref_text.adjacent_tag_names title
+    |> List.fold_left (fun names name ->
+      match resolve_tag name with
+      | None -> names
+      | Some id -> Tag_names.add (String.lowercase_ascii name) id names) Tag_names.empty in
   Ref_text.to_ids
     (fun name ->
-      match live (known_title (refs @ tags) name) with
-      | Some uuid -> Some uuid
-      | None -> unique_named_uuid false db name)
-    (fun name ->
-      match live (known_title tags name) with
+      match live (known_title refs name) with
       | Some uuid -> Some uuid
       | None ->
-        (match unique_named_uuid true db name with
+        (match Tag_names.find_opt (String.lowercase_ascii name) adjacent with
          | Some uuid -> Some uuid
-         | None -> create_tag name))
-    title
+         | None -> unique_named_uuid false db name))
+    resolve_tag title
 
 type created_tags =
   { entries : (string * string) list ref

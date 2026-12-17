@@ -134,9 +134,19 @@ let eid_for_node db value =
   | Some eid -> Some eid
   | None -> named_page_eid db (String.lowercase_ascii value)
 
+let eid_for_tag db name =
+  match Ds.entid db "block/uuid" (Ds.Uuid name) with
+  | Some _ as eid -> eid
+  | None -> Option.bind (Graph_read.unique_named_uuid true db name)
+      (fun uuid -> Ds.entid db "block/uuid" (Ds.Uuid uuid))
+
 let refs_for_title db title =
-  List.sort_uniq compare
-    (List.filter_map (eid_for_node db) (page_names title))
+  Ref_text.metadata_references title
+  |> List.filter_map (fun reference ->
+    match reference.Ref_text.kind with
+    | Page -> eid_for_node db reference.name
+    | Tag -> eid_for_tag db reference.name)
+  |> List.sort_uniq compare
 
 let tag_eids_for_title db title =
   match Ds.entid db "db/ident" (Ds.Keyword "logseq.class/Tag") with
@@ -144,7 +154,7 @@ let tag_eids_for_title db title =
     List.sort_uniq compare
       (List.filter_map
          (fun name ->
-           match eid_for_node db name with
+           match eid_for_tag db name with
            | Some eid
              when has_ref db eid "block/tags" tag_class_eid
                   && Graph_read.tag_available_for_completion db eid ->

@@ -734,7 +734,7 @@ let title_normalization_resolves_unique_names_and_shares_new_tags_across_titles
       ( "Ship [[Roadmap]] as #project and #[[Project]]",
         "Ship [[roadmap-page-uuid]] as #[[project-tag-uuid]] and #[[project-tag-uuid]]" );
       ("todo #PROJECT.", "todo #[[project-tag-uuid]].");
-      ("[[Test]] #test", "[[test-page-uuid]] #[[test-tag-uuid]]");
+      ("[[Test]] #test", "[[test-tag-uuid]] #[[test-tag-uuid]]");
       ("[[Project]]", "[[project-tag-uuid]]");
       ("see [[Dup]] and #nothing", "see [[Dup]] and #nothing");
       ("#roadmap stays", "#roadmap stays");
@@ -775,7 +775,7 @@ let title_normalization_respects_master_hashtag_boundaries () =
       (fun () -> "fresh-tag") "note" [source] in
     check_eq ~msg:("literal title stays unchanged: " ^ source) titles [source];
     check_eq ~msg:("literal hashes do not create tags: " ^ source) created [])
-    ["db-test#1442"; "#13730/#13732"; "#13730/#[[13732)]]";
+    ["`[[test]]#test`"; "~~~md\n[[test]]#test\n~~~"; "db-test#1442"; "#13730/#13732"; "#13730/#[[13732)]]";
      "word#project"; "path/#project"; "普通#标签"; "##project";
      "#project#other"; "#project!"; "#project;"; "#project:next"];
   List.iter (fun source ->

@@ -8,7 +8,9 @@ val is_uuid : string -> bool
 val plain_tag_label : string -> bool
 val hashtag_boundaries : string -> int -> int -> bool
 val page_names : string -> string list
+val metadata_references : string -> reference list
 val tag_names : string -> string list
+val adjacent_tag_names : string -> string list
 val completion_prefix : string -> int -> string
 val to_text :
   (string -> string option) -> (string -> string option) -> string -> string

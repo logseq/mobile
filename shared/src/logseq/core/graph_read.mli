@@ -103,7 +103,7 @@ val tag_available_for_completion : Datascript.db -> int -> bool
 val node_is_tag : Datascript.db -> string -> bool
 val node_is_property : Datascript.db -> string -> bool
 val namespace_matches : Datascript.db -> int option -> string -> int list
-val unique_named_uuid : bool -> Datascript.db -> string -> string option
+val unique_named_uuid : ?pending_tag:bool -> bool -> Datascript.db -> string -> string option
 val known_title : Cache_model.entity_summary list -> string -> string option
 val normalize_title_text :
   (string -> string option) -> Datascript.db -> string -> string -> string

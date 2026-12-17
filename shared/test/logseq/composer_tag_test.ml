@@ -274,58 +274,74 @@ let adjacent_reference_tags_target_the_page () =
 
 let same_name_reference_and_tag () =
   let module E = Editor_command_test in
-  List.iter (fun (existing, autosave) ->
+  let module O = Pending_ops in
+  let page = "80000000-0000-4000-8000-000000000081" in
+  let tag = "80000000-0000-4000-8000-000000000082" in
+  let second_page = "80000000-0000-4000-8000-000000000083" in
+  let create uuid =
+    let node : O.pending_create = {uuid; title = "test"; created_at = 1792719000000} in
+    if uuid = tag then O.Create_tag node else O.Create_page node in
+  List.iter (fun (order, bound, autosave, expected) ->
     R.with_runtime ~normalize_titles:true (fun session runtime conn ->
-      let lookup tag = Graph_read.unique_named_uuid tag (Graph_runtime.db runtime) "test" in
-      let choice = if existing then (
-        succeed (send session (tags [] ["test"]));
-        Option.get (lookup true))
-        else "test" in
-      ignore (E.event session "tapBlock" ["uuid", `String R.gamma]);
-      let title = "[[test]]#test" in
-      ignore (E.type_at session title (String_kit.utf16_length title));
+      List.iter (fun uuid -> check_ok (Graph_runtime.stage runtime
+        {operation_id = Graph_runtime.fresh_uuid (); base_t = 42; state = O.Queued; intent = create uuid})) order;
+      let edit title =
+        ignore (E.event session "tapBlock" ["uuid", `String R.gamma]);
+        ignore (E.type_at session title (String_kit.utf16_length title)) in
+      let finish () = ignore (E.event session "cancelEditing" []) in
+      if bound then (edit ("[[" ^ page ^ "]]"); finish ());
+      edit "[[test]]#test";
       if autosave then E.save session;
-      ignore (E.choose session choice);
-      ignore (E.event session "cancelEditing" []);
-      let page = Option.get (lookup false) and tag = Option.get (lookup true) in
+      ignore (E.choose session (if List.mem tag order then tag else "test"));
+      finish ();
+      let selected = Option.get (Graph_read.unique_named_uuid true (Graph_runtime.db runtime) "test") in
+      let target = if expected = page then page else selected in
       let verify () =
-        check ~msg:"page and tag remain distinct" (page <> tag);
-        check ~msg:"only the referenced page receives the tag"
-          (List.mem "test" (tag_titles runtime page)
-           && not (List.mem "test" (tag_titles runtime R.gamma))
-           && not (List.mem "test" (tag_titles runtime tag)));
-        check_eq ~msg:(Printf.sprintf "link targets tagged page (existing tag %b, autosave %b)" existing autosave)
-          (E.value runtime R.gamma "block/title") (Some (Datascript.String ("[[" ^ page ^ "]]")))
+        let db = Graph_runtime.db runtime in
+        let named = Datascript.Db.datoms db Datascript.Avet ~a:"block/name" ~v:(Datascript.String "test") () in
+        check_eq ~msg:"completion creates only missing entities" (Seq.length named)
+          (List.length order + if List.mem tag order then 0 else 1);
+        check ~msg:"the chosen tag belongs to the reference" (List.mem "test" (tag_titles runtime target));
+        check_eq ~msg:"the containing block has no inline tag after completion" (tag_titles runtime R.gamma) [];
+        check_eq ~msg:"the saved link and the tagged target agree"
+          (E.value runtime R.gamma "block/title") (Some (Datascript.String ("[[" ^ target ^ "]]")))
       in
       verify ();
+      if order = [tag; page] then succeed (send session ~body:"[[test/Child]]" (tags [] []));
       sync_all runtime conn;
-      verify ()))
-    [false, false; false, true; true, false; true, true]
+      verify ();
+      if order = [tag; page] then (
+        let db = Graph_runtime.db runtime in
+        let child = Option.get (Graph_read.unique_named_uuid false db "test/Child") in
+        let eid = Option.get (Datascript.entid db "block/uuid" (Datascript.Uuid child)) in
+        check_eq (Option.bind (Graph_read.namespace_parent db eid) (Graph_read.uuid_for_eid db)) (Some page))))
+    [[], false, false, tag; [], false, true, tag; [tag], false, false, tag;
+     [page], false, false, page; [page; second_page], false, false, page; [page; tag], false, false, page;
+     [tag; page], false, false, tag; [tag; page], true, false, page]
 
-let same_name_page_preserves_tag_links_and_supports_children () =
+let raw_adjacent_tag_retains_text_and_metadata () =
   R.with_runtime ~normalize_titles:true (fun session runtime conn ->
     let module E = Editor_command_test in
-    let edit uuid title =
-      ignore (E.event session "tapBlock" ["uuid", `String uuid]);
-      ignore (E.type_at session title (String_kit.utf16_length title)) in
-    let finish () = ignore (E.event session "cancelEditing" []) in
-    edit Q.beta ("[[" ^ Q.project ^ "]]");
-    finish ();
-    edit R.gamma "📄 [[Project]]#Project";
-    ignore (E.choose session Q.project);
-    finish ();
-    edit Q.beta "[[Project]] revised";
-    finish ();
-    succeed (send session ~body:"[[Project/Child]]" (tags [] []));
+    let title = "[[test]]#test" in
+    ignore (E.event session "tapBlock" ["uuid", `String R.gamma]);
+    ignore (E.type_at session title (String_kit.utf16_length title));
+    ignore (E.event session "cancelEditing" []);
+    succeed (send session ~body:title (tags [] []));
+    let other = "80000000-0000-4000-8000-000000000084" in
+    succeed (send session ~uuid:other ~body:"📄 [[Workspace]]#test" (tags [] []));
     sync_all runtime conn;
     let db = Graph_runtime.db runtime in
-    let page = Option.get (Graph_read.unique_named_uuid false db "Project") in
-    let child = Option.get (Graph_read.unique_named_uuid false db "Project/Child") in
-    let eid = Option.get (Datascript.entid db "block/uuid" (Datascript.Uuid child)) in
-    check_eq (Option.bind (Graph_read.namespace_parent db eid) (Graph_read.uuid_for_eid db)) (Some page);
-    check_eq (E.value runtime R.gamma "block/title") (Some (Datascript.String ("📄 [[" ^ page ^ "]]")));
-    check_eq ~msg:"editing a prior link to the tag preserves its target"
-      (E.value runtime Q.beta "block/title") (Some (Datascript.String ("[[" ^ Q.project ^ "]] revised"))))
+    let tag = Option.get (Graph_read.unique_named_uuid true db "test") in
+    let eid = Option.get (Datascript.entid db "block/uuid" (Datascript.Uuid other)) in
+    let block = Option.get (Graph_read.block (fun x -> Ok x) db eid) in
+    check_eq (tag_titles runtime other) ["test"];
+    check_eq ~msg:"both the adjacent page and the tag have backlinks"
+      (List.map (fun (r : Cache_model.entity_summary) -> r.title) block.references |> List.sort String.compare)
+      ["Workspace"; "test"];
+    List.iter (fun uuid ->
+      check_eq (tag_titles runtime uuid) ["test"];
+      check_eq (E.value runtime uuid "block/title") (Some (Datascript.String ("[[" ^ tag ^ "]]#test"))))
+      [R.gamma; captured])
 
 let rename_page_rejects_hashes_without_writes () = R.with_runtime (fun session runtime _ ->
   let rename = member "rename" (member "nodeProperties" (Node_property_test.result (Node_property_test.read session Q.page))) in
@@ -549,8 +565,8 @@ let editing_a_note_does_not_recreate_its_deleted_tag () = with_title_normalizati
   check_eq (lookup "Weekly Review") None)
 
 let cases = [
-  case "same-name page preserves tag links and supports children" same_name_page_preserves_tag_links_and_supports_children;
-  case "same-name page and adjacent tag keep distinct identities through sync" same_name_reference_and_tag;
+  case "saving an unconfirmed adjacent tag preserves its text and metadata" raw_adjacent_tag_retains_text_and_metadata;
+  case "same-name adjacent tags follow the desktop reference through sync" same_name_reference_and_tag;
   case "unrelated edits preserve existing links to hidden live pages" editing_a_note_preserves_its_hidden_page_link;
   case "editing a note keeps a deleted inline tag as literal text" editing_a_note_does_not_recreate_its_deleted_tag;
   case "creating children reuses desktop namespace roots under Library" desktop_namespace_roots_are_reused;

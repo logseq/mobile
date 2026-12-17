@@ -167,7 +167,7 @@ type outliner_command =
   | Set_task_priority_value of outliner_priority
   | Create_linked_page of string
   | Assign_tag of outliner_tag
-  | Assign_reference_tag of Ref_text.reference * string * editor_draft
+  | Assign_reference_tag of string * string
   | Pick_attachment of string
   | Take_photo of string
   | Record_audio of string
@@ -1503,13 +1503,19 @@ let choose_completion context (state : outliner_state) value =
       let target = match String.rindex_opt (String.sub editing.title 0 caret) '#' with
         | None -> None
         | Some hash -> Ref_text.references editing.title |> List.find_opt (fun reference ->
-            reference.Ref_text.kind = Ref_text.Page && reference.end_pos = hash) in
+            reference.Ref_text.kind = Ref_text.Page && reference.end_pos = hash)
+            |> Option.map (fun reference ->
+              let name = reference.Ref_text.name in
+              if Ref_text.is_uuid name then name else
+              Option.bind (content_block context editing.content_uuid)
+                (fun block -> Graph_read.known_title block.references name)
+              |> Option.value ~default:name) in
       match remove_tag_token editing with
       | Some editing ->
         step
           { state with editing = Some editing; autocomplete = None }
           [
-            (match target with Some reference -> Assign_reference_tag (reference, value, editing)
+            (match target with Some name -> Assign_reference_tag (name, value)
              | None -> Assign_tag {tag_target_uuid = editing.uuid; value});
             Haptic Selection;
           ]
