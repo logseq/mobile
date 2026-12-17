@@ -1,0 +1,60 @@
+name: Google Play open testing status
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_code:
+        description: "Android version code (blank for the highest active code)"
+        type: string
+        default: ""
+
+permissions: {}
+
+jobs:
+  status:
+    if: github.repository == 'logseq/mobile' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Install Google Auth from Ubuntu
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-google-auth python3-requests
+
+      # No checkout. Only this step has the Play key. Never log the API response.
+      - name: Read beta release state
+        env:
+          PLAY_KEY: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          /usr/bin/python3 -I - <<'PY'
+          import json, os, re, sys
+          from google.auth.transport.requests import AuthorizedSession
+          from google.oauth2 import service_account
+
+          requested = os.environ["VERSION_CODE"]
+          if requested and not re.fullmatch(r"[1-9][0-9]{0,9}", requested):
+              sys.exit("Invalid Android version code")
+          try:
+              credentials = service_account.Credentials.from_service_account_info(
+                  json.loads(os.environ.pop("PLAY_KEY")),
+                  scopes=["https://www.googleapis.com/auth/androidpublisher"])
+              url = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications/com.logseq.logseq/tracks/beta/releases"
+              response = AuthorizedSession(credentials).get(url, timeout=30, allow_redirects=False)
+              if response.status_code != 200:
+                  sys.exit(f"Google Play HTTP {response.status_code}")
+              releases = response.json().get("releases", [])
+          except Exception as error:
+              sys.exit(f"Google Play request failed ({type(error).__name__})")
+
+          codes = [(int(a["versionCode"]), r["releaseLifecycleState"])
+                   for r in releases for a in r.get("activeArtifacts", [])]
+          code = int(requested) if requested else max((c for c, _ in codes), default=None)
+          states = {state for c, state in codes if c == code}
+          if len(states) != 1:
+              sys.exit("No unique active beta release found for this version code")
+          state = states.pop()
+          if not re.fullmatch(r"RELEASE_LIFECYCLE_STATE_[A-Z_]+", state):
+              sys.exit("Unexpected release state")
+          print(f"PLAY_BETA {code} {state.removeprefix('RELEASE_LIFECYCLE_STATE_')}")
+          PY

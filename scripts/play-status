@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Query Google Play through Actions without storing a Play credential locally.
+set -euo pipefail
+
+if (( $# > 1 )) || [[ $# == 1 && ! $1 =~ ^[1-9][0-9]{0,9}$ ]]; then
+  echo 'Usage: scripts/play-status [version-code]' >&2
+  exit 2
+fi
+
+repo=logseq/mobile
+run=$(gh api --hostname github.com "repos/$repo/actions/workflows/play-status.yml/dispatches" \
+  -H 'X-GitHub-Api-Version: 2026-03-10' -f ref=main -f "inputs[version_code]=${1:-}" \
+  --jq '.workflow_run_id')
+if [[ ! $run =~ ^[0-9]+$ ]]; then
+  echo 'GitHub did not return a workflow run ID.' >&2
+  exit 1
+fi
+echo "https://github.com/$repo/actions/runs/$run" >&2
+gh run watch "$run" -R "github.com/$repo" --exit-status --interval 5 >/dev/null
+gh run view "$run" -R "github.com/$repo" --log |
+  awk -v code="${1:-}" '
+    NF >= 3 && $(NF-2) == "PLAY_BETA" && $(NF-1) ~ /^[0-9]+$/ && $NF ~ /^[A-Z_]+$/ &&
+      (code == "" || code == $(NF-1)) { result = "Google Play beta " $(NF-1) " " $NF; count++ }
+    END { if (count != 1) exit 1; print result }
+  '
