@@ -8,5 +8,5 @@ wait prop:accessibility-identifier=outliner.block.journal-block-1
 ext ext:outliner-block-row outliner-block-row edit '{"uuid":"journal-block-1"}'
 wait prop:accessibility-identifier=toolbar.outliner.editor
 ext ext:outliner-editor outliner-editor text-change '{"title":"saved draft","caret-utf16-offset":11}'
-expect-prop ext:outliner-editor title "saved draft"
-expect text:'uuid":"journal-block-1'&text:'"title":"saved draft"'
+# The editor already shows its reported text, so the core sends no title echo.
+wait text:'uuid":"journal-block-1'&text:'"title":"saved draft"'

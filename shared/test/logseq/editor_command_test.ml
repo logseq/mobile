@@ -2061,7 +2061,58 @@ let splitting_query_result_focuses_new_outline_row () =
       check ~msg:"the new outline row receives the editor" (row <> -1 && editor row <> -1);
       check_eq (App.model app).outliner_edit_scope None))) [App_test.ios_backend; App_test.kotlin_backend]
 
+(* deltos#5: echoing the reported text made Android redraw once more per key. *)
+let reported_editor_text_is_not_echoed () =
+  let batches = ref [] in
+  let recording () =
+    let backend = App_test.kotlin_backend () in
+    { backend with Lui_protocol.apply_batch = (fun batch ->
+        batches := batch :: !batches; backend.apply_batch batch) } in
+  R.with_runtime (fun session _ _ ->
+    Q.with_ui recording (Rpc_session.snapshot_visible session) (fun app ->
+      let runtime = Lui_app.runtime app in
+      let active =
+        let response = Rpc_test.dispatch_json session "outlinerEvent"
+          (J.to_string (`Assoc ["type", `String "tapBlock"; "uuid", `String Q.alpha])) in
+        let projection = match Response_snapshot.decode_response (J.to_string response) with
+          | Ok projection -> projection | Error message -> fail message in
+        App_test.send app (Model.ApplyCoreSnapshot projection);
+        App_test.flush app;
+        member "result" response in
+      let title = text (member "title" (draft active)) in
+      let editor = App_test.descendant_with_extension runtime app (Lui_app.root_node app) "outliner-editor" in
+      check ~msg:"editing mounts the editor" (editor <> -1);
+      let editor_props () =
+        List.concat_map (fun (batch : Lui_protocol.patch_batch) -> batch.ops) !batches
+        |> List.filter_map (function
+          | Lui_protocol.SetExtensionProp (node, property, value) when node = editor -> Some (property, value)
+          | _ -> None) in
+      let report kind typed =
+        batches := [];
+        App_test.dispatch app (Lui_protocol.ExtensionEvent (editor, "outliner-editor", kind,
+          Lui_protocol.String_map.of_list [
+            "title", Lui_protocol.StringValue typed;
+            "caret-utf16-offset", Lui_protocol.IntValue (Outliner_state.utf16_length typed)]));
+        App_test.flush app;
+        editor_props () in
+      List.iter (fun (kind, typed) ->
+        let props = report kind typed in
+        check_eq ~msg:"the model holds the reported draft"
+          (Option.map (fun (editing : Model.outliner_editing) -> editing.editing_title)
+             (App.model app).outliner_editing) (Some typed);
+        check ~msg:(kind ^ " sends no title or caret echo")
+          (not (List.mem_assoc "title" props || List.mem_assoc "caret-utf16-offset" props)))
+        ["text-change", title ^ "x"; "text-change", title ^ "xy"; "composing-text-change", title ^ "xyz"];
+      (* A core value that differs from the reported text, including a return
+         to an earlier title, still reaches the editor. *)
+      batches := [];
+      App_test.send app (Model.ChangeOutlinerText (Q.alpha, title, Outliner_state.utf16_length title));
+      App_test.flush app;
+      check_eq ~msg:"a core revert is sent" (List.assoc_opt "title" (editor_props ()))
+        (Some (Lui_protocol.StringValue title))))
+
 let cases = [
+  case "reported editor text is not echoed back" reported_editor_text_is_not_echoed;
   case "numbered splits normalize and attach new hashtags" numbered_split_normalizes_new_hashtags;
   case "Return on an empty numbered child with a following sibling clears its marker" empty_numbered_child_with_a_following_sibling_exits_in_place;
   case "numbered list shortcut renumbers live patches and survives replay" numbered_list_shortcut_and_live_renumbering;

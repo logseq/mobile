@@ -222,6 +222,28 @@ let code_language row =
       | `List (`Assoc fields :: _) -> (match List.assoc_opt "style" fields with Some (`String language) -> language | _ -> "")
       | _ -> "" with _ -> ""
 
+(* The editor already shows what it reports. Record the reported title and
+   caret as the host's current props, so the model's identical update sends no
+   patch and the host does not redraw. A different core value still differs
+   from the recorded one and is sent. LUI does this for standard text fields
+   (note_reported_echo) but has no public API for extension props yet. *)
+let acknowledge_reported_editor_values (context : Lui_ui.ui_context) node values =
+  let application = context.ui_application in
+  let node = Lui_runtime.canonical_node application node in
+  let current =
+    Option.value ~default:String_map.empty
+      (Hashtbl.find_opt application.Lui_runtime.runtime_extension_properties node)
+  in
+  let reported =
+    List.fold_left (fun props key ->
+        match String_map.find_opt key values with
+        | Some value -> String_map.add key value props
+        | None -> props)
+      current ["title"; "caret-utf16-offset"]
+  in
+  if not (String_map.equal ( = ) reported current) then
+    Lui_runtime.journal_extension_properties application node reported
+
 let outliner_editor_view model_source block_id_source title_source caret_source send : t
     =
  custom @@ fun context parent ->
@@ -264,6 +286,10 @@ let outliner_editor_view model_source block_id_source title_source caret_source 
    Lui_ui.extension_property_signal context node "caret-utf16-offset"
      (own (Signal.cutoff (=) (own (Signal.map View_base.int_wire_value caret_source))));
    Lui_ui.on_event context node (fun input_event ->
+       (match input_event with
+        | ExtensionEvent (_, _, ("text-change" | "composing-text-change"), values) ->
+          acknowledge_reported_editor_values context node values
+        | _ -> ());
        ignore
          (View_base.handle_outliner_editor_event input_event
             block_id_source model_source send));

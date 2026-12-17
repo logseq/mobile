@@ -311,6 +311,28 @@ class AndroidEditorKeyboardTest {
         } finally { ui.mainClock.autoAdvance = true }
     }
 
+    // deltos#5: the core no longer echoes reported text, and publishing a keystroke
+    // after the debounce must not redraw the editor on its own.
+    @Test fun publishingTypedTextDoesNotRedrawTheEditor() {
+        val editor = render("Draft")
+        editor.performTextInputSelection(TextRange(5))
+        var draws = 0
+        val listener = android.view.ViewTreeObserver.OnDrawListener { draws++ }
+        ui.activityRule.scenario.onActivity { it.window.decorView.viewTreeObserver.addOnDrawListener(listener) }
+        try {
+            editor.performTextInput("x")
+            ui.waitForIdle()
+            val afterKey = draws
+            ui.mainClock.advanceTimeBy(500)
+            ui.waitUntil(2_000) { events.filterIsInstance<LuiEvent.Extension>().any { it.name == "text-change" && it.values["title"] == "Draftx" } }
+            ui.waitForIdle()
+            editor.assertTextEquals("Draftx")
+            assertEquals("publishing the keystroke must not draw again", afterKey, draws)
+        } finally {
+            ui.activityRule.scenario.onActivity { it.window.decorView.viewTreeObserver.removeOnDrawListener(listener) }
+        }
+    }
+
     @Test fun tappingAnotherBlockAppliesItsTextAndCaretInOneFrame() {
         render("Source block")
         ui.mainClock.autoAdvance = false
