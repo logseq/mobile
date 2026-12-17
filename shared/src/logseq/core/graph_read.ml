@@ -843,27 +843,53 @@ let prefer_page db = function
      | _ -> matches)
   | matches -> matches
 
-let namespace_matches db parent name =
+let namespace_entities db parent name =
   named_entities db name
   |> List.filter (fun eid -> namespace_parent db eid = parent)
-  |> prefer_page db
+
+let namespace_matches db parent name =
+  prefer_page db (namespace_entities db parent name)
+
+(* Only prefer a page over a tag among branches containing the whole path.
+   A child that already exists under the tag must keep its identity. *)
+let rec resolve_path db parent = function
+  | [] -> Option.bind parent (uuid_for_eid db)
+  | part :: rest ->
+    let paths = namespace_entities db parent (S.trim part)
+      |> List.filter_map (fun eid ->
+        Option.map (fun uuid -> eid, uuid) (resolve_path db (Some eid) rest)) in
+    match prefer_page db (List.map fst paths) with
+    | [eid] -> List.assoc_opt eid paths
+    | _ -> None
+
+(* Old mobile tags kept uppercase non-ASCII letters in block/name. Only
+   consult the tag index on a miss for a name that can differ this way. *)
+let legacy_named_tags db key =
+  if not (String.exists (fun c -> Char.code c >= 128) key
+          && List.exists (fun cp -> cp >= 128 && Uucp.Case.is_cased (Uchar.of_int cp))
+               (Unicode_text.decode_utf8 key)) then []
+  else match Ds.entid db "db/ident" (Ds.Keyword "logseq.class/Tag") with
+    | None -> []
+    | Some tag ->
+      Ds_value.datoms_by_ref db Ds.Aevt "block/tags" tag
+      |> Seq.filter_map (fun (d : Ds.datom) ->
+        match string_value (value db d.e "block/name") with
+        | Some name when Unicode_text.node_name name = key && not (page_is_hidden db d.e) -> Some d.e
+        | _ -> None)
+      |> List.of_seq
 
 let unique_named_uuid ?(pending_tag = false) require_tag db name =
-  let key = String.lowercase_ascii (S.trim name) in
+  let key = Unicode_text.node_name (S.trim name) in
   if key = "" then None
-  else if not require_tag && String.contains key '/' then (
-    let rec resolve parent = function
-      | [] -> Option.bind parent (uuid_for_eid db)
-      | part :: rest ->
-        match namespace_matches db parent (S.trim part) with
-        | [eid] -> resolve (Some eid) rest
-        | _ -> None in
-    resolve None (String.split_on_char '/' key))
+  else if not require_tag && String.contains key '/' then
+    resolve_path db None (String.split_on_char '/' key)
   else (
     let matches = named_entities db key in
     let matches =
-      if require_tag then List.filter (fun eid ->
-        entity_is_instance_of db eid "logseq.class/Tag" && tag_available_for_completion db eid) matches
+      if require_tag then
+        let tags = List.filter (fun eid -> entity_is_instance_of db eid "logseq.class/Tag") matches in
+        List.filter (tag_available_for_completion db) (if tags = [] then legacy_named_tags db key else tags)
+      else if matches = [] then legacy_named_tags db key
       else
         (* Prefer an unqualified page when a namespace also has this leaf name. *)
         let roots = List.filter (fun eid -> namespace_parent db eid = None) matches in
@@ -878,13 +904,13 @@ let unique_named_uuid ?(pending_tag = false) require_tag db name =
     | _ -> None)
 
 let known_title summaries name =
-  let key = String.lowercase_ascii (S.trim name) in
+  let key = Unicode_text.node_name (S.trim name) in
   if key = "" then None
   else (
     let matches =
       List.filter
         (fun (summary : Model.entity_summary) ->
-          String.lowercase_ascii summary.title = key)
+          Unicode_text.node_name summary.title = key)
         summaries
     in
     match matches with
@@ -916,13 +942,13 @@ let normalize_title_text create_tag db uuid title =
     |> List.fold_left (fun names name ->
       match resolve_tag name with
       | None -> names
-      | Some id -> Tag_names.add (String.lowercase_ascii name) id names) Tag_names.empty in
+      | Some id -> Tag_names.add (Unicode_text.node_name name) id names) Tag_names.empty in
   Ref_text.to_ids
     (fun name ->
       match live (known_title refs name) with
       | Some uuid -> Some uuid
       | None ->
-        (match Tag_names.find_opt (String.lowercase_ascii name) adjacent with
+        (match Tag_names.find_opt (Unicode_text.node_name name) adjacent with
          | Some uuid -> Some uuid
          | None -> unique_named_uuid false db name))
     resolve_tag title
@@ -935,13 +961,13 @@ let normalize_titles_creating_tags db fresh_uuid uuid titles =
   let created = { entries = ref [] } in
   let create_tag name =
     let name = S.trim name in
-    let key = String.lowercase_ascii name in
+    let key = Unicode_text.node_name name in
     if key = "" then None
     else
       match
         List.find_map
           (fun (uuid, existing) ->
-            if String.lowercase_ascii existing = key then Some uuid else None)
+            if Unicode_text.node_name existing = key then Some uuid else None)
           !(created.entries)
       with
       | Some uuid -> Some uuid

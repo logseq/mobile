@@ -17,4 +17,4 @@ val to_text :
 val to_ids :
   (string -> string option) -> (string -> string option) -> string -> string
 val remap_page_ids : (string -> string option) -> string -> string
-val unlink : string -> string -> string -> string
+val unlink : resolve_tag:(string -> string option) -> string -> string -> string -> string

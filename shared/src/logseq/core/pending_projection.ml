@@ -132,7 +132,7 @@ let inline_tag_names = Ref_text.tag_names
 let eid_for_node db value =
   match Ds.entid db "block/uuid" (Ds.Uuid value) with
   | Some eid -> Some eid
-  | None -> named_page_eid db (String.lowercase_ascii value)
+  | None -> named_page_eid db (Node_title.name value)
 
 let eid_for_tag db name =
   match Ds.entid db "block/uuid" (Ds.Uuid name) with
@@ -373,7 +373,7 @@ let unlink_deleted_page db eid uuid =
          || List.mem (Graph_read.display_type_for_eid db source) [Some "code"; Some "math"] then None
       else
         Option.bind (Graph_read.string_value (Graph_read.value db source "block/title")) (fun title ->
-          let unlinked = Ref_text.unlink uuid label title in
+          let unlinked = Ref_text.unlink ~resolve_tag:(Graph_read.unique_named_uuid true db) uuid label title in
           if title = unlinked then None else
             let source = Ds.Entity_id source in
             Some [Ds.Add (source, "block/title", Ds.String unlinked);
@@ -997,7 +997,7 @@ let rec compile_with_literals literal_blocks updated_at db (intent : Ops.pending
                   (Ds.Keyword ("user.class/tag-" ^ value.uuid)) )
             ; ( "block/name"
               , Ds.One_value
-                  (Ds.String (String.lowercase_ascii value.title)) )
+                  (Ds.String (Node_title.name value.title)) )
             ; ("block/title", Ds.One_value (Ds.String value.title))
             ; ( "block/tags"
               , Ds.Many_values

@@ -564,7 +564,70 @@ let editing_a_note_does_not_recreate_its_deleted_tag () = with_title_normalizati
   check_eq (lookup "Weekly") None;
   check_eq (lookup "Weekly Review") None)
 
+let completion_preserves_tag_references () =
+  let module E = Editor_command_test in
+  List.iter (fun (name, input, autosave) ->
+    R.with_runtime ~normalize_titles:true (fun session runtime conn ->
+      succeed (send session (tags [] [name]));
+      let tag = Option.get (Graph_read.unique_named_uuid true (Graph_runtime.db runtime) name) in
+      if name = "École" then (
+        (* Older mobile builds stored tag names with ASCII-only lowercasing. *)
+        sync_all runtime conn;
+        ignore (Datascript.transact_conn conn [
+          Datascript.Add (Datascript.Lookup_ref ("block/uuid", Datascript.Uuid tag),
+            "block/name", Datascript.String "École")]);
+        Graph_runtime.rebase runtime ((Graph_runtime.state runtime).server_t + 1) [] [tag]);
+      let title = input ^ "#" ^ name in
+      ignore (E.event session "tapBlock" ["uuid", `String R.gamma]);
+      ignore (E.type_at session title (String_kit.utf16_length title));
+      if autosave then E.save session;
+      ignore (E.choose session tag);
+      ignore (E.event session "cancelEditing" []);
+      sync_all runtime conn;
+      let link = "[[" ^ tag ^ "]]" in
+      let expected = if autosave then link ^ " and " ^ link else link in
+      check_eq ~msg:("saved reference targets for " ^ title)
+        (E.value runtime R.gamma "block/title") (Some (Datascript.String expected));
+      check ~msg:"the linked tag received the selection" (List.mem name (tag_titles runtime tag))))
+    ["test", "[[test]] and [[test]]", true; "école", "[[École]]", false;
+     "École", "[[école]]", false; "école", "[[École]]", false]
+
+let existing_child_under_a_tag_remains_linkable () =
+  R.with_runtime ~normalize_titles:true (fun session runtime conn ->
+    succeed (send session ~body:"[[Project/Notes]]" (tags [] []));
+    sync_all runtime conn;
+    let lookup () = Graph_read.unique_named_uuid false (Graph_runtime.db runtime) "Project/Notes" in
+    let child = Option.get (lookup ()) in
+    check_ok (Graph_runtime.stage runtime {
+      operation_id = Graph_runtime.fresh_uuid (); base_t = (Graph_runtime.state runtime).server_t;
+      state = Pending_ops.Queued; intent = Pending_ops.Create_page {
+        uuid = Graph_runtime.fresh_uuid (); title = "Project"; created_at = 1792719000000 }});
+    let uuid = Graph_runtime.fresh_uuid () in
+    succeed (send session ~uuid ~body:"[[Project/Notes]]" (tags [] []));
+    sync_all runtime conn;
+    check_eq ~msg:"a page must not hide an existing child under the same-name tag" (lookup ()) (Some child);
+    check_eq (Editor_command_test.value runtime uuid "block/title")
+      (Some (Datascript.String ("[[" ^ child ^ "]]"))))
+
+let deleted_adjacent_tag_stays_deleted () =
+  with_title_normalization (fun session runtime conn ->
+    let lookup name = Graph_read.unique_named_uuid true (Graph_runtime.db runtime) name in
+    succeed (send session ~body:"[[Workspace]]#test and [[Workspace]]#keep" (tags [] []));
+    sync_all runtime conn;
+    let tag = Option.get (lookup "test") in
+    check_ok (Graph_runtime.delete_page runtime tag "delete-adjacent" 1792719000000);
+    append_to_capture session " reviewed";
+    sync_all runtime conn;
+    check_eq ~msg:"unrelated edits do not recreate deleted adjacent tags" (lookup "test") None;
+    check_eq (tag_titles runtime captured) ["keep"];
+    let workspace = "[[" ^ Q.page ^ "]]" in
+    check_eq (Editor_command_test.value runtime captured "block/title")
+      (Some (Datascript.String (workspace ^ "\\#test and " ^ workspace ^ "#keep reviewed"))))
+
 let cases = [
+  case "an adjacent tag stays deleted after an unrelated edit" deleted_adjacent_tag_stays_deleted;
+  case "tag namespace children survive same-name page creation" existing_child_under_a_tag_remains_linkable;
+  case "completion preserves repeated and Unicode links" completion_preserves_tag_references;
   case "saving an unconfirmed adjacent tag preserves its text and metadata" raw_adjacent_tag_retains_text_and_metadata;
   case "same-name adjacent tags follow the desktop reference through sync" same_name_reference_and_tag;
   case "unrelated edits preserve existing links to hidden live pages" editing_a_note_preserves_its_hidden_page_link;

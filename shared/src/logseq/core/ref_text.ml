@@ -239,7 +239,7 @@ let completion_prefix title caret =
     (Mldoc.Parser.parse config title);
   if !blocked then "" else String.sub title !floor (caret - !floor)
 
-let rewrite ?(include_alias = false) resolve title =
+let rewrite ?(include_alias = false) ?(adjacent_tags = false) resolve title =
   let result = Buffer.create (String.length title) in
   let offset = ref 0 in
   List.iter (fun (reference, alias) ->
@@ -249,16 +249,18 @@ let rewrite ?(include_alias = false) resolve title =
       Buffer.add_substring result title !offset (reference.start_pos - !offset);
       Buffer.add_string result replacement;
       offset := reference.end_pos)
-    (parse_references ~include_alias (fun reference alias -> reference, alias) title);
+    (parse_references ~include_alias ~adjacent_tags (fun reference alias -> reference, alias) title);
   Buffer.add_substring result title !offset (String.length title - !offset);
   Buffer.contents result
 
-let unlink uuid label title =
-  rewrite ~include_alias:true (fun reference alias ->
-    if reference.name <> uuid then None
-    else match reference.kind with
-      | Page -> Some (Option.value ~default:label alias)
-      | Tag -> Some ("\\#" ^ label)) title
+let unlink ~resolve_tag uuid label title =
+  rewrite ~include_alias:true ~adjacent_tags:true (fun reference alias ->
+    match reference.kind with
+    | Page when reference.name = uuid -> Some (Option.value ~default:label alias)
+    | Tag when reference.name = uuid -> Some ("\\#" ^ label)
+    | Tag when not (is_uuid reference.name) && resolve_tag reference.name = Some uuid ->
+      Some ("\\#" ^ reference.name)
+    | _ -> None) title
 
 let to_text tag_title ref_title title =
   rewrite (fun reference _ ->

@@ -66,6 +66,7 @@
 "Sqlite"
 "Storage_codec"
 "String_kit"
+"Unicode_text"
 "Task_recurrence"
 "Task_reminders"
 "Apple_reminders"
