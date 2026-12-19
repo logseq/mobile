@@ -50,7 +50,8 @@ opam install --yes --assume-depexts dune.3.24.2 opam-monorepo.0.3.6
 bash "$repo_root/.cursor/install-android-sdk.sh"
 bash "$repo_root/.cursor/persist-cloud-agent-env.sh"
 
+ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
 opam exec --switch=5.5.0 -- ocamlc -version
 opam exec --switch=5.5.0 -- dune --version
-command -v sdkmanager >/dev/null 2>&1 || test -x "$HOME/android-sdk/cmdline-tools/latest/bin/sdkmanager"
+command -v sdkmanager >/dev/null 2>&1 || test -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 echo "base-install-macos: ok"

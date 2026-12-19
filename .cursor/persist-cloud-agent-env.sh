@@ -24,7 +24,13 @@ append_once() {
 }
 
 append_once "$HOME/.profile"
-append_once "$HOME/.bash_profile"
+# Creating ~/.bash_profile would skip ~/.profile on Bash login. Only touch
+# an existing Bash login file; otherwise ~/.profile is the login source.
+if [ -f "$HOME/.bash_profile" ]; then
+  append_once "$HOME/.bash_profile"
+elif [ -f "$HOME/.bash_login" ]; then
+  append_once "$HOME/.bash_login"
+fi
 append_once "$HOME/.bashrc"
 append_once "$HOME/.zprofile"
 append_once "$HOME/.zshrc"

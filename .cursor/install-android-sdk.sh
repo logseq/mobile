@@ -79,10 +79,15 @@ fi
 if [ "${LOGSEQ_ANDROID_EMULATOR:-0}" = 1 ]; then
   avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
   if [ -x "$avdmanager" ]; then
-    echo no | "$avdmanager" create avd --force \
-      -n pixel_6 \
-      -k "$EMU_IMAGE" \
-      --device pixel_6 || true
+    avd_home="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
+    if [ -d "$avd_home/pixel_6.avd" ]; then
+      echo "install-android-sdk: keeping existing AVD pixel_6"
+    else
+      echo no | "$avdmanager" create avd \
+        -n pixel_6 \
+        -k "$EMU_IMAGE" \
+        --device pixel_6
+    fi
   fi
 fi
 

@@ -51,6 +51,19 @@ if [ -f logseq.opam ]; then
       repository=${pin%%#*}
       revision=${pin##*#}
       checkout="duniverse/$(basename "$repository" .git)"
+      if [ -d "$checkout/.git" ]; then
+        current=$(git -c core.fsmonitor=false -c core.untrackedCache=false \
+          -C "$checkout" rev-parse HEAD 2>/dev/null || true)
+        if [ "$current" = "$revision" ]; then
+          continue
+        fi
+        git -c core.fsmonitor=false -c core.untrackedCache=false \
+          -C "$checkout" fetch --quiet --depth=1 origin "$revision"
+        git -c core.fsmonitor=false -c core.untrackedCache=false \
+          -C "$checkout" checkout --quiet --detach FETCH_HEAD
+        continue
+      fi
+      # Archive dirs from the lockfile have no .git; leave them alone.
       if [ -d "$checkout" ]; then
         continue
       fi

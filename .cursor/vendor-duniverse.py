@@ -6,6 +6,7 @@ understands x-opam-monorepo-duniverse-dirs and is idempotent.
 """
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -32,6 +33,7 @@ GIT = [
 ]
 GIT_ENV = dict(os.environ)
 GIT_ENV["GIT_OPTIONAL_LOCKS"] = "0"
+SRC_MARKER = ".logseq-vendor-src"
 
 
 def parse_quoted_list(src: str, start: int) -> tuple[object, int]:
@@ -72,21 +74,24 @@ def parse_quoted_list(src: str, start: int) -> tuple[object, int]:
     raise ValueError("unclosed list")
 
 
-def duniverse_entries(lock_text: str) -> list[tuple[str, str]]:
+def duniverse_entries(lock_text: str) -> list[tuple[str, str, list[str]]]:
     marker = "x-opam-monorepo-duniverse-dirs:"
     pos = lock_text.find(marker)
     if pos < 0:
         raise SystemExit("lockfile is missing x-opam-monorepo-duniverse-dirs")
     i = lock_text.find("[", pos)
     parsed, _ = parse_quoted_list(lock_text, i)
-    entries: list[tuple[str, str]] = []
+    entries: list[tuple[str, str, list[str]]] = []
     for item in parsed:
         if not isinstance(item, list) or len(item) < 2:
             continue
         url = item[0]
         name = item[1]
+        hashes: list[str] = []
+        if len(item) >= 3 and isinstance(item[2], list):
+            hashes = [h for h in item[2] if isinstance(h, str)]
         if isinstance(url, str) and isinstance(name, str):
-            entries.append((url, name))
+            entries.append((url, name, hashes))
     return entries
 
 
@@ -171,6 +176,58 @@ def extract_archive(archive: Path, dest: Path) -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _digest(data: bytes, algo: str) -> str:
+    if algo == "sha256":
+        return hashlib.sha256(data).hexdigest()
+    if algo == "sha512":
+        return hashlib.sha512(data).hexdigest()
+    if algo == "md5":
+        return hashlib.md5(data).hexdigest()
+    raise ValueError("unsupported digest %s" % algo)
+
+
+def verify_archive(path: Path, hashes: list[str]) -> None:
+    if not hashes:
+        return
+    data = path.read_bytes()
+    last_err: Exception | None = None
+    for spec in hashes:
+        if "=" not in spec:
+            continue
+        algo, expected = spec.split("=", 1)
+        try:
+            actual = _digest(data, algo)
+        except ValueError as exc:
+            last_err = exc
+            continue
+        if actual != expected:
+            raise ValueError("%s mismatch for %s" % (algo, path.name))
+        return
+    if last_err is not None:
+        raise last_err
+    raise ValueError("no usable lockfile digest for %s" % path.name)
+
+
+def src_marker(url: str, hashes: list[str]) -> str:
+    preferred = next((h for h in hashes if h.startswith("sha256=")), "")
+    if not preferred and hashes:
+        preferred = hashes[0]
+    return "%s\n%s\n" % (url, preferred)
+
+
+def dest_is_current(dest: Path, url: str, hashes: list[str]) -> bool:
+    expected = src_marker(url, hashes)
+    marker = dest / SRC_MARKER
+    if dest.exists() and marker.is_file():
+        return marker.read_text() == expected
+    if dest.exists() and any(p.name != SRC_MARKER for p in dest.iterdir()):
+        # Existing dirs from before the marker: keep them until the lockfile URL
+        # or digest changes, then dest_is_current fails and we re-download.
+        marker.write_text(expected)
+        return True
+    return False
+
+
 def _curl_download(url: str, tmp: Path) -> None:
     subprocess.check_call(
         [
@@ -191,8 +248,9 @@ def _curl_download(url: str, tmp: Path) -> None:
     )
 
 
-def fetch_archive(url: str, dest: Path) -> None:
-    if dest.exists() and any(dest.iterdir()):
+def fetch_archive(url: str, dest: Path, hashes: list[str] | None = None) -> None:
+    hashes = hashes or []
+    if dest_is_current(dest, url, hashes):
         return
     suffix = Path(url.split("?")[0]).suffix or ".tgz"
     last_err: Exception | None = None
@@ -205,7 +263,9 @@ def fetch_archive(url: str, dest: Path) -> None:
                 _curl_download(url, tmp)
             except (OSError, subprocess.CalledProcessError):
                 urllib.request.urlretrieve(url, tmp)
+            verify_archive(tmp, hashes)
             extract_archive(tmp, dest)
+            (dest / SRC_MARKER).write_text(src_marker(url, hashes))
             return
         except Exception as exc:
             last_err = exc
@@ -215,16 +275,16 @@ def fetch_archive(url: str, dest: Path) -> None:
     raise last_err if last_err is not None else RuntimeError("download failed: %s" % url)
 
 
-def vendor_one(url: str, name: str) -> str:
+def vendor_one(url: str, name: str, hashes: list[str] | None = None) -> str:
     dest = DUNIVERSE / name
     if url.startswith("git+") or url.startswith("git://"):
         git_checkout(url, dest)
     else:
-        fetch_archive(url, dest)
+        fetch_archive(url, dest, hashes or [])
     return name
 
 
-def extra_pins() -> None:
+def extra_pins(lock_names: set[str]) -> None:
     if not OPAM.exists():
         return
     text = OPAM.read_text()
@@ -236,10 +296,9 @@ def extra_pins() -> None:
     for pin in pins:
         repository, revision = pin.split("#", 1)
         name = Path(repository).stem
-        dest = DUNIVERSE / name
-        # Lockfile directories (archive or git) already have the requested sources.
-        if dest.exists() and any(dest.iterdir()):
+        if name in lock_names:
             continue
+        dest = DUNIVERSE / name
         git_checkout("git+https://github.com/%s#%s" % (repository, revision), dest)
 
 
@@ -255,29 +314,32 @@ def main() -> int:
     entries = duniverse_entries(LOCK.read_text())
     DUNIVERSE.mkdir(parents=True, exist_ok=True)
     print("vendor-duniverse: %d lockfile dirs" % len(entries))
-    errors: list[tuple[str, str, Exception]] = []
+    errors: list[tuple[str, str, list[str], Exception]] = []
     with ThreadPoolExecutor(max_workers=JOBS) as pool:
-        futs = {pool.submit(vendor_one, url, name): (url, name) for url, name in entries}
+        futs = {
+            pool.submit(vendor_one, url, name, hashes): (url, name, hashes)
+            for url, name, hashes in entries
+        }
         for fut in as_completed(futs):
-            url, name = futs[fut]
+            url, name, hashes = futs[fut]
             try:
                 fut.result()
                 print("  ok", name, flush=True)
             except Exception as exc:
-                errors.append((url, name, exc))
+                errors.append((url, name, hashes, exc))
                 print("  fail", name, exc, file=sys.stderr, flush=True)
     if errors:
         print("vendor-duniverse: retrying %d failed dirs serially" % len(errors), flush=True)
-        remaining: list[tuple[str, str, Exception]] = []
-        for url, name, _exc in errors:
+        remaining: list[tuple[str, str, list[str], Exception]] = []
+        for url, name, hashes, _exc in errors:
             try:
-                vendor_one(url, name)
+                vendor_one(url, name, hashes)
                 print("  ok", name, "(retry)", flush=True)
             except Exception as exc:
-                remaining.append((url, name, exc))
+                remaining.append((url, name, hashes, exc))
                 print("  fail", name, exc, file=sys.stderr, flush=True)
         errors = remaining
-    extra_pins()
+    extra_pins({name for _url, name, _hashes in entries})
     write_duniverse_dune()
     if errors:
         print("error: %d duniverse entries failed" % len(errors), file=sys.stderr)

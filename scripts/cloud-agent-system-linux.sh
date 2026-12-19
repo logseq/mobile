@@ -37,7 +37,7 @@ export PKG_CONFIG_PATH="${SDL3_PREFIX}/lib/pkgconfig\${PKG_CONFIG_PATH:+:\$PKG_C
 export LD_LIBRARY_PATH="${SDL3_PREFIX}/lib\${LD_LIBRARY_PATH:+:\$LD_LIBRARY_PATH}"
 export LIBRARY_PATH="${SDL3_PREFIX}/lib\${LIBRARY_PATH:+:\$LIBRARY_PATH}"
 export C_INCLUDE_PATH="${SDL3_PREFIX}/include\${C_INCLUDE_PATH:+:\$C_INCLUDE_PATH}"
-export ANDROID_HOME="\$HOME/android-sdk"
+export ANDROID_HOME="\${ANDROID_HOME:-\$HOME/android-sdk}"
 export ANDROID_SDK_ROOT="\$ANDROID_HOME"
 export PATH="\$ANDROID_HOME/cmdline-tools/latest/bin:\$ANDROID_HOME/platform-tools:\$ANDROID_HOME/emulator\${PATH:+:\$PATH}"
 if command -v opam >/dev/null 2>&1; then
