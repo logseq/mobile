@@ -265,10 +265,10 @@ let emphasis = function
 
 let escaped_hash_or_backslash = Str.regexp {|\\[\\#]|}
 
-(* A price followed by a separator, as in "$5 for [[item]]—$10", is
-   prose. Look only at the candidate, so a following equation cannot
-   change how a complete interval such as "$2 [[1,n]]$" is parsed. *)
-let price_prefix = Str.regexp {|[0-9][0-9.,]*\( .*\]\]\)?\(-\|–\|—\)$|}
+(* "$0-$" can be a complete formula. A dash only separates prices when
+   there is another amount ("$5-$10") or a page label ("$5 for [[item]]—$p$"). *)
+let price_range = Str.regexp {|[0-9][0-9.,]*\(-\|–\|—\)\$[0-9]|}
+let price_with_page = Str.regexp {|[0-9][0-9.,]* .*\]\]\(-\|–\|—\)$|}
 
 (* mldoc omits math in nested emphasis and can consume TeX subscript braces.
    Keep links and code intact, then recognize math in the remaining prose.
@@ -305,7 +305,9 @@ let emphasis_math span =
         pos >>= fun stop ->
         match node with
         | Inline.Latex_Fragment (Inline.Inline expr)
-          when text.[start] = '$' && Str.string_match price_prefix expr 0 ->
+          when text.[start] = '$'
+               && (Str.string_match price_range text (start + 1)
+                   || Str.string_match price_with_page expr 0) ->
           fail "price separator"
         | Inline.Latex_Fragment (Inline.Inline _) -> return node
         | _ -> return (Inline.Plain (String.sub text start (stop - start))) in

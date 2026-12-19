@@ -218,6 +218,17 @@ let emphasized_inline_math_preserves_parser_boundaries () =
     (parse_bare "***$2 [[1,n]]$+$x$***");
   check_eq
     [ Markup_emphasis ("bold", [
+        Markup_text "One-sided limits: "; Markup_math ("0-", false);
+        Markup_text "/"; Markup_math ("0+", false)
+      ]) ]
+    (parse_bare "**One-sided limits: $0-$/$0+$**");
+  check_eq
+    [ Markup_emphasis ("bold", [
+        Markup_text "$5-$10 and "; Markup_math ("x", false)
+      ]) ]
+    (parse_bare "**$5-$10 and $x$**");
+  check_eq
+    [ Markup_emphasis ("bold", [
         Markup_link ("https://example.org", [Markup_text "Run "; Markup_code "npm install"]);
         Markup_text " and "; Markup_math ("x", false)
       ]) ]
