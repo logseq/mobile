@@ -13,27 +13,34 @@ let visible db attr =
      | Some id -> get db id "logseq.property/hide?" <> Ds.Bool true
      | None -> String.starts_with ~prefix:"user.property/" attr
 
+let property_attrs db eid =
+  let direct = Ds.Db.datoms db Ds.Eavt ~e:eid () |> Seq.map (fun (d : Ds.datom) -> d.a) in
+  let inherited () =
+    match G.ref_eids db eid "block/tags" with
+    | [] -> Seq.Nil
+    | tags ->
+      let visited = Hashtbl.create 8 in
+      let rec tag id =
+        if Hashtbl.mem visited id then Seq.empty else (
+          Hashtbl.add visited id ();
+          let refs attr = List.to_seq (G.ref_eids db id attr) in
+          Seq.append (Seq.filter_map (ident db) (refs "logseq.property.class/properties"))
+            (Seq.flat_map tag (refs "logseq.property.class/extends"))) in
+      Seq.flat_map tag (List.to_seq tags) () in
+  Seq.append direct inherited |> Seq.filter (visible db)
+
 let has_hidden_properties db eid =
-  Ds.Db.datoms db Ds.Eavt ~e:eid ()
-  |> Seq.exists (fun (d : Ds.datom) ->
-    match d.a with
+  property_attrs db eid |> Seq.exists (function
     | "logseq.property/status" | "logseq.property/priority"
     | "logseq.property/deadline" | "logseq.property/scheduled" -> false
-    | attr -> visible db attr)
+    | _ -> true)
 
 let render ?(defer_values = false) db ~owner ~encode_block =
   match Ds.entid db "block/uuid" (Ds.Uuid owner) with
   | None -> Error "Object no longer exists"
   | Some id ->
-    let attrs = Hashtbl.create 16 and visited = Hashtbl.create 8 in
-    let add attr = if visible db attr then Hashtbl.replace attrs attr () in
-    Seq.iter (fun (d : Ds.datom) -> add d.a) (Ds.Db.datoms db Ds.Eavt ~e:id ());
-    let rec tag id = if not (Hashtbl.mem visited id) then (
-      Hashtbl.add visited id ();
-      List.iter (fun property -> Option.iter add (ident db property))
-        (G.ref_eids db id "logseq.property.class/properties");
-      List.iter tag (G.ref_eids db id "logseq.property.class/extends")) in
-    List.iter tag (G.ref_eids db id "block/tags");
+    let attrs = Hashtbl.create 16 in
+    Seq.iter (fun attr -> Hashtbl.replace attrs attr ()) (property_attrs db id);
     let order attr = match Ds.entid db "db/ident" (Ds.Keyword attr) with
       | Some id -> (match get db id "block/order" with Ds.String order -> order | _ -> ""), attr
       | None -> "", attr in

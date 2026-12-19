@@ -75,6 +75,8 @@ let projection_and_navigation () =
 
 let inherited_empty_and_closed_values () =
   let db = Ds.db_with [
+    put R.gamma "block/tags" (Ds.Ref_to (Q.ref_uuid Q.project));
+    put Q.project "logseq.property.class/extends" (Ds.Ref_to (Q.ref_uuid Q.project));
     put Q.project "logseq.property.class/properties" (Ds.Ref_to (Ds.Ident R.summary));
     put Q.beta "block/tags" (Ds.Ref_to (Q.ref_uuid Q.project));
     Ds.RetractAttr (Q.ref_uuid Q.beta, R.summary);
@@ -84,7 +86,10 @@ let inherited_empty_and_closed_values () =
   let projected = result (read session Q.alpha) in
   check ~msg:"hidden property definitions stay hidden" (not (List.exists (fun p -> member "attr" p = `String R.summary) (properties projected)));
   check_eq (member "closed" (property R.score projected)) (`Bool true);
+  let leaf = Option.get (Ds.entid db "block/uuid" (Ds.Uuid R.gamma)) in
+  check ~msg:"hidden inherited fields do not add a shortcut" (not (Node_property.has_hidden_properties db leaf));
   let db = Ds.db_with [put R.summary_property "logseq.property/hide?" (Ds.Bool false)] db in
+  check ~msg:"an empty inherited field adds a property shortcut" (Node_property.has_hidden_properties db leaf);
   let session, _ = R.make_session db in
   check_eq ~msg:"tag-declared empty properties remain available for editing"
     (member "raw" (property R.summary (result (read session Q.beta)))) `Null

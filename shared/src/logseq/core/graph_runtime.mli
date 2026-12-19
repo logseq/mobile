@@ -46,7 +46,7 @@ val search_error : string -> exn -> unit
 val refresh_search : graph_runtime -> unit
 val search_index_pending : graph_runtime -> bool
 val refresh_search_affected :
-  graph_runtime -> Datascript.db -> Pending_ops.pending_intent -> Datascript.tx_op list -> unit
+  ?creator:Created_by.identity -> graph_runtime -> Datascript.db -> Pending_ops.pending_intent -> Datascript.tx_op list -> unit
 val refresh_search_after_rebase :
   graph_runtime ->
   Datascript.db ->

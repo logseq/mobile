@@ -834,7 +834,7 @@ let finish_search runtime =
     else (Runtime.refresh_search runtime; loop (remaining - 1)) in
   loop 5000
 
-let with_search_runtime ?(indexed = true) db f =
+let with_search_runtime ?(indexed = true) ?creator db f =
   with_store (fun path ->
       let search_path = Filename.temp_file "logseq-runtime-search" ".sqlite" in
       let conn = Ds.conn_from_db db in
@@ -844,6 +844,7 @@ let with_search_runtime ?(indexed = true) db f =
             {
               Runtime.default_options with
               search_index_path = Some search_path;
+              current_creator = (fun () -> creator);
             }
         in
         if indexed then finish_search current;
@@ -856,6 +857,29 @@ let with_search_runtime ?(indexed = true) db f =
         remove_if_exists (search_path ^ "-shm");
         remove_if_exists (search_path ^ "-wal");
         raise e)
+
+let account_author_title_refreshes_search () =
+  let creator : Created_by.identity = {uuid = "member"; username = "member"; email = "";
+    full_name = "Newauthor"; avatar = ""} in
+  let db = base_db "Note" in
+  let db = {db with Ds.schema = (Created_by.property, ref_attr) ::
+    ("logseq.property.user/name", string_attr) :: db.schema} in
+  let db = Ds.db_with [
+    add 22 "block/uuid" (Ds.Uuid "member");
+    add 22 "block/name" (Ds.String "member");
+    add 22 "block/title" (Ds.String "Oldauthor");
+    add 22 "logseq.property.user/name" (Ds.String "Oldauthor")] db in
+  with_search_runtime ~creator db (fun _ _ current ->
+    let found query = List.exists (fun hit -> hit.Search.uuid = creator.uuid) (Runtime.search current query) in
+    check ~msg:"the existing author is searchable" (found "Oldauthor");
+    let create = Pending.Create_page {uuid = "new-page"; title = "Project"; created_at = 7} in
+    let op = operation "new-page" create in
+    check_ok (Runtime.stage current op);
+    check ~msg:"contributing updates the indexed account name" (found "Newauthor");
+    check ~msg:"the old name disappears from search" (not (found "Oldauthor"));
+    check_ok (Runtime.stage current {op with state = Pending.Conflicted "permission denied"});
+    check ~msg:"rejection restores the previous author in search" (found "Oldauthor");
+    check ~msg:"rejection removes the projected name from search" (not (found "Newauthor")))
 
 let persisted_search_reopens_without_a_full_graph_refresh () =
   with_search_runtime (base_db "Old") (fun search_path _conn current ->
@@ -2097,6 +2121,7 @@ let cases =
       split_confirmation_requires_evidence_of_submission;
     case "existing inserts remain confirmed after later title changes"
       existing_inserts_remain_confirmed_after_later_title_changes;
+    case "contributions refresh the indexed account name" account_author_title_refreshes_search;
     case "persisted search reopens without a full graph refresh" persisted_search_reopens_without_a_full_graph_refresh;
     case "incomplete search index is not reused after restart" incomplete_search_index_is_not_reused_after_restart;
     case "search index incrementally follows edits and splits"
