@@ -28,7 +28,7 @@ export ac_cv_func_pipe2=no
 export ac_cv_func_dup3=no
 
 switch_ok=0
-if opam switch list --color=never --short 2>/dev/null | grep -qx '5.5.2'; then
+if opam switch list --short 2>/dev/null | grep -qx '5.5.2'; then
   s_h="${OPAMROOT:-$HOME/.opam}/5.5.2/lib/ocaml/caml/s.h"
   # A switch compiled against Xcode 27 on macOS 26 will define HAS_PIPE2 and
   # SIGSEGV in Unix.pipe. Rebuild until the host compiler leaves it unset.
@@ -37,7 +37,7 @@ if opam switch list --color=never --short 2>/dev/null | grep -qx '5.5.2'; then
   fi
 fi
 if [ "$switch_ok" -ne 1 ]; then
-  if opam switch list --color=never --short 2>/dev/null | grep -qx '5.5.2'; then
+  if opam switch list --short 2>/dev/null | grep -qx '5.5.2'; then
     opam switch remove --yes 5.5.2
   fi
   opam switch create 5.5.2

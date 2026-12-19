@@ -64,7 +64,7 @@ sudo ldconfig || true
 if [ ! -d "${OPAMROOT:-$HOME/.opam}" ]; then
   opam init --disable-sandboxing -a --bare
 fi
-if ! opam switch list --color=never --short 2>/dev/null | grep -qx '5.5.2'; then
+if ! opam switch list --short 2>/dev/null | grep -qx '5.5.2'; then
   opam switch create 5.5.2
 fi
 eval "$(opam env --switch=5.5.2 --set-switch)"
