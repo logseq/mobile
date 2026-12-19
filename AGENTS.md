@@ -23,9 +23,10 @@ independent concerns separate and introduce coupling only when the problem requi
 
 ## UI/UX pull requests
 
-Every PR that changes UI or UX must include a screen recording of the changed
-experience. Upload the video with GitHub CLI's `--attach` flag and verify that it
-plays inline in the PR description. Keep video files out of Git commits.
+Every PR that changes UI or UX must include a before-and-after comparison video
+showing the behavior before and after the change. Upload the video with GitHub
+CLI's `--attach` flag and verify that it plays inline in the PR description.
+Keep video files out of Git commits.
 
 GitHub CLI introduced `--attach` in v2.99.0.
 
