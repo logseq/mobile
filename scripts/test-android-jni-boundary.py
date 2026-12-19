@@ -16,7 +16,7 @@ def main():
         java_home = subprocess.check_output(["/usr/libexec/java_home"], text=True).strip()
     if not java_home:
         raise SystemExit("JAVA_HOME must identify a JDK with JNI headers")
-    prefix = ["opam", "exec", "--switch=" + os.environ.get("LOGSEQ_OPAM_SWITCH", "5.5.0"), "--"]
+    prefix = ["opam", "exec", "--switch=" + os.environ.get("LOGSEQ_OPAM_SWITCH", "5.5.2"), "--"]
     ocaml = subprocess.check_output(prefix + ["ocamlopt", "-where"], text=True).strip()
     includes = ["-I" + ocaml, "-I" + str(Path(java_home) / "include"),
                 "-I" + str(Path(java_home) / "include" / ("darwin" if sys.platform == "darwin" else "linux"))]

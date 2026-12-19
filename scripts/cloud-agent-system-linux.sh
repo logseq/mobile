@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Linux Cloud Agent system layer: apt packages, SDL3, opam 5.5.0.
+# Linux Cloud Agent system layer: apt packages, SDL3, OCaml 5.5.2 / opam 2.6.1.
 # Idempotent. Sourced or executed from cloud-agent-install.sh / base-install-linux.sh.
 set -euo pipefail
 
@@ -41,7 +41,7 @@ export ANDROID_HOME="\${ANDROID_HOME:-\$HOME/android-sdk}"
 export ANDROID_SDK_ROOT="\$ANDROID_HOME"
 export PATH="\$ANDROID_HOME/cmdline-tools/latest/bin:\$ANDROID_HOME/platform-tools:\$ANDROID_HOME/emulator\${PATH:+:\$PATH}"
 if command -v opam >/dev/null 2>&1; then
-  eval "\$(opam env --switch=5.5.0 --set-switch 2>/dev/null)" || true
+  eval "\$(opam env --switch=5.5.2 --set-switch 2>/dev/null)" || true
 fi
 EOF
 fi
@@ -64,9 +64,9 @@ sudo ldconfig || true
 if [ ! -d "${OPAMROOT:-$HOME/.opam}" ]; then
   opam init --disable-sandboxing -a --bare
 fi
-if ! opam switch list --short 2>/dev/null | grep -qx '5.5.0'; then
-  opam switch create 5.5.0
+if ! opam switch list --short 2>/dev/null | grep -qx '5.5.2'; then
+  opam switch create 5.5.2
 fi
-eval "$(opam env --switch=5.5.0 --set-switch)"
+eval "$(opam env --switch=5.5.2 --set-switch)"
 
 echo "cloud-agent-system-linux: ok"

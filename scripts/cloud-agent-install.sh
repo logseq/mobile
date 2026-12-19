@@ -30,7 +30,7 @@ if [ "${LOGSEQ_CLOUD_SKIP_SYSTEM:-0}" != 1 ]; then
 fi
 
 if command -v opam >/dev/null 2>&1; then
-  eval "$(opam env --switch=5.5.0 --set-switch)" || true
+  eval "$(opam env --switch=5.5.2 --set-switch)" || true
 fi
 
 opam pin add -n -y melange-edn-core git+https://github.com/logseq/melange-edn.git#main
@@ -51,8 +51,9 @@ if ! opam list --installed --short | grep -qx 'opam-monorepo'; then
   opam install -y melange.7.0.1-55
   opam install -y opam-monorepo.0.3.6
 else
-  opam install -y melange.7.0.1-55 opam-monorepo.0.3.6
+  opam install -y dune.3.24.2 melange.7.0.1-55 opam-monorepo.0.3.6
 fi
+opam install -y dune.3.24.2
 
 if [ ! -d duniverse ] || [ ! -d duniverse/lui ]; then
   for attempt in 1 2 3; do
@@ -94,6 +95,23 @@ printf '(lang dune 3.0)\n(cache enabled)\n' > "$HOME/.config/dune/config"
 
 ocaml -version
 dune --version
+test "$(opam --version)" = "2.6.1"
+test "$(ocamlc -version)" = "5.5.2"
+test "$(dune --version)" = "3.24.2"
+case "$(melc --version 2>/dev/null || true)" in
+  "Melange 7.0.1-55"*) ;;
+  *) echo "error: melange 7.0.1-55 is required (found: $(melc --version 2>/dev/null || echo missing))" >&2; exit 1 ;;
+esac
+for pin in \
+  '"dune" {= "3.24.2"}' \
+  '"dune-build-info" {= "3.24.2" & ?vendor}' \
+  '"dune-configurator" {= "3.24.2" & ?vendor}' \
+  '"js_of_ocaml" {= "6.5.0" & ?vendor}' \
+  '"js_of_ocaml-compiler" {= "6.5.0" & ?vendor}' \
+  '"js_of_ocaml-ppx" {= "6.5.0" & ?vendor}' \
+  '"melange" {= "7.0.1-55" & ?vendor}'; do
+  grep -Fq "$pin" logseq.opam.locked || { echo "error: lockfile is missing $pin" >&2; exit 1; }
+done
 test -d duniverse/lui
 pkg-config --exists sdl3
 echo "cloud-agent-install: ok"

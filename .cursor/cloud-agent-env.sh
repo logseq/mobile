@@ -46,5 +46,5 @@ fi
 export PATH
 
 if command -v opam >/dev/null 2>&1; then
-  eval "$(opam env --switch=5.5.0 --set-switch 2>/dev/null)" || true
+  eval "$(opam env --switch=5.5.2 --set-switch 2>/dev/null)" || true
 fi

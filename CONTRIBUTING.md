@@ -14,14 +14,36 @@ Run the commands from the repository root unless a step changes directories. Use
 
 ### Shared core setup
 
-The native app builds and shared tests need Git, Python 3, opam, OCaml 5.5.0, Dune, and the pinned sources in `duniverse/`. You also need GitHub access to the Logseq dependencies, including LUI. The first build downloads source archives and bootstraps the mobile cross-compiler when needed.
+The native app builds and shared tests need Git, Python 3, opam 2.6.1, OCaml 5.5.2, Dune 3.24.2, and the pinned sources in `duniverse/`. You also need GitHub access to the Logseq dependencies, including LUI. The first build downloads source archives and bootstraps the mobile cross-compiler when needed.
 
-On a fresh opam installation, run `opam init --bare` first. Skip the first command below if you already have the `5.5.0` switch.
+#### Pinned OCaml toolchain
+
+The mobile build toolchain is fixed to one coordinated set:
+
+- OCaml 5.5.2 (host and iOS/Android cross compilers bootstrapped from the OCaml 5.5.2 source tag)
+- opam CLI 2.6.1
+- Dune 3.24.2
+- Melange 7.0.1-55
+- js_of_ocaml 6.5.0, with js_of_ocaml-compiler 6.5.0 and js_of_ocaml-ppx 6.5.0 from the same release archive
+- dune-build-info 3.24.2 and dune-configurator 3.24.2 where used
+
+Melange, js_of_ocaml, and the Dune companion libraries are built from the locked `duniverse/` sources for app/JS targets; native-only core work does not require installing them separately in the host switch. `logseq.opam` keeps package consumer floors and `dune-project` keeps its Dune language version; the exact build-tool versions live in `logseq.opam.locked`, CI, the workspace switch, bootstrap defaults, and cache keys.
+
+Do not upgrade any of these tools independently. Any version change needs explicit coordinated approval and must update `logseq.opam.locked`, CI tool setup and cache keys, bootstrap defaults, assertions, and docs together, then rerun the lock, core tests, and target builds. Check the active toolchain and locked companion versions after dependencies are installed:
 
 ```sh
-opam switch create 5.5.0
-opam install --switch=5.5.0 dune.3.24.2 opam-monorepo.0.3.6
-opam exec --switch=5.5.0 -- opam-monorepo pull
+test "$(opam --version)" = "2.6.1"
+test "$(opam exec --switch=5.5.2 -- ocamlc -version)" = "5.5.2"
+test "$(opam exec --switch=5.5.2 -- dune --version)" = "3.24.2"
+grep -E '"(ocaml|dune|dune-build-info|dune-configurator|melange|js_of_ocaml|js_of_ocaml-compiler|js_of_ocaml-ppx)" \{' logseq.opam.locked
+```
+
+On a fresh opam installation, run `opam init --bare` first. Skip the first command below if you already have the `5.5.2` switch.
+
+```sh
+opam switch create 5.5.2
+opam install --switch=5.5.2 dune.3.24.2 opam-monorepo.0.3.6
+opam exec --switch=5.5.2 -- opam-monorepo pull
 ```
 
 Fetch the additional Git pins from [`logseq.opam`](logseq.opam) after pulling the lockfile sources. The [CI vendoring action](.github/actions/ocaml-vendor/action.yml) uses the same pins. You can rerun this step after an interrupted fetch. Git must be able to authenticate for any private dependencies.
@@ -53,12 +75,12 @@ Use an Apple silicon Mac with Xcode, an installed iOS simulator runtime, and Swi
 For a full simulator build with the OCaml core and extensions, boot an iPhone simulator and run these commands. If more than one simulator is running, use its UDID in place of `booted`.
 
 ```sh
-opam exec --switch=5.5.0 -- ./scripts/build-mobile-ios-simulator.sh
+opam exec --switch=5.5.2 -- ./scripts/build-mobile-ios-simulator.sh
 xcrun simctl install booted apple/.build/Logseq.app
 xcrun simctl launch booted com.logseq.logseq
 ```
 
-For a physical device, set `LOGSEQ_IOS_BUNDLE_ID`, `LOGSEQ_IOS_PROFILE`, and `LOGSEQ_IOS_DEVICE` in `.logseq-ios-device.env`, then run `opam exec --switch=5.5.0 -- ./scripts/install-mobile-ios-device.sh`. The app, widget, and share extension need matching development profiles for your team and test device. Set `LOGSEQ_IOS_WIDGET_PROFILE` or `LOGSEQ_IOS_SHARE_PROFILE` to choose an extension profile explicitly. To replace a production installation, use `LOGSEQ_IOS_BUNDLE_ID=com.logseq.logseq` with `LOGSEQ_IOS_ALLOW_PRODUCTION_REPLACE=1` and signing from the installed app's team.
+For a physical device, set `LOGSEQ_IOS_BUNDLE_ID`, `LOGSEQ_IOS_PROFILE`, and `LOGSEQ_IOS_DEVICE` in `.logseq-ios-device.env`, then run `opam exec --switch=5.5.2 -- ./scripts/install-mobile-ios-device.sh`. The app, widget, and share extension need matching development profiles for your team and test device. Set `LOGSEQ_IOS_WIDGET_PROFILE` or `LOGSEQ_IOS_SHARE_PROFILE` to choose an extension profile explicitly. To replace a production installation, use `LOGSEQ_IOS_BUNDLE_ID=com.logseq.logseq` with `LOGSEQ_IOS_ALLOW_PRODUCTION_REPLACE=1` and signing from the installed app's team.
 
 Device builds default to Release. Use `LOGSEQ_IOS_BUILD_CONFIGURATION=debug` for an unoptimized build, and use Release when measuring performance. Set `LOGSEQ_APPLE_TOOLCHAIN_ROOT` to share the compiler cache or `LOGSEQ_IOS_TOOLCHAIN_PREFIX` to use a compatible compiler you already built.
 
@@ -83,7 +105,7 @@ Use macOS or Linux with Android Studio or the Android SDK command-line tools. Us
 
 ```sh
 cd android
-opam exec --switch=5.5.0 -- ./gradlew :app:assembleDebug
+opam exec --switch=5.5.2 -- ./gradlew :app:assembleDebug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
@@ -95,7 +117,7 @@ Pick the checks that cover the code you changed.
 
 | Area | Command from the repository root |
 | --- | --- |
-| Shared OCaml core | `opam exec --switch=5.5.0 -- dune build @shared/native/runtest` |
+| Shared OCaml core | `opam exec --switch=5.5.2 -- dune build @shared/native/runtest` |
 | iOS Swift model | `python3 scripts/test-swift-model-suite.py` |
 | iOS UI | `python3 scripts/test-swift-ui-suite.py` after the simulator build |
 | iOS E2E smoke | `python3 apple/Tests/UI/run-simulator-runtime-check.py apple/Tests/UI/offline-smoke.swift OfflineSmokeCheck` after a testable simulator build |
@@ -104,7 +126,7 @@ Pick the checks that cover the code you changed.
 
 Use the Swift scripts directly. The XCTest bridge used by `swift test` hangs in this repository. For the full device and simulator suites, see the [native test workflow](.github/workflows/native-tests.yml) and the [Maestro workflow](.github/workflows/e2e.yml).
 
-The E2E workflow runs the iOS simulator smoke check on pull requests and pushes to `main` with a 15-minute job limit, including the build. It uses a disposable SQLite graph to exercise the native renderer, composer, editor, and storage without a network account. To build just the inputs for this check locally, run `LOGSEQ_IOS_RUNTIME_CHECK_BUILD=1 LOGSEQ_IOS_ENABLE_TESTING=1 opam exec --switch=5.5.0 -- ./scripts/build-mobile-ios-simulator.sh` and set `LOGSEQ_IOS_RUNTIME_CHECK_BUILD=1` when invoking the check.
+The E2E workflow runs the iOS simulator smoke check on pull requests and pushes to `main` with a 15-minute job limit, including the build. It uses a disposable SQLite graph to exercise the native renderer, composer, editor, and storage without a network account. To build just the inputs for this check locally, run `LOGSEQ_IOS_RUNTIME_CHECK_BUILD=1 LOGSEQ_IOS_ENABLE_TESTING=1 opam exec --switch=5.5.2 -- ./scripts/build-mobile-ios-simulator.sh` and set `LOGSEQ_IOS_RUNTIME_CHECK_BUILD=1` when invoking the check.
 
 The full Maestro suite covers live Cognito sign-in, sync, and additional UI flows nightly. Use `live-smoke` or a module from `./scripts/test-ios-e2e-suite.sh --list` in the E2E workflow dispatch to run those checks on demand.
 
@@ -125,7 +147,7 @@ The full Maestro suite covers live Cognito sign-in, sync, and additional UI flow
 For randomized multi-client sync checks, use Node.js 24 or later and a separate checkout of the [main Logseq repository](https://github.com/logseq/logseq). Build the CLI bundle and `db-worker-node` from the same revision, then build `db-sync-node` from that checkout's `deps/db-sync` directory.
 
 ```sh
-opam exec --switch=5.5.0 -- dune build shared/native/logseq_sync_client.exe
+opam exec --switch=5.5.2 -- dune build shared/native/logseq_sync_client.exe
 node scripts/local-sync-fixture.cjs /absolute/path/to/logseq-master
 ```
 

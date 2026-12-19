@@ -7,12 +7,12 @@ description: Build and launch the Logseq iOS app in an iOS simulator on macOS ar
 
 ## Prerequisites
 - macOS arm64 with Xcode installed (`xcodebuild -version` works).
-- opam switch `5.5.0` with dune (`opam exec --switch=5.5.0 -- dune --version`).
+- opam switch `5.5.2` with dune (`opam exec --switch=5.5.2 -- dune --version`).
 - An iOS simulator: `xcrun simctl list devices available | grep iPhone`; boot one with
   `xcrun simctl boot <UDID>`.
 
 ## Build steps
-1. `scripts/bootstrap-ios-ocaml.sh simulator` — builds host + cross OCaml 5.5.0 under
+1. `scripts/bootstrap-ios-ocaml.sh simulator` — builds host + cross OCaml 5.5.2 under
    `_build/apple-toolchains/ios/` (long first run; stamps skip rebuilds).
 2. `scripts/build-mobile-ios-simulator.sh` — builds `shared/native/logseq_mobile_entry.exe.o`
    via dune context `ios_simulator`, then `swift build` (product `LogseqShell`),
@@ -45,7 +45,7 @@ description: Build and launch the Logseq iOS app in an iOS simulator on macOS ar
   `logseq.opam` — same loop as `.github/workflows/e2e.yml`. A fresh
   `opam-monorepo pull` wipes these dirs, so re-clone them after each pull.
 - `scripts/build-mobile-ocaml.sh` regenerates `_build/dune-workspace.mobile` from
-  `dune-workspace.mobile`; set `LOGSEQ_OPAM_SWITCH=5.5.0` when running outside
+  `dune-workspace.mobile`; set `LOGSEQ_OPAM_SWITCH=5.5.2` when running outside
   `opam exec`.
 
 ## Sheet interaction checks

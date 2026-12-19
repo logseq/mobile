@@ -16,7 +16,7 @@ def main():
     environment = os.environ.copy()
     environment["LOGSEQ_NATIVE_LINK_INPUTS"] = ":".join(map(str, [runtime,
         core / "logseq_https_darwin.o", core / "logseq_crypto_darwin.o",
-        toolchain / (triple + "-5.5.0/lib/ocaml/libthreadsnat.a")])) + ":-L" + str(toolchain / ("libffi-" + triple + "/lib"))
+        toolchain / (triple + "-5.5.2/lib/ocaml/libthreadsnat.a")])) + ":-L" + str(toolchain / ("libffi-" + triple + "/lib"))
     environment["LOGSEQ_SIMULATOR_ENTITLEMENTS"] = str(core / "simulator-entitlements.plist")
     configuration = environment.get("LOGSEQ_IOS_CONFIGURATION", "debug")
     subprocess.run(["swift", "build", "--configuration", configuration,

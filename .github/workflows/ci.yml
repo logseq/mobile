@@ -39,10 +39,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/dune
-          key: ocaml-core-dune-v1-${{ runner.arch }}-${{ steps.cache-week.outputs.value }}
+          key: ocaml-core-dune-v2-${{ runner.arch }}-5.5.2-${{ steps.cache-week.outputs.value }}
           restore-keys: |
-            ocaml-core-dune-v1-${{ runner.arch }}-
-            build-cache-main-
+            ocaml-core-dune-v2-${{ runner.arch }}-5.5.2-
 
       - name: Enable dune shared cache
         run: |

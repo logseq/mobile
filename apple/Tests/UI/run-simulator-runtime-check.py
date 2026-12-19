@@ -178,7 +178,7 @@ import SwiftUI
              *sentry_args,
              str(source), *objects, *testing_args, str(runtime),
              str(core / "logseq_https_darwin.o"), str(core / "logseq_crypto_darwin.o"),
-             str(toolchain / "arm64-apple-ios17.0-simulator-5.5.0/lib/ocaml/libthreadsnat.a"),
+             str(toolchain / "arm64-apple-ios17.0-simulator-5.5.2/lib/ocaml/libthreadsnat.a"),
              "-L" + str(toolchain / "libffi-arm64-apple-ios17.0-simulator/lib"),
              "-lffi", "-lsqlite3", "-lz", "-framework", "Security", *runtime_exports,
              "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__entitlements",

@@ -13,7 +13,7 @@ repo_root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo_root"
 
 if command -v opam >/dev/null 2>&1; then
-  eval "$(opam env --switch=5.5.0 --set-switch 2>/dev/null)" || true
+  eval "$(opam env --switch=5.5.2 --set-switch 2>/dev/null)" || true
 fi
 
 if command -v opam >/dev/null 2>&1; then
@@ -28,7 +28,7 @@ if [ "$(uname -s)" != Darwin ] && command -v opam >/dev/null 2>&1; then
   if [ ! -d duniverse ] || [ ! -d duniverse/lui ]; then
     attempt=1
     while [ "$attempt" -le 3 ]; do
-      if opam exec --switch=5.5.0 -- opam-monorepo pull; then
+      if opam exec --switch=5.5.2 -- opam-monorepo pull; then
         pulled=1
         break
       fi

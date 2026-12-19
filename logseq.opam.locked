@@ -59,9 +59,9 @@ depends: [
   "int_repr" {= "v0.17.0" & ?vendor}
   "integers" {= "0.8.0" & ?vendor}
   "jane-street-headers" {= "v0.17.0" & ?vendor}
-  "js_of_ocaml" {= "6.4.1" & ?vendor}
-  "js_of_ocaml-compiler" {= "6.4.1" & ?vendor}
-  "js_of_ocaml-ppx" {= "6.4.1" & ?vendor}
+  "js_of_ocaml" {= "6.5.0" & ?vendor}
+  "js_of_ocaml-compiler" {= "6.5.0" & ?vendor}
+  "js_of_ocaml-ppx" {= "6.5.0" & ?vendor}
   "jsonm" {= "1.0.2+dune" & ?vendor}
   "jst-config" {= "v0.17.0" & ?vendor}
   "lui" {= "0.1.0" & ?vendor}
@@ -81,9 +81,9 @@ depends: [
   "merlin-extend" {= "0.6.2" & ?vendor}
   "mldoc" {= "dev" & ?vendor}
   "num" {= "1.4+dune2" & ?vendor}
-  "ocaml" {= "5.5.0"}
-  "ocaml-base-compiler" {= "5.5.0"}
-  "ocaml-compiler" {= "5.5.0"}
+  "ocaml" {= "5.5.2"}
+  "ocaml-base-compiler" {= "5.5.2"}
+  "ocaml-compiler" {= "5.5.2"}
   "ocaml-compiler-libs" {= "v0.17.0" & ?vendor}
   "ocaml-fsrs" {= "0.1.0-alpha3" & ?vendor}
   "ocaml-options-vanilla" {= "1"}
@@ -390,16 +390,16 @@ pin-depends: [
     "https://github.com/janestreet/jane-street-headers/archive/refs/tags/v0.17.0.tar.gz"
   ]
   [
-    "js_of_ocaml.6.4.1"
-    "https://github.com/ocsigen/js_of_ocaml/releases/download/6.4.1/js_of_ocaml-6.4.1.tbz"
+    "js_of_ocaml.6.5.0"
+    "https://github.com/ocsigen/js_of_ocaml/releases/download/6.5.0/js_of_ocaml-6.5.0.tbz"
   ]
   [
-    "js_of_ocaml-compiler.6.4.1"
-    "https://github.com/ocsigen/js_of_ocaml/releases/download/6.4.1/js_of_ocaml-6.4.1.tbz"
+    "js_of_ocaml-compiler.6.5.0"
+    "https://github.com/ocsigen/js_of_ocaml/releases/download/6.5.0/js_of_ocaml-6.5.0.tbz"
   ]
   [
-    "js_of_ocaml-ppx.6.4.1"
-    "https://github.com/ocsigen/js_of_ocaml/releases/download/6.4.1/js_of_ocaml-6.4.1.tbz"
+    "js_of_ocaml-ppx.6.5.0"
+    "https://github.com/ocsigen/js_of_ocaml/releases/download/6.5.0/js_of_ocaml-6.5.0.tbz"
   ]
   [
     "jsonm.1.0.2+dune"
@@ -784,7 +784,7 @@ pin-depends: [
   ]
 ]
 x-opam-monorepo-cli-args: [
-  "--ocaml-version=5.5.0" "--opam-provided=ocaml-compiler" "logseq"
+  "--ocaml-version=5.5.2" "--opam-provided=ocaml-compiler" "logseq"
 ]
 x-opam-monorepo-duniverse-dirs: [
   ["git+https://github.com/dune-universe/uunf.git#3ce81b762a9fcbb817bceab8274bb4636e861442" "uunf"]
@@ -1682,11 +1682,11 @@ x-opam-monorepo-duniverse-dirs: [
     ]
   ]
   [
-    "https://github.com/ocsigen/js_of_ocaml/releases/download/6.4.1/js_of_ocaml-6.4.1.tbz"
+    "https://github.com/ocsigen/js_of_ocaml/releases/download/6.5.0/js_of_ocaml-6.5.0.tbz"
     "js_of_ocaml"
     [
-      "sha256=e59bbffcaefaba3191620556514b7f53bb3249e3f881a070d72724234dffd819"
-      "sha512=bb470f316f9c81a3b2b8dedd0b0f18f8e06beb48dd70df1d9f846de90ffab439cab5ef7a93a8166af0998068b06097e8319bc0d9f4f23a7159b0de8b3b515746"
+      "sha256=a991ce25175a5a13240c8bf64354b8f35e0a8d7223b90bef01ba32bc6f929cf4"
+      "sha512=ce476986cb2c78990f29b1d7a01bb173a0d30ad0e0a80ba7bde9aa8365952ed01eda4935d92a323b982b0c1c897b20ef01eabe75fe80e4da858f73f6a2d25232"
     ]
   ]
   [

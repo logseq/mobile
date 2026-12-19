@@ -29,7 +29,7 @@ legacy_mldoc_patch="$repo_root/scripts/patches/mldoc-wrapped.patch"
   exit 1
 }
 
-grep -Fq '(switch 5.5.0)' "$workspace"
+grep -Fq '(switch 5.5.2)' "$workspace"
 grep -Fq '(host mobile_host)' "$workspace"
 for context in ios_simulator ios_device android_arm64 android_x86_64; do
   grep -Fq "(name $context)" "$workspace"

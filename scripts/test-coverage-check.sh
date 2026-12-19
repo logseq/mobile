@@ -5,10 +5,10 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/coverage-check-test.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
 
-opam exec --switch=5.5.0 -- ocamlfind ocamlopt -w -24 \
+opam exec --switch=5.5.2 -- ocamlfind ocamlopt -w -24 \
   -package compiler-libs.common -c \
   -o "$tmp/check.cmx" -impl "$root/scripts/coverage_check.ml"
-opam exec --switch=5.5.0 -- ocamlfind ocamlopt \
+opam exec --switch=5.5.2 -- ocamlfind ocamlopt \
   -package compiler-libs.common -linkpkg -o "$tmp/check.exe" "$tmp/check.cmx"
 
 printf 'let feature_one () = 1\nlet feature_test_fake () = 2\nlet other () = 3\n' > "$tmp/generated.ml"

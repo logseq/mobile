@@ -123,10 +123,10 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: |
-            _build/apple-toolchains/ios/host-5.5.0
-            _build/apple-toolchains/ios/arm64-apple-ios17.0-5.5.0
+            _build/apple-toolchains/ios/host-5.5.2
+            _build/apple-toolchains/ios/arm64-apple-ios17.0-5.5.2
             _build/apple-toolchains/ios/libffi-arm64-apple-ios17.0
-          key: apple-toolchain-${{ runner.os }}-xcode27.2-ios-device-5.5.0-${{ hashFiles('scripts/bootstrap-ios-ocaml.sh', 'scripts/build-mobile-libffi.sh') }}
+          key: apple-toolchain-${{ runner.os }}-xcode27.2-ios-device-5.5.2-${{ hashFiles('scripts/bootstrap-ios-ocaml.sh', 'scripts/build-mobile-libffi.sh') }}
 
       - name: Restore legacy iOS OCaml toolchain cache
         id: ios-toolchain-legacy
@@ -149,10 +149,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/dune
-          key: ios-device-dune-v2-${{ runner.arch }}-xcode27.2-${{ steps.cache-week.outputs.value }}
+          key: ios-device-dune-v3-${{ runner.arch }}-xcode27.2-5.5.2-${{ steps.cache-week.outputs.value }}
           restore-keys: |
-            ios-device-dune-v2-${{ runner.arch }}-xcode27.2-
-            ios-device-dune-v1-${{ runner.arch }}-xcode27.2-
+            ios-device-dune-v3-${{ runner.arch }}-xcode27.2-5.5.2-
 
       - name: Restore iOS release Swift package downloads
         id: swift-packages
@@ -176,15 +175,15 @@ jobs:
         if: >-
           always() && steps.ios-toolchain.outputs.cache-primary-key != '' &&
           steps.ios-toolchain.outputs.cache-hit != 'true' &&
-          hashFiles('_build/apple-toolchains/ios/host-5.5.0/.logseq-toolchain-complete') != '' &&
-          hashFiles('_build/apple-toolchains/ios/arm64-apple-ios17.0-5.5.0/.logseq-toolchain-complete') != '' &&
+          hashFiles('_build/apple-toolchains/ios/host-5.5.2/.logseq-toolchain-complete') != '' &&
+          hashFiles('_build/apple-toolchains/ios/arm64-apple-ios17.0-5.5.2/.logseq-toolchain-complete') != '' &&
           hashFiles('_build/apple-toolchains/ios/libffi-arm64-apple-ios17.0/.libffi-*-complete') != '' &&
           hashFiles('_build/apple-toolchains/ios/libffi-arm64-apple-ios17.0/lib/libffi.a') != ''
         uses: actions/cache/save@v4
         with:
           path: |
-            _build/apple-toolchains/ios/host-5.5.0
-            _build/apple-toolchains/ios/arm64-apple-ios17.0-5.5.0
+            _build/apple-toolchains/ios/host-5.5.2
+            _build/apple-toolchains/ios/arm64-apple-ios17.0-5.5.2
             _build/apple-toolchains/ios/libffi-arm64-apple-ios17.0
           key: ${{ steps.ios-toolchain.outputs.cache-primary-key }}
 

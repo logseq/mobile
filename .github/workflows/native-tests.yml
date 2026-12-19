@@ -154,10 +154,10 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: |
-            _build/apple-toolchains/ios/host-5.5.0
-            _build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.0
+            _build/apple-toolchains/ios/host-5.5.2
+            _build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.2
             _build/apple-toolchains/ios/libffi-arm64-apple-ios17.0-simulator
-          key: apple-toolchain-${{ runner.os }}-xcode${{ matrix.xcode }}-ios-simulator-5.5.0-${{ hashFiles('scripts/bootstrap-ios-ocaml.sh', 'scripts/build-mobile-libffi.sh') }}
+          key: apple-toolchain-${{ runner.os }}-xcode${{ matrix.xcode }}-ios-simulator-5.5.2-${{ hashFiles('scripts/bootstrap-ios-ocaml.sh', 'scripts/build-mobile-libffi.sh') }}
       - name: Build the simulator app with testable Swift modules
         env:
           LOGSEQ_IOS_ENABLE_TESTING: "1"
@@ -168,15 +168,15 @@ jobs:
           !cancelled() && matrix.duo && github.ref == 'refs/heads/main' &&
           steps.ios-toolchain.outputs.cache-primary-key != '' &&
           steps.ios-toolchain.outputs.cache-hit != 'true' &&
-          hashFiles('_build/apple-toolchains/ios/host-5.5.0/.logseq-toolchain-complete') != '' &&
-          hashFiles('_build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.0/.logseq-toolchain-complete') != '' &&
+          hashFiles('_build/apple-toolchains/ios/host-5.5.2/.logseq-toolchain-complete') != '' &&
+          hashFiles('_build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.2/.logseq-toolchain-complete') != '' &&
           hashFiles('_build/apple-toolchains/ios/libffi-arm64-apple-ios17.0-simulator/.libffi-*-complete') != '' &&
           hashFiles('_build/apple-toolchains/ios/libffi-arm64-apple-ios17.0-simulator/lib/libffi.a') != ''
         uses: actions/cache/save@v4
         with:
           path: |
-            _build/apple-toolchains/ios/host-5.5.0
-            _build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.0
+            _build/apple-toolchains/ios/host-5.5.2
+            _build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.2
             _build/apple-toolchains/ios/libffi-arm64-apple-ios17.0-simulator
           key: ${{ steps.ios-toolchain.outputs.cache-primary-key }}
       - name: Wait for the simulator
@@ -248,7 +248,7 @@ jobs:
           path: |
             _build/android-toolchain
             _build/android-sqlite-host
-          key: android-toolchain-${{ runner.os }}-x86_64-5.5.0-${{ hashFiles('scripts/bootstrap-android-ocaml.sh', 'scripts/build-mobile-libffi.sh', 'scripts/build-android-sqlite.sh') }}
+          key: android-toolchain-${{ runner.os }}-x86_64-5.5.2-${{ hashFiles('scripts/bootstrap-android-ocaml.sh', 'scripts/build-mobile-libffi.sh', 'scripts/build-android-sqlite.sh') }}
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

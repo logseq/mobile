@@ -18,7 +18,7 @@ prune_stale_swift_resource_bundles() {
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 toolchain_root=${LOGSEQ_APPLE_TOOLCHAIN_ROOT:-$repo_root/_build/apple-toolchains}
-ocaml_version=${LOGSEQ_IOS_OCAML_VERSION:-5.5.0}
+ocaml_version=${LOGSEQ_IOS_OCAML_VERSION:-5.5.2}
 deployment_target=${LOGSEQ_IOS_DEPLOYMENT_TARGET:-17.0}
 team_id=${LOGSEQ_SIMULATOR_TEAM_ID:-3K44EUN829}
 configuration=${LOGSEQ_IOS_CONFIGURATION:-debug}

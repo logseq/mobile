@@ -1,5 +1,5 @@
 #!/bin/bash
-# macOS Cloud Agent baseInstall: long-lived Homebrew tools, opam 5.5.0, Android SDK.
+# macOS Cloud Agent baseInstall: long-lived Homebrew tools, OCaml 5.5.2 / opam 2.6.1, Android SDK.
 # Idempotent. Do not switch or install Xcode here (pin it in environment.json).
 set -euo pipefail
 
@@ -28,8 +28,8 @@ export ac_cv_func_pipe2=no
 export ac_cv_func_dup3=no
 
 switch_ok=0
-if opam switch list --short 2>/dev/null | grep -qx '5.5.0'; then
-  s_h="${OPAMROOT:-$HOME/.opam}/5.5.0/lib/ocaml/caml/s.h"
+if opam switch list --short 2>/dev/null | grep -qx '5.5.2'; then
+  s_h="${OPAMROOT:-$HOME/.opam}/5.5.2/lib/ocaml/caml/s.h"
   # A switch compiled against Xcode 27 on macOS 26 will define HAS_PIPE2 and
   # SIGSEGV in Unix.pipe. Rebuild until the host compiler leaves it unset.
   if [ -f "$s_h" ] && ! grep -q '^#define HAS_PIPE2' "$s_h"; then
@@ -37,21 +37,24 @@ if opam switch list --short 2>/dev/null | grep -qx '5.5.0'; then
   fi
 fi
 if [ "$switch_ok" -ne 1 ]; then
-  if opam switch list --short 2>/dev/null | grep -qx '5.5.0'; then
-    opam switch remove --yes 5.5.0
+  if opam switch list --short 2>/dev/null | grep -qx '5.5.2'; then
+    opam switch remove --yes 5.5.2
   fi
-  opam switch create 5.5.0
+  opam switch create 5.5.2
 fi
-eval "$(opam env --switch=5.5.0 --set-switch)"
+eval "$(opam env --switch=5.5.2 --set-switch)"
 
 # Host tools used by CONTRIBUTING.md / CI. Repo libraries come from duniverse.
 opam install --yes --assume-depexts dune.3.24.2 opam-monorepo.0.3.6
+test "$(opam --version)" = "2.6.1"
+test "$(opam exec --switch=5.5.2 -- ocamlc -version)" = "5.5.2"
+test "$(opam exec --switch=5.5.2 -- dune --version)" = "3.24.2"
 
 bash "$repo_root/.cursor/install-android-sdk.sh"
 bash "$repo_root/.cursor/persist-cloud-agent-env.sh"
 
 ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
-opam exec --switch=5.5.0 -- ocamlc -version
-opam exec --switch=5.5.0 -- dune --version
+opam exec --switch=5.5.2 -- ocamlc -version
+opam exec --switch=5.5.2 -- dune --version
 command -v sdkmanager >/dev/null 2>&1 || test -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 echo "base-install-macos: ok"

@@ -12,7 +12,7 @@ target_prefix=$(cd "$1" && pwd)
 context=$2
 target="_build/$context/shared/native/logseq_mobile_entry.exe.o"
 # Local opam switches (e.g. CI's _opam) are addressed by their parent dir, not
-# by name — the checked-in workspace pins the named `5.5.0` switch.
+# by name — the checked-in workspace pins the named `5.5.2` switch.
 switch=${LOGSEQ_OPAM_SWITCH:-}
 if [[ -z $switch ]] && command -v opam >/dev/null 2>&1; then
   switch=$(opam switch show 2>/dev/null || true)
@@ -25,7 +25,7 @@ elif command -v dune >/dev/null 2>&1; then
 elif command -v opam >/dev/null 2>&1 && [[ -n $switch ]]; then
   dune=$(opam exec --switch="$switch" -- which dune)
 elif command -v opam >/dev/null 2>&1; then
-  dune=$(opam exec --switch=5.5.0 -- which dune)
+  dune=$(opam exec --switch=5.5.2 -- which dune)
 else
   echo "error: dune not found on PATH and opam is unavailable" >&2
   exit 1
