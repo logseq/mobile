@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -170,18 +171,48 @@ def extract_archive(archive: Path, dest: Path) -> None:
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _curl_download(url: str, tmp: Path) -> None:
+    subprocess.check_call(
+        [
+            "curl",
+            "-fsSL",
+            "--retry",
+            "5",
+            "--retry-delay",
+            "2",
+            "--connect-timeout",
+            "20",
+            "--max-time",
+            "180",
+            "-o",
+            str(tmp),
+            url,
+        ]
+    )
+
+
 def fetch_archive(url: str, dest: Path) -> None:
     if dest.exists() and any(dest.iterdir()):
         return
     suffix = Path(url.split("?")[0]).suffix or ".tgz"
-    fd, tmp_name = tempfile.mkstemp(prefix="logseq-vendor-", suffix=suffix)
-    os.close(fd)
-    tmp = Path(tmp_name)
-    try:
-        urllib.request.urlretrieve(url, tmp)
-        extract_archive(tmp, dest)
-    finally:
-        tmp.unlink(missing_ok=True)
+    last_err: Exception | None = None
+    for attempt in range(1, 6):
+        fd, tmp_name = tempfile.mkstemp(prefix="logseq-vendor-", suffix=suffix)
+        os.close(fd)
+        tmp = Path(tmp_name)
+        try:
+            try:
+                _curl_download(url, tmp)
+            except (OSError, subprocess.CalledProcessError):
+                urllib.request.urlretrieve(url, tmp)
+            extract_archive(tmp, dest)
+            return
+        except Exception as exc:
+            last_err = exc
+            time.sleep(attempt * 2)
+        finally:
+            tmp.unlink(missing_ok=True)
+    raise last_err if last_err is not None else RuntimeError("download failed: %s" % url)
 
 
 def vendor_one(url: str, name: str) -> str:
@@ -224,17 +255,28 @@ def main() -> int:
     entries = duniverse_entries(LOCK.read_text())
     DUNIVERSE.mkdir(parents=True, exist_ok=True)
     print("vendor-duniverse: %d lockfile dirs" % len(entries))
-    errors: list[str] = []
+    errors: list[tuple[str, str, Exception]] = []
     with ThreadPoolExecutor(max_workers=JOBS) as pool:
-        futs = {pool.submit(vendor_one, url, name): name for url, name in entries}
+        futs = {pool.submit(vendor_one, url, name): (url, name) for url, name in entries}
         for fut in as_completed(futs):
-            name = futs[fut]
+            url, name = futs[fut]
             try:
                 fut.result()
-                print("  ok", name)
+                print("  ok", name, flush=True)
             except Exception as exc:
-                errors.append("%s: %s" % (name, exc))
-                print("  fail", name, exc, file=sys.stderr)
+                errors.append((url, name, exc))
+                print("  fail", name, exc, file=sys.stderr, flush=True)
+    if errors:
+        print("vendor-duniverse: retrying %d failed dirs serially" % len(errors), flush=True)
+        remaining: list[tuple[str, str, Exception]] = []
+        for url, name, _exc in errors:
+            try:
+                vendor_one(url, name)
+                print("  ok", name, "(retry)", flush=True)
+            except Exception as exc:
+                remaining.append((url, name, exc))
+                print("  fail", name, exc, file=sys.stderr, flush=True)
+        errors = remaining
     extra_pins()
     write_duniverse_dune()
     if errors:
