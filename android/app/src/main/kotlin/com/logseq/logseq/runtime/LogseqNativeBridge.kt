@@ -5,7 +5,6 @@ import android.os.Trace
 import android.util.Log
 import com.logseq.logseq.NativeCore
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 
 // JNI bridge into liblogseq_core.so — the Kotlin port of
 // the former logseq_native_bridge.dart.
@@ -189,8 +188,3 @@ internal class LogseqNativeBridge(
         val RPC_METHOD = Regex("\"method\"\\s*:\\s*\"([^\"]+)\"")
     }
 }
-
-internal fun coreDispatchRequest(action: String, payload: JSONObject? = null): String =
-    JSONObject().put("apiVersion", 1).put("method", "dispatch")
-        .put("params", JSONObject().put("action", action).put("payload", payload?.toString()))
-        .toString()

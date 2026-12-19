@@ -1645,7 +1645,7 @@ let already_attributed_reaction_refreshes_sender_profile () =
   check_eq (C.text updated 22 "logseq.property.user/avatar") (Some identity.avatar);
   check (Graph_read.has_ref updated reaction_id C.creator 22)
 
-let graph_profile_overrides_new_authorship_metadata () =
+let cleared_account_profile_refreshes_authorship () =
   let module C = Collaboration in
   let schema = [(C.creator, ref_attr); ("logseq.property.user/name", string_attr);
     ("logseq.property.user/avatar", string_attr)] @ schema in
@@ -1653,25 +1653,26 @@ let graph_profile_overrides_new_authorship_metadata () =
     add 22 "block/uuid" (Ds.Uuid "member");
     add 22 "logseq.property.user/name" (Ds.String "Old Name");
     add 22 "logseq.property.user/avatar" (Ds.String "https://assets.logseq.com/old.png");
-    add 30 "db/ident" (Ds.Keyword "logseq.kv/graph-profile.member");
-    add 30 "kv/value" (Ds.Map [Ds.Keyword "displayName", Ds.String "Graph Pen";
-      Ds.Keyword "hidePhoto", Ds.Bool true]);
+    add 22 "block/title" (Ds.String "Old Name");
   ] in
   let operation = Ops.Create_page {uuid = "graph-page"; title = "Graph page"; created_at = 200} in
   let tx = match Projection.compile before operation with
     | Ok tx -> tx | Error message -> fail message in
   let report = Ds.with_tx before tx in
   let identity : Created_by.identity = {uuid = "member"; username = "member";
-    email = "member@example.com"; full_name = "Account Name";
-    avatar = "https://assets.logseq.com/account.png"} in
-  let updated = with_tx report.db_after (Created_by.additions identity report) in
-  check_eq (C.text updated 22 "logseq.property.user/name") (Some "Graph Pen");
-  check_eq (C.text updated 22 "logseq.property.user/avatar") None;
-  check_eq (value updated "graph-page" C.creator) (Some (Ds.Ref 22))
+    email = "member@example.com"; full_name = ""; avatar = ""} in
+  let check_reset username expected =
+    let updated = with_tx report.db_after (Created_by.additions {identity with username} report) in
+    check_eq (C.text updated 22 "logseq.property.user/name") expected;
+    check_eq (C.text updated 22 "block/title") expected;
+    check_eq (C.text updated 22 "logseq.property.user/avatar") None;
+    check_eq (value updated "graph-page" C.creator) (Some (Ds.Ref 22)) in
+  check_reset "member" (Some "member");
+  check_reset "" None
 
 let cases =
   [
-    case "graph profile overrides new authorship metadata" graph_profile_overrides_new_authorship_metadata;
+    case "cleared account details refresh author metadata" cleared_account_profile_refreshes_authorship;
     case "attributed reactions refresh the current author profile" already_attributed_reaction_refreshes_sender_profile; case "comment alerts go only to block owners and prior thread participants"
       comment_notifications_are_scoped_to_block_owners_and_prior_participants;
     case "discussion writes reuse threads and preserve reaction ownership"

@@ -139,7 +139,6 @@ internal fun LogseqApp(runtime: LogseqRuntime) {
             }
             if (runtime.accountProfileOpen) AccountProfileSheet(
                 readProfile = runtime.authentication::readProfile,
-                graphActions = remember(runtime) { runtime.graphProfileActions() },
                 updateProfile = { name, photo ->
                     runtime.authentication.updateProfile(name, photo)
                     runtime.refreshAccountProfileToken()

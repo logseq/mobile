@@ -22,7 +22,6 @@ import androidx.core.os.BundleCompat
 import com.logseq.logseq.runtime.AndroidBackgroundSync
 import com.logseq.logseq.runtime.NativeCoreSession
 import com.logseq.logseq.runtime.WidgetTaskStatusChange
-import com.logseq.logseq.runtime.coreDispatchRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -314,7 +313,7 @@ internal object AndroidWidgetContent {
         refreshLock.withLock {
             try {
                 val payload = if (resampleRandom) JSONObject().put("resampleRandomBlocks", true) else null
-                val response = JSONObject(callCore(coreDispatchRequest("widgetSnapshot", payload)))
+                val response = JSONObject(callCore(widgetRequest("widgetSnapshot", payload)))
                 if (response.optBoolean("ok")) publish(context, response.getJSONObject("result"))
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -364,3 +363,8 @@ internal object AndroidWidgetContent {
         }
     }
 }
+
+internal fun widgetRequest(action: String, payload: JSONObject? = null): String =
+    JSONObject().put("apiVersion", 1).put("method", "dispatch")
+        .put("params", JSONObject().put("action", action).put("payload", payload?.toString()))
+        .toString()

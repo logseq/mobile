@@ -8,8 +8,6 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -30,8 +28,6 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.logseq.logseq.AccountProfile
 import com.logseq.logseq.ProfilePhotoEdit
-import com.logseq.logseq.runtime.GraphProfile
-import com.logseq.logseq.runtime.GraphProfileActions
 import com.logseq.logseq.R
 import com.logseq.logseq.ProfileAvatarCache
 import java.io.ByteArrayOutputStream
@@ -45,15 +41,11 @@ import kotlinx.coroutines.withContext
 @Composable internal fun AccountProfileSheet(
     readProfile: suspend () -> AccountProfile,
     updateProfile: suspend (String, ProfilePhotoEdit) -> Unit,
-    graphActions: GraphProfileActions? = null,
     dismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf("") }
-    var graphSelected by remember { mutableStateOf(false) }
-    var graph by remember { mutableStateOf<GraphProfile?>(null) }
-    var hidePhoto by remember { mutableStateOf(false) }
     var account by remember { mutableStateOf(AccountProfile("", null)) }
     var originalPhoto by remember { mutableStateOf<Bitmap?>(null) }
     var photo by remember { mutableStateOf<ProfilePhotoEdit>(ProfilePhotoEdit.Unchanged) }
@@ -69,17 +61,9 @@ import kotlinx.coroutines.withContext
         loadFailed = false
         error = 0
         try {
-            if (graphSelected) {
-                val profile = checkNotNull(graphActions).read()
-                graph = profile
-                name = profile.displayName
-                hidePhoto = profile.hidePhoto
-            } else {
-                val profile = readProfile()
-                account = profile
-                name = profile.fullName
-                originalPhoto = profile.photo?.let { withContext(Dispatchers.IO) { ProfileAvatarCache.image(context, it) } }
-            }
+            account = readProfile()
+            name = account.fullName
+            originalPhoto = account.photo?.let { withContext(Dispatchers.IO) { ProfileAvatarCache.image(context, it) } }
         } catch (failure: CancellationException) {
             throw failure
         } catch (_: Exception) {
@@ -89,7 +73,7 @@ import kotlinx.coroutines.withContext
             loading = false
         }
     }
-    LaunchedEffect(graphSelected) { load() }
+    LaunchedEffect(Unit) { load() }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         photoJob?.cancel()
@@ -108,72 +92,45 @@ import kotlinx.coroutines.withContext
         }
     }
 
-    val changed = if (graphSelected) graph?.let { name.trim() != it.displayName.trim() || hidePhoto != it.hidePhoto } == true
-        else name.trim() != account.fullName.trim() || photo != ProfilePhotoEdit.Unchanged
+    val changed = name.trim() != account.fullName.trim() || photo != ProfilePhotoEdit.Unchanged
     ModalBottomSheet(onDismissRequest = { if (!saving) dismiss() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(stringResource(R.string.account_profile_edit), style = MaterialTheme.typography.titleLarge)
                 TextButton(onClick = dismiss, enabled = !saving) { Text(stringResource(android.R.string.cancel)) }
             }
-            if (graphActions != null) {
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    listOf(R.string.account_profile_account, R.string.account_profile_graph).forEachIndexed { index, title ->
-                        SegmentedButton(
-                            selected = graphSelected == (index == 1),
-                            enabled = !saving && !processing && !loading && (loadFailed || !changed),
-                            shape = SegmentedButtonDefaults.itemShape(index, 2),
-                            onClick = {
-                                if (graphSelected != (index == 1)) {
-                                    loading = true
-                                    graphSelected = index == 1
-                                }
-                            },
-                        ) { Text(stringResource(title)) }
-                    }
-                }
-            }
-            Text(stringResource(if (graphSelected) R.string.account_profile_graph_help else R.string.account_profile_help),
+            Text(stringResource(R.string.account_profile_help),
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (loading) CircularProgressIndicator()
             else if (loadFailed) {
                 TextButton(onClick = { scope.launch { load() } }) { Text(stringResource(R.string.account_profile_retry)) }
             } else {
-                if (graphSelected) {
-                    Row(Modifier.fillMaxWidth().testTag("switch.graph.hide-photo")
-                        .toggleable(hidePhoto, enabled = !saving, role = Role.Switch) { hidePhoto = it },
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.account_profile_hide_photo), Modifier.weight(1f))
-                        Switch(checked = hidePhoto, onCheckedChange = null, enabled = !saving)
-                    }
-                } else {
-                    val preview = remember(photo, originalPhoto) {
-                        when (val edit = photo) {
-                            ProfilePhotoEdit.Unchanged -> originalPhoto
-                            ProfilePhotoEdit.Remove -> null
-                            is ProfilePhotoEdit.Replace -> BitmapFactory.decodeByteArray(edit.bytes, 0, edit.bytes.size)
-                        }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(enabled = !saving && !processing, onClick = {
-                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        }) {
-                            if (preview != null) Image(preview.asImageBitmap(), null, Modifier.size(44.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-                            else Surface(Modifier.size(44.dp), shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
-                                Box(contentAlignment = Alignment.Center) { Text(name.take(1).uppercase()) }
-                            }
-                            Spacer(Modifier.width(12.dp))
-                            Text(stringResource(R.string.account_profile_change_photo))
-                        }
-                        if (photo is ProfilePhotoEdit.Replace || (photo == ProfilePhotoEdit.Unchanged && !account.photo.isNullOrBlank())) {
-                            TextButton(enabled = !saving && !processing, onClick = {
-                                photo = if (account.photo.isNullOrBlank()) ProfilePhotoEdit.Unchanged else ProfilePhotoEdit.Remove
-                            }) { Text(stringResource(R.string.account_profile_remove_photo)) }
-                        }
+                val preview = remember(photo, originalPhoto) {
+                    when (val edit = photo) {
+                        ProfilePhotoEdit.Unchanged -> originalPhoto
+                        ProfilePhotoEdit.Remove -> null
+                        is ProfilePhotoEdit.Replace -> BitmapFactory.decodeByteArray(edit.bytes, 0, edit.bytes.size)
                     }
                 }
-                TextField(value = name, onValueChange = { name = it }, modifier = Modifier.fillMaxWidth().testTag(if (graphSelected) "field.graph.name" else "field.account.full-name"),
-                    label = { Text(stringResource(if (graphSelected) R.string.account_profile_display_name else R.string.account_profile_full_name)) }, singleLine = true,
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(enabled = !saving && !processing, onClick = {
+                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    }) {
+                        if (preview != null) Image(preview.asImageBitmap(), null, Modifier.size(44.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                        else Surface(Modifier.size(44.dp), shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
+                            Box(contentAlignment = Alignment.Center) { Text(name.take(1).uppercase()) }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text(stringResource(R.string.account_profile_change_photo))
+                    }
+                    if (photo is ProfilePhotoEdit.Replace || (photo == ProfilePhotoEdit.Unchanged && !account.photo.isNullOrBlank())) {
+                        TextButton(enabled = !saving && !processing, onClick = {
+                            photo = if (account.photo.isNullOrBlank()) ProfilePhotoEdit.Unchanged else ProfilePhotoEdit.Remove
+                        }) { Text(stringResource(R.string.account_profile_remove_photo)) }
+                    }
+                }
+                TextField(value = name, onValueChange = { name = it }, modifier = Modifier.fillMaxWidth().testTag("field.account.full-name"),
+                    label = { Text(stringResource(R.string.account_profile_full_name)) }, singleLine = true,
                     enabled = !saving, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words))
                 Button(
                     enabled = !processing && !saving && changed && name.codePointCount(0, name.length) <= 80,
@@ -182,8 +139,7 @@ import kotlinx.coroutines.withContext
                             saving = true
                             error = 0
                             try {
-                                if (graphSelected) checkNotNull(graphActions).save(checkNotNull(graph).copy(displayName = name.trim(), hidePhoto = hidePhoto))
-                                else updateProfile(name.trim(), photo)
+                                updateProfile(name.trim(), photo)
                                 dismiss()
                             } catch (failure: CancellationException) {
                                 throw failure

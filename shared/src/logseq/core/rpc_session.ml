@@ -2545,32 +2545,6 @@ let rec dispatch session action payload =
     | Error message, _ | _, Error message -> Rpc.failure "apple_reminders_unavailable" message)
   | "configureAppleReminders" -> object_action (fun _ fields -> configure_apple_reminders session fields)
   | "changeAppleReminder" -> object_action (fun input fields -> change_apple_reminder session input fields)
-  | "graphProfile" | "setGraphProfile" -> object_action (fun _ fields ->
-    match Rpc.required_string fields "graphId", collaboration_identity session with
-    | Error message, _ -> Rpc.failure "invalid_params" message
-    | Ok graph_id, Some (identity_graph, actor_uuid)
-      when identity_graph = graph_id && selected_graph_is_unlocked session && projection_server_t session <> None ->
-      (match active_graph_db session graph_id with
-       | None -> Rpc.failure "graph_unavailable" "The graph is not available"
-       | Some db when action = "graphProfile" ->
-         let profile = Created_by.graph_profile db actor_uuid in
-         Rpc.success (`Assoc ["displayName", `String profile.display_name;
-           "hidePhoto", `Bool profile.hide_photo; "actorUuid", `String actor_uuid])
-       | Some _ ->
-         match Rpc.required_string fields "actorUuid", Rpc.required_string fields "displayName",
-               Rpc.required_bool fields "hidePhoto" with
-         | Error message, _, _ | _, Error message, _ | _, _, Error message -> Rpc.failure "invalid_params" message
-         | Ok actor, _, _ when actor <> actor_uuid ->
-           Rpc.failure "invalid_actor" "The actor does not match the signed-in user"
-         | _, Ok name, Ok hide_photo ->
-           let display_name = String.trim name in
-           if List.length (Unicode_text.decode_utf8 display_name) > 80 then
-             Rpc.failure "invalid_params" "The display name is too long"
-           else match editing_cursor session with
-             | Error (code, message) -> Rpc.failure code message
-             | Ok cursor -> stage_result session (fresh_squuid ()) cursor
-                 (Created_by.set_graph_profile actor_uuid {display_name; hide_photo}))
-    | _ -> Rpc.failure "graph_unavailable" "The graph is not available")
   | "taskReminders" -> object_action (fun _ fields ->
     match Rpc.required_string fields "graphId" with
     | Ok graph_id when selected_graph_is_unlocked session && projection_server_t session <> None ->

@@ -151,17 +151,11 @@ class AndroidFeedbackRecordingTest(private val scenario: String) {
         request(null, path = File(directory, "logseq.sqlite").path)
         val actor = JSONObject().put("sub", uuid(31)).put("cognito:username", "Taylor")
         val flags = android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING
-        val token = if (scenario in setOf("comments", "reactions", "notifications", "graph-profile")) {
+        val token = if (scenario in setOf("comments", "reactions", "notifications")) {
             "offline." + android.util.Base64.encodeToString(actor.toString().toByteArray(), flags) + ".fixture"
         } else ""
         request("configure", JSONObject().put("graphId", "feedback")
             .put("baseUrl", "http://127.0.0.1:1").put("token", token).toString())
-        if (scenario == "graph-profile") {
-            val catalog = """{"graphs":[{"graph-id":"feedback","graph-name":"Shared","graph-e2ee?":false,"graph-ready-for-use?":true}]}"""
-            val response = request("completeGraphCatalog", JSONObject().put("body", catalog)
-                .put("baseUrl", "http://127.0.0.1:1").put("token", token).put("status", 200).toString())
-            check(JSONObject(response).getBoolean("ok")) { response }
-        }
         val opened = request("openGraph", JSONObject().put("graphId", "feedback").put("activePath", File(graph, "graph.sqlite").path)
             .put("checkpointPath", File(graph, "sync.checkpoint").path).put("isEncrypted", false).toString())
         check(JSONObject(opened).optBoolean("ok")) { opened }
@@ -661,22 +655,6 @@ class AndroidFeedbackRecordingTest(private val scenario: String) {
                     pause()
                     ui.onNodeWithTag("property.value.$block.$attr").assertIsDisplayed()
                 }
-            }
-            "graph-profile" -> {
-                mount(1)
-                val target = JSONObject().put("graphId", "feedback")
-                fun read() = JSONObject(request("graphProfile", target.toString())).getJSONObject("result")
-                fun save(actor: String, name: String, hide: Boolean) = JSONObject(request("setGraphProfile",
-                    JSONObject().put("graphId", "feedback").put("actorUuid", actor)
-                        .put("displayName", name).put("hidePhoto", hide).toString())).getBoolean("ok")
-                assertEquals(uuid(31), read().getString("actorUuid"))
-                assertFalse(save(uuid(32), "Different author", true))
-                assertTrue(save(uuid(31), "Graph alias", true))
-                assertEquals("Graph alias", read().getString("displayName"))
-                assertTrue(read().getBoolean("hidePhoto"))
-                assertTrue(save(uuid(31), "", false))
-                assertEquals("", read().getString("displayName"))
-                assertFalse(read().getBoolean("hidePhoto"))
             }
             "editor-date", "slash-date" -> {
                 mount(1)

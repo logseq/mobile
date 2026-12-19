@@ -9,8 +9,6 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.platform.app.InstrumentationRegistry
-import com.logseq.logseq.runtime.GraphProfile
-import com.logseq.logseq.runtime.GraphProfileActions
 import com.logseq.logseq.ui.AccountProfileSheet
 import com.logseq.logseq.ui.compressProfilePhoto
 import java.util.Random
@@ -52,27 +50,6 @@ class AccountProfileTest {
         ui.runOnIdle { assertEquals(null, saved) }
         ui.onNodeWithText("Save").performClick()
         ui.runOnIdle { assertEquals(ProfilePhotoEdit.Remove, saved) }
-    }
-
-    @Test fun graphEditsLeaveAccountDetailsAlone() {
-        var saved: GraphProfile? = null
-        ui.setContent {
-            AccountProfileSheet(
-                readProfile = { AccountProfile(" Ada Chen ", null) },
-                updateProfile = { _, _ -> error("Unexpected account change") },
-                graphActions = GraphProfileActions(
-                    read = { GraphProfile("work", "ada", "", false) },
-                    save = { saved = it },
-                ),
-                dismiss = {},
-            )
-        }
-        ui.waitUntil(5_000) { ui.onAllNodesWithTag("field.account.full-name").fetchSemanticsNodes().isNotEmpty() }
-        ui.onNodeWithText("This graph").performClick()
-        ui.onNodeWithTag("field.graph.name").performTextReplacement("A. Chen")
-        ui.onNodeWithTag("switch.graph.hide-photo").performClick()
-        ui.onNodeWithText("Save").performClick()
-        ui.runOnIdle { assertEquals(GraphProfile("work", "ada", "A. Chen", true), saved) }
     }
 
     @Test fun savesEditedNameWithoutReplacingThePhoto() {

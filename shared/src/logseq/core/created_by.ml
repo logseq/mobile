@@ -1,13 +1,6 @@
 module Ds = Datascript
-module Ops = Pending_ops
 
 type identity = { uuid : string; username : string; email : string; full_name : string; avatar : string }
-
-type graph_profile = { display_name : string; hide_photo : bool }
-
-let empty_graph_profile = { display_name = ""; hide_photo = false }
-
-let profile_key actor_uuid = "logseq.kv/graph-profile." ^ actor_uuid
 
 let property = "logseq.property/created-by-ref"
 
@@ -53,35 +46,11 @@ let value db eid attr =
     match Ds.Entity.entity_attr_raw entity attr with
     | Some (Ds.One_value value) -> Some value | _ -> None)
 
-let set_graph_profile actor_uuid profile =
-  let value = Ops.Map_value [
-    "displayName", Ops.String_value profile.display_name;
-    "hidePhoto", Ops.Bool_value profile.hide_photo] in
-  Ops.Set_key_value {key = profile_key actor_uuid; value = Some value; expected = None}
-
-let graph_profile db actor_uuid =
-  let eid = Ds.entid db "db/ident" (Ds.Keyword (profile_key actor_uuid)) in
-  match Option.bind eid (fun id -> value db id "kv/value") with
-  | Some (Ds.Map fields) ->
-    let display_name = match List.assoc_opt (Ds.Keyword "displayName") fields with
-      | Some (Ds.String name) -> String.trim name | _ -> "" in
-    { display_name; hide_photo = List.assoc_opt (Ds.Keyword "hidePhoto") fields = Some (Ds.Bool true) }
-  | _ -> empty_graph_profile
-
-let touches_profile db key (datom : Ds.datom) =
-  match datom.a, datom.v with
-  | "db/ident", Ds.Keyword ident -> ident = key
-  | "kv/value", _ -> value db datom.e "db/ident" = Some (Ds.Keyword key)
-  | _ -> false
-
 let additions identity (report : Ds.tx_report) =
   let targets = Hashtbl.create 8 in
   let actor_eid = Ds.entid report.db_after "block/uuid" (Ds.Uuid identity.uuid) in
-  let key = profile_key identity.uuid in
   let authored_reaction = ref false in
-  let profile_changed = ref false in
   List.iter (fun (datom : Ds.datom) ->
-    if touches_profile report.db_after key datom then profile_changed := true;
     if datom.added then begin
       let newly_created = datom.a = "block/uuid" && value report.db_before datom.e "block/uuid" = None in
       if newly_created && value report.db_after datom.e "logseq.property.reaction/target" <> None
@@ -95,39 +64,35 @@ let additions identity (report : Ds.tx_report) =
       if (newly_created && value report.db_after datom.e property = None) || first_text then
         Hashtbl.replace targets datom.e ()
     end) report.tx_data;
-  let has_authorship = Hashtbl.length targets <> 0 || !authored_reaction in
-  if not has_authorship && (not !profile_changed || actor_eid = None) then [] else
-  let profile = graph_profile report.db_after identity.uuid in
-  let account_name = if identity.full_name = "" then String.trim identity.username else identity.full_name in
-  let display_name = if profile.display_name = "" then account_name else profile.display_name in
-  let avatar = if profile.hide_photo then "" else identity.avatar in
+  if Hashtbl.length targets = 0 && not !authored_reaction then [] else
+  let name = if identity.full_name = "" then identity.username else identity.full_name in
   let actor, create = match actor_eid with
     | Some eid ->
       let actor = Ds.Entity_id eid in
+      let current = value report.db_after eid in
       let changed attr contents =
-        match value report.db_after eid attr, contents with
+        match current attr, contents with
         | None, "" -> None
-        | Some (Ds.String current), contents when current = contents -> None
+        | Some (Ds.String old), text when old = text -> None
         | _, "" -> Some (Ds.Retract (actor, attr, None))
         | _ -> Some (Ds.Add (actor, attr, Ds.String contents)) in
-      let name = "logseq.property.user/name" in
-      let names = if display_name = "" && not !profile_changed then [] else
-        if value report.db_after eid "block/title" = value report.db_after eid name
-        then ["block/title"; name] else [name] in
-      actor, List.filter_map (fun attr -> changed attr display_name) names
-        @ Option.to_list (changed "logseq.property.user/avatar" avatar)
+      let user_name = "logseq.property.user/name" in
+      let names = if current "block/title" = current user_name
+        then ["block/title"; user_name] else [user_name] in
+      actor, List.filter_map (fun attr -> changed attr name) names
+        @ Option.to_list (changed "logseq.property.user/avatar" identity.avatar)
     | None ->
       let actor = Ds.Temp_id "created-by" in
       let now = Int64.of_float (Unix.gettimeofday () *. 1000.) in
       let attributes = ["block/uuid", Ds.One_value (Ds.Uuid identity.uuid);
         "block/name", Ds.One_value (Ds.String identity.username);
-        "block/title", Ds.One_value (Ds.String display_name);
+        "block/title", Ds.One_value (Ds.String name);
         "block/created-at", Ds.One_value (Ds.Int64 now);
         "block/updated-at", Ds.One_value (Ds.Int64 now);
-        "logseq.property.user/name", Ds.One_value (Ds.String display_name);
+        "logseq.property.user/name", Ds.One_value (Ds.String name);
         "logseq.property.user/email", Ds.One_value (Ds.String identity.email)] in
-      let attributes = if avatar = "" then attributes
-        else ("logseq.property.user/avatar", Ds.One_value (Ds.String avatar)) :: attributes in
+      let attributes = if identity.avatar = "" then attributes
+        else ("logseq.property.user/avatar", Ds.One_value (Ds.String identity.avatar)) :: attributes in
       let attributes = match Ds.entid report.db_after "db/ident" (Ds.Keyword "logseq.class/Page") with
         | Some page -> ("block/tags", Ds.Many_values [Ds.Ref page]) :: attributes
         | None -> attributes in
