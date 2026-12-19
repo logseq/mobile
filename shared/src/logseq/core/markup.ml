@@ -280,17 +280,25 @@ let emphasis_math span =
     | Ok nodes -> Inline.concat_plains_without_pos nodes
     | Error _ -> [Inline.Plain text] in
   let rec expand ~literal = function
-    | Inline.Plain text when not literal && String.contains text '[' ->
-      split (Inline.nested_link_or_link config) text |> List.concat_map (parse_text ~literal)
-    | node -> parse_text ~literal node
-  and parse_text ~literal = function
     | Inline.Plain text ->
-      let math = lift3 (fun start node stop -> match node with
-        | Inline.Latex_Fragment (Inline.Inline _) -> node
-        | _ -> Inline.Plain (String.sub text start (stop - start)))
-          pos (Inline.latex_fragment config) pos in
+      (* Let nested styles match across links. Only reject a math candidate
+         when its closing delimiter belongs to a link, e.g. a dollar in a URL. *)
+      let rec crosses_link start stop =
+        match String.index_from_opt text start '[' with
+        | Some i when not literal && i < stop ->
+          let link_end = advance i *> Inline.nested_link_or_link config *> pos in
+          (match parse_string ~consume:Consume.Prefix link_end text with
+           | Ok last -> last >= stop || crosses_link last stop
+           | Error _ -> crosses_link (i + 1) stop)
+        | _ -> false in
+      let math = pos >>= fun start -> Inline.latex_fragment config >>= fun node ->
+        pos >>= fun stop -> match node with
+        | Inline.Latex_Fragment (Inline.Inline _) ->
+          if crosses_link start stop then fail "delimiter inside link" else return node
+        | _ -> return (Inline.Plain (String.sub text start (stop - start))) in
       let child = if literal then math else
-        choice [math; Inline.emphasis config; Inline.subscript config; Inline.superscript config] in
+        choice [math; Inline.emphasis config; Inline.subscript config;
+          Inline.superscript config; Inline.nested_link_or_link config] in
       List.map descend (split child text)
     | node -> [descend node]
   and descend = function

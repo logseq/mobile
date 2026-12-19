@@ -160,6 +160,14 @@ let emphasized_inline_math_preserves_parser_boundaries () =
       ]) ]
     (parse_bare "**pay $5 for [item](https://example.org/$id) and $x$**");
   check_eq
+    [ Markup_emphasis ("bold", [
+        Markup_emphasis ("italic", [
+          Markup_text "see "; Markup_link ("https://example.org", [Markup_text "docs"])
+        ]);
+        Markup_text " and "; Markup_math ("x_{i} + y_{j}", false)
+      ]) ]
+    (parse_bare "**_see [docs](https://example.org)_ and $x_{i} + y_{j}$**");
+  check_eq
     [
       Markup_emphasis
         ( "bold"
