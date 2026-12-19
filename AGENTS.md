@@ -54,7 +54,14 @@ See [Attaching files with GitHub CLI](https://docs.github.com/en/github-cli/gith
 
 ## Cursor Cloud specific instructions
 
-Cloud Agent VMs are Linux. They cannot run Xcode, the iOS simulator, or `swift test`. Do not try to start those from this environment.
+There are two Cloud Agent environment files:
+
+- [`.cursor/environment.json`](.cursor/environment.json) — **macOS** (`"platform": "macos"`, Xcode 27.2). Use this for iOS Simulator builds, the OCaml core, and Android JVM / native arm64 work. Nested virtualization and Docker are not available on macOS.
+- [`.cursor/environment.linux.json`](.cursor/environment.linux.json) — **Ubuntu** with `"virtualization": "nested"`. Use this for the OCaml core gate and the Android emulator. Point a separate Linux environment at this file in the Cloud Agents dashboard.
+
+macOS Builds run `.cursor/base-install-macos.sh` then `.cursor/install-macos.sh` (Homebrew opam 5.5.0, Android SDK, duniverse, Dune cache, iOS Simulator OCaml toolchain, SwiftPM, Gradle). Linux Builds run the matching `.cursor/base-install-linux.sh` / `.cursor/install-linux.sh` wrappers around [`scripts/cloud-agent-install.sh`](scripts/cloud-agent-install.sh).
+
+Do not run `swift test`. Do not switch or install Xcode in the install scripts; the environment file pins it. Do not start Android emulators or Maestro unless that stack is in scope.
 
 The Linux-runnable surface is the OCaml core in `shared/native/` (inbox capture, DataScript model, RPC, SQLite persistence). There is no in-repo HTTP server; the app's default API is `https://api.logseq.io`. Local sync testing can explicitly override it with `http://127.0.0.1:8787` from the separate Logseq server repository.
 
@@ -81,10 +88,12 @@ opam install . --deps-only --yes --with-test
 
 `opam init` on this VM must use `--disable-sandboxing`. New shells need `eval $(opam env --switch=5.5.0)` unless `.bashrc` already loads it.
 
+On macOS 26 with the Xcode 27 SDK, create the switch with `ac_cv_func_pipe2=no ac_cv_func_dup3=no` (`.cursor/base-install-macos.sh` does this). Autoconf otherwise enables `pipe2`/`dup3`, and `dune build` SIGSEGVs. `opam-monorepo pull` also crashes on that combination; macOS Cloud Agent install uses `.cursor/vendor-duniverse.py` instead.
+
 A representative core action is the Swift FFI RPC `dispatch` / `send`, which optimistic-captures a journal block (see `shared/test/logseq/rpc_test.ml` and `dune build @shared/native/runtest`).
 
 - Avoid O(n²) `List` patterns such as `List.concat` and repeated `List.append` on large sequences; when the project already depends on the `rrbvec` package, use `Rrbvec` vectors instead.
 
 ### iOS / Android
 
-On a Mac, follow the [iOS setup guide](CONTRIBUTING.md#ios) to build and run the app. Native core builds (`scripts/build-mobile-ios-*.sh`, `scripts/build-android-native.sh`) bootstrap their own cross toolchains under `_build/` via the `scripts/bootstrap-*.sh` helpers. Do not start Android emulators or Maestro from Cloud Agent unless that stack is explicitly in scope.
+On a Mac (including macOS Cloud Agents), follow the [iOS setup guide](CONTRIBUTING.md#ios) to build and run the app. Native core builds (`scripts/build-mobile-ios-*.sh`, `scripts/build-android-native.sh`) bootstrap their own cross toolchains under `_build/` via the `scripts/bootstrap-*.sh` helpers. Android emulator tests belong on the Linux environment with nested virtualization, not on macOS.

@@ -61,6 +61,10 @@ checkout_ocaml_source() {
 if [[ ! -f $host_stamp || ! -x $host_prefix/bin/ocamlopt.opt ]]; then
   (
     checkout_ocaml_source
+    # Xcode 27's macOS SDK advertises pipe2/dup3 as macOS 27+. Link-only
+    # configure tests succeed on macOS 26, then Unix.pipe SIGSEGVs.
+    ac_cv_func_pipe2=no \
+    ac_cv_func_dup3=no \
     ./configure \
       --disable-ocamldoc \
       --disable-ocamltest \

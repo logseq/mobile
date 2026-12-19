@@ -1,0 +1,6 @@
+{
+  "platform": "ubuntu",
+  "virtualization": "nested",
+  "baseInstall": "bash .cursor/base-install-linux.sh",
+  "install": "bash .cursor/install-linux.sh"
+}

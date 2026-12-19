@@ -1,0 +1,8 @@
+{
+  "platform": "macos",
+  "macos": {
+    "xcode": "27.2"
+  },
+  "baseInstall": "bash .cursor/base-install-macos.sh",
+  "install": "bash .cursor/install-macos.sh"
+}

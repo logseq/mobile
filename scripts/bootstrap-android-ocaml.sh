@@ -71,6 +71,8 @@ checkout_ocaml_source() {
 build_host_compiler() {
   (
     checkout_ocaml_source
+    ac_cv_func_pipe2=no \
+    ac_cv_func_dup3=no \
     ./configure \
       --disable-ocamldoc \
       --disable-ocamltest \
