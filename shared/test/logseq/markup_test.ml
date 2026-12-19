@@ -161,12 +161,33 @@ let emphasized_inline_math_preserves_parser_boundaries () =
     (parse_bare "**pay $5 for [item](https://example.org/$id) and $x$**");
   check_eq
     [ Markup_emphasis ("bold", [
+        Markup_text "Pay $5 for ";
+        Markup_link ("https://example.org", [Markup_text "admission"]);
+        Markup_text "—"; Markup_math ("p", false); Markup_text " after fees"
+      ]) ]
+    (parse_bare "**Pay $5 for [admission](https://example.org)—$p$ after fees**");
+  check_eq
+    [ Markup_emphasis ("bold", [
         Markup_emphasis ("italic", [
           Markup_text "see "; Markup_link ("https://example.org", [Markup_text "docs"])
         ]);
         Markup_text " and "; Markup_math ("x_{i} + y_{j}", false)
       ]) ]
     (parse_bare "**_see [docs](https://example.org)_ and $x_{i} + y_{j}$**");
+  let url = "https://en.wikipedia.org/wiki/Java_(programming_language)" in
+  check_eq
+    [ Markup_emphasis ("bold", [
+        Markup_emphasis ("italic", [Markup_text "see "; Markup_link (url, [Markup_text "Java"])]);
+        Markup_text " and "; Markup_math ("x", false)
+      ]) ]
+    (parse_bare ("**_see [Java](" ^ url ^ ")_ and $x$**"));
+  check_eq
+    [ Markup_emphasis ("bold", [
+        Markup_emphasis ("italic", [Markup_text "see"]);
+        Markup_math ("p", false);
+        Markup_emphasis ("italic", [Markup_text "now"])
+      ]) ]
+    (parse_bare "**_see_$p$_now_**");
   check_eq
     [
       Markup_emphasis

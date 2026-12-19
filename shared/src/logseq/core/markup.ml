@@ -265,55 +265,56 @@ let emphasis = function
 
 let escaped_hash_or_backslash = Str.regexp {|\\[\\#]|}
 
-(* mldoc's nested emphasis grammar omits TeX and may consume its subscript
-   braces. Start from the original emphasis span to retain code boundaries,
-   then add math to the nested grammar without enabling tags or embeds. *)
+(* mldoc omits math in nested emphasis and can consume TeX subscript braces.
+   Keep links and code intact, then recognize math in the remaining prose.
+   Let mldoc handle the emphasis delimiters around these indivisible nodes. *)
 let emphasis_math span =
   let paired c = match String.index_opt span c with
     | None -> false
     | Some i -> String.contains_from span (i + 1) c in
-  if not (paired '$' || paired '\\') then None else
+  if not (paired '$' || paired '\\') || String.contains span '\000' then None else
   let open Angstrom in
-  let found = ref false in
   let split parser text =
     match parse_string ~consume:Consume.All (many1 (parser <|> Inline.plain config)) text with
     | Ok nodes -> Inline.concat_plains_without_pos nodes
     | Error _ -> [Inline.Plain text] in
-  let rec expand ~literal = function
+  let math = function
     | Inline.Plain text ->
-      (* Let nested styles match across links. Only reject a math candidate
-         when its closing delimiter belongs to a link, e.g. a dollar in a URL. *)
-      let rec crosses_link start stop =
-        match String.index_from_opt text start '[' with
-        | Some i when not literal && i < stop ->
-          let link_end = advance i *> Inline.nested_link_or_link config *> pos in
-          (match parse_string ~consume:Consume.Prefix link_end text with
-           | Ok last -> last >= stop || crosses_link last stop
-           | Error _ -> crosses_link (i + 1) stop)
-        | _ -> false in
-      let math = pos >>= fun start -> Inline.latex_fragment config >>= fun node ->
-        pos >>= fun stop -> match node with
-        | Inline.Latex_Fragment (Inline.Inline _) ->
-          if crosses_link start stop then fail "delimiter inside link" else return node
-        | _ -> return (Inline.Plain (String.sub text start (stop - start))) in
-      let child = if literal then math else
-        choice [math; Inline.emphasis config; Inline.subscript config;
-          Inline.superscript config; Inline.nested_link_or_link config] in
-      List.map descend (split child text)
-    | node -> [descend node]
-  and descend = function
-    (* mldoc treats the body of triple emphasis as literal text. *)
-    | Inline.Emphasis (`Italic, [Inline.Emphasis (`Bold, children)]) ->
-      Inline.Emphasis (`Italic, [Inline.Emphasis (`Bold, List.concat_map (expand ~literal:true) children)])
-    | Inline.Emphasis (style, children) -> Inline.Emphasis (style, List.concat_map (expand ~literal:false) children)
-    | Inline.Latex_Fragment (Inline.Inline _) as node -> found := true; node
-    | node -> node in
-  match parse_string ~consume:Consume.All (Inline.emphasis config) span with
-  | Ok node ->
-    (match descend node with
-     | Inline.Emphasis (_, children) when !found -> Some children
-     | _ -> None)
-  | _ -> None
+      let fragment = lift3 (fun start node stop -> match node with
+        | Inline.Latex_Fragment (Inline.Inline _) -> node
+        | _ -> Inline.Plain (String.sub text start (stop - start)))
+          pos (Inline.latex_fragment config) pos in
+      split fragment text
+    | node -> [node] in
+  let triple = S.starts_with ~prefix:"***" span || S.starts_with ~prefix:"___" span in
+  let links = function
+    | Inline.Plain text when not triple && String.contains text '[' ->
+      split (Inline.nested_link_or_link config) text
+    | node -> [node] in
+  let nodes = split Inline.md_code span |> List.concat_map links |> List.concat_map math in
+  if not (List.exists (function Inline.Latex_Fragment _ -> true | _ -> false) nodes) then None
+  else
+    (* The marker cannot occur in the input. Punctuation on each side lets
+       an adjacent underscore open or close italics as it did before. *)
+    let marker = ".\000." in
+    let boundary = Str.regexp_string marker in
+    let tokens = Queue.create () in
+    let mask = function
+      | Inline.Plain text -> text
+      | node -> Queue.add node tokens; marker in
+    let masked = String.concat "" (List.map mask nodes) in
+    let rec restore = function
+      | Inline.Emphasis (style, children) -> [Inline.Emphasis (style, List.concat_map restore children)]
+      | Inline.Plain text when String.contains text '\000' ->
+        Str.full_split boundary text |> List.map (function
+          | Str.Text part -> Inline.Plain part
+          | Str.Delim _ -> Queue.take tokens)
+      | node -> [node] in
+    match parse_string ~consume:Consume.All (Inline.nested_emphasis config) masked with
+    | Ok (Inline.Emphasis (_, children)) ->
+      let parsed = List.concat_map restore children in
+      if Queue.is_empty tokens then Some parsed else None
+    | _ -> None
 
 let rec tag_part node =
   match node with
