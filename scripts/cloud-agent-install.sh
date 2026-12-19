@@ -40,12 +40,12 @@ opam pin add -n -y melange-transit-native git+https://github.com/logseq/melange-
 
 # Fresh switch: install deps then drop lockfile-vendored packages (duniverse owns them).
 # Re-runs skip the heavy deps pass when melange + opam-monorepo are already present.
-if ! opam list --installed --short | grep -qx 'opam-monorepo'; then
+if ! opam list --color=never --installed --short | grep -qx 'opam-monorepo'; then
   opam install . --deps-only --yes --with-test --assume-depexts
   if [ -f logseq.opam.locked ]; then
     comm -12 \
       <(grep -oE '"[a-zA-Z0-9_.-]+" \{= "[^"]*" & \?vendor\}' logseq.opam.locked | cut -d'"' -f2 | sort) \
-      <(opam list --installed --short | sort) \
+      <(opam list --color=never --installed --short | sort) \
       | xargs -r opam remove -y || true
   fi
   opam install -y melange.7.0.1-55
@@ -95,7 +95,7 @@ printf '(lang dune 3.0)\n(cache enabled)\n' > "$HOME/.config/dune/config"
 
 ocaml -version
 dune --version
-test "$(opam --version)" = "2.6.1"
+test "$(opam --color=never --version)" = "2.6.1"
 test "$(ocamlc -version)" = "5.5.2"
 test "$(dune --version)" = "3.24.2"
 case "$(melc --version 2>/dev/null || true)" in

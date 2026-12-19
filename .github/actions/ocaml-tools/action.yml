@@ -54,7 +54,7 @@ runs:
           echo "$sha256  $HOME/.local/bin/opam" | shasum -a 256 -c
         fi
         chmod +x "$HOME/.local/bin/opam"
-        test "$("$HOME/.local/bin/opam" --version)" = "2.6.1"
+        test "$("$HOME/.local/bin/opam" --color=never --version)" = "2.6.1"
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
     - name: Install host tools
@@ -83,9 +83,9 @@ runs:
     - name: Verify pinned OCaml toolchain
       shell: bash
       run: |
-        test "$(opam --version)" = "2.6.1"
-        test "$(opam exec -- ocamlc -version)" = "5.5.2"
-        test "$(opam exec -- dune --version)" = "3.24.2"
+        test "$(opam --color=never --version)" = "2.6.1"
+        test "$(opam exec --color=never -- ocamlc -version)" = "5.5.2"
+        test "$(opam exec --color=never -- dune --version)" = "3.24.2"
         # Host tools are pinned here; companion packages are built from the
         # locked vendored sources, so verify their exact lock entries too.
         for pin in \

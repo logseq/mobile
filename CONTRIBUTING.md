@@ -32,9 +32,9 @@ Melange, js_of_ocaml, and the Dune companion libraries are built from the locked
 Do not upgrade any of these tools independently. Any version change needs explicit coordinated approval and must update `logseq.opam.locked`, CI tool setup and cache keys, bootstrap defaults, assertions, and docs together, then rerun the lock, core tests, and target builds. Check the active toolchain and locked companion versions after dependencies are installed:
 
 ```sh
-test "$(opam --version)" = "2.6.1"
-test "$(opam exec --switch=5.5.2 -- ocamlc -version)" = "5.5.2"
-test "$(opam exec --switch=5.5.2 -- dune --version)" = "3.24.2"
+test "$(opam --color=never --version)" = "2.6.1"
+test "$(opam exec --color=never --switch=5.5.2 -- ocamlc -version)" = "5.5.2"
+test "$(opam exec --color=never --switch=5.5.2 -- dune --version)" = "3.24.2"
 grep -E '"(ocaml|dune|dune-build-info|dune-configurator|melange|js_of_ocaml|js_of_ocaml-compiler|js_of_ocaml-ppx)" \{' logseq.opam.locked
 ```
 
