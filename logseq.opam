@@ -5,8 +5,8 @@ maintainer: ["Logseq <hello@logseq.com>"]
 authors: ["Logseq"]
 license: "AGPL-3.0-only"
 depends: [
+  "dune" {>= "3.17"}
   "ocaml" {= "5.5.2"}
-  "dune" {>= "3.17" & = "3.24.2"}
   "datascript_ocaml"
   "datascript-ocaml-native"
   "melange-edn-native"

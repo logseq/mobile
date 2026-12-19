@@ -13,7 +13,6 @@
  (allow_empty)
  (depends
   (ocaml (= 5.5.2))
-  (dune (= 3.24.2))
   datascript_ocaml
   datascript-ocaml-native
   melange-edn-native

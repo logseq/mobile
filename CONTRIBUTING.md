@@ -14,7 +14,7 @@ Run the commands from the repository root unless a step changes directories. Use
 
 ### Shared core setup
 
-The native app builds and shared tests need Git, Python 3, opam 2.6.1, OCaml 5.5.2, Dune 3.24.2, and the pinned sources in `duniverse/`. Exact tool versions are declared in `dune-project`; edit it and regenerate `logseq.opam` with Dune instead of editing the opam file by hand. You also need GitHub access to the Logseq dependencies, including LUI. The first build downloads source archives and bootstraps the mobile cross-compiler when needed.
+The native app builds and shared tests need Git, Python 3, opam 2.6.1, OCaml 5.5.2, Dune 3.24.2, and the pinned sources in `duniverse/`. Package dependencies are declared in `dune-project` (Dune minimum comes from its `lang`; CI and locks pin Dune 3.24.2); edit it and regenerate `logseq.opam` with Dune instead of editing the opam file by hand. You also need GitHub access to the Logseq dependencies, including LUI. The first build downloads source archives and bootstraps the mobile cross-compiler when needed.
 
 On a fresh opam installation, run `opam init --bare` first. Skip the first command below if you already have the `5.5.2` switch.
 
