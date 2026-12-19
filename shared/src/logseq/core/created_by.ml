@@ -65,18 +65,25 @@ let additions identity (report : Ds.tx_report) =
         Hashtbl.replace targets datom.e ()
     end) report.tx_data;
   if Hashtbl.length targets = 0 && not !authored_reaction then [] else
+  let name = if identity.full_name = "" then identity.username else identity.full_name in
   let actor, create = match actor_eid with
     | Some eid ->
       let actor = Ds.Entity_id eid in
+      let current = value report.db_after eid in
       let changed attr contents =
-        if contents = "" || value report.db_after eid attr = Some (Ds.String contents) then None
-        else Some (Ds.Add (actor, attr, Ds.String contents)) in
-      actor, List.filter_map (fun (attr, contents) -> changed attr contents)
-        ["logseq.property.user/name", identity.full_name; "logseq.property.user/avatar", identity.avatar]
+        match current attr, contents with
+        | None, "" -> None
+        | Some (Ds.String old), text when old = text -> None
+        | _, "" -> Some (Ds.Retract (actor, attr, None))
+        | _ -> Some (Ds.Add (actor, attr, Ds.String contents)) in
+      let user_name = "logseq.property.user/name" in
+      let names = if current "block/title" = current user_name
+        then ["block/title"; user_name] else [user_name] in
+      actor, List.filter_map (fun attr -> changed attr name) names
+        @ Option.to_list (changed "logseq.property.user/avatar" identity.avatar)
     | None ->
       let actor = Ds.Temp_id "created-by" in
       let now = Int64.of_float (Unix.gettimeofday () *. 1000.) in
-      let name = if identity.full_name = "" then identity.username else identity.full_name in
       let attributes = ["block/uuid", Ds.One_value (Ds.Uuid identity.uuid);
         "block/name", Ds.One_value (Ds.String identity.username);
         "block/title", Ds.One_value (Ds.String name);

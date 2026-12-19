@@ -392,6 +392,7 @@ internal fun OutlinerEditor(
         }
     }
     LaunchedEffect(focusEnabled, ime, density) {
+        if (!focusEnabled) return@LaunchedEffect
         var imeWasVisible = false
         var shownBottom = 0
         var dismissalPending = false

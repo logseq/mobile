@@ -9,6 +9,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -25,6 +27,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.logseq.logseq.AccountProfile
+import com.logseq.logseq.ProfilePhotoEdit
 import com.logseq.logseq.R
 import com.logseq.logseq.ProfileAvatarCache
 import java.io.ByteArrayOutputStream
@@ -37,15 +40,15 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun AccountProfileSheet(
     readProfile: suspend () -> AccountProfile,
-    updateProfile: suspend (String, ByteArray?) -> Unit,
+    updateProfile: suspend (String, ProfilePhotoEdit) -> Unit,
     dismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf("") }
-    var originalName by remember { mutableStateOf("") }
+    var account by remember { mutableStateOf(AccountProfile("", null)) }
     var originalPhoto by remember { mutableStateOf<Bitmap?>(null) }
-    var photo by remember { mutableStateOf<ByteArray?>(null) }
+    var photo by remember { mutableStateOf<ProfilePhotoEdit>(ProfilePhotoEdit.Unchanged) }
     var loading by remember { mutableStateOf(true) }
     var saving by remember { mutableStateOf(false) }
     var processing by remember { mutableStateOf(false) }
@@ -58,10 +61,9 @@ import kotlinx.coroutines.withContext
         loadFailed = false
         error = 0
         try {
-            val profile = readProfile()
-            name = profile.fullName
-            originalName = profile.fullName
-            originalPhoto = profile.photo?.let { withContext(Dispatchers.IO) { ProfileAvatarCache.image(context, it) } }
+            account = readProfile()
+            name = account.fullName
+            originalPhoto = account.photo?.let { withContext(Dispatchers.IO) { ProfileAvatarCache.image(context, it) } }
         } catch (failure: CancellationException) {
             throw failure
         } catch (_: Exception) {
@@ -79,7 +81,7 @@ import kotlinx.coroutines.withContext
             processing = true
             error = 0
             try {
-                photo = withContext(Dispatchers.IO) { compressPhoto(context.contentResolver, uri) }
+                photo = ProfilePhotoEdit.Replace(withContext(Dispatchers.IO) { compressPhoto(context.contentResolver, uri) })
             } catch (failure: CancellationException) {
                 throw failure
             } catch (_: Exception) {
@@ -90,31 +92,48 @@ import kotlinx.coroutines.withContext
         }
     }
 
+    val changed = name.trim() != account.fullName.trim() || photo != ProfilePhotoEdit.Unchanged
     ModalBottomSheet(onDismissRequest = { if (!saving) dismiss() }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(stringResource(R.string.account_profile_edit), style = MaterialTheme.typography.titleLarge)
                 TextButton(onClick = dismiss, enabled = !saving) { Text(stringResource(android.R.string.cancel)) }
             }
+            Text(stringResource(R.string.account_profile_help),
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (loading) CircularProgressIndicator()
             else if (loadFailed) {
                 TextButton(onClick = { scope.launch { load() } }) { Text(stringResource(R.string.account_profile_retry)) }
             } else {
-                val preview = remember(photo, originalPhoto) { photo?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } ?: originalPhoto }
-                TextButton(enabled = !saving && !processing, onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }) {
-                    if (preview != null) Image(preview.asImageBitmap(), null, Modifier.size(44.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-                    else Surface(Modifier.size(44.dp), shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
-                        Box(contentAlignment = Alignment.Center) { Text(name.take(1).uppercase()) }
+                val preview = remember(photo, originalPhoto) {
+                    when (val edit = photo) {
+                        ProfilePhotoEdit.Unchanged -> originalPhoto
+                        ProfilePhotoEdit.Remove -> null
+                        is ProfilePhotoEdit.Replace -> BitmapFactory.decodeByteArray(edit.bytes, 0, edit.bytes.size)
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Text(stringResource(R.string.account_profile_change_photo))
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(enabled = !saving && !processing, onClick = {
+                        picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    }) {
+                        if (preview != null) Image(preview.asImageBitmap(), null, Modifier.size(44.dp).clip(CircleShape), contentScale = ContentScale.Crop)
+                        else Surface(Modifier.size(44.dp), shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
+                            Box(contentAlignment = Alignment.Center) { Text(name.take(1).uppercase()) }
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Text(stringResource(R.string.account_profile_change_photo))
+                    }
+                    if (photo is ProfilePhotoEdit.Replace || (photo == ProfilePhotoEdit.Unchanged && !account.photo.isNullOrBlank())) {
+                        TextButton(enabled = !saving && !processing, onClick = {
+                            photo = if (account.photo.isNullOrBlank()) ProfilePhotoEdit.Unchanged else ProfilePhotoEdit.Remove
+                        }) { Text(stringResource(R.string.account_profile_remove_photo)) }
+                    }
                 }
                 TextField(value = name, onValueChange = { name = it }, modifier = Modifier.fillMaxWidth().testTag("field.account.full-name"),
                     label = { Text(stringResource(R.string.account_profile_full_name)) }, singleLine = true,
                     enabled = !saving, keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words))
                 Button(
-                    enabled = !processing && !saving && name.codePointCount(0, name.length) <= 80 &&
-                        (name.isNotBlank() || originalName.isEmpty()) && (name.trim() != originalName || photo != null),
+                    enabled = !processing && !saving && changed && name.codePointCount(0, name.length) <= 80,
                     onClick = {
                         scope.launch {
                             saving = true

@@ -20,13 +20,45 @@ import org.junit.Test
 class AccountProfileTest {
     @get:Rule val ui = createComposeRule()
 
+    @Test fun clearingNameIsAnExplicitSave() {
+        var saved: String? = null
+        ui.setContent {
+            AccountProfileSheet(
+                readProfile = { AccountProfile("Ada Chen", null) },
+                updateProfile = { name, _ -> saved = name },
+                dismiss = {},
+            )
+        }
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("field.account.full-name").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithTag("field.account.full-name").performTextReplacement("")
+        ui.runOnIdle { assertEquals(null, saved) }
+        ui.onNodeWithText("Save").performClick()
+        ui.runOnIdle { assertEquals("", saved) }
+    }
+
+    @Test fun removingPhotoWorksEvenWhenThePreviewCannotLoad() {
+        var saved: ProfilePhotoEdit? = null
+        ui.setContent {
+            AccountProfileSheet(
+                readProfile = { AccountProfile("Ada Chen", "unavailable") },
+                updateProfile = { _, photo -> saved = photo },
+                dismiss = {},
+            )
+        }
+        ui.waitUntil(5_000) { ui.onAllNodesWithTag("field.account.full-name").fetchSemanticsNodes().isNotEmpty() }
+        ui.onNodeWithText("Remove photo").performClick()
+        ui.runOnIdle { assertEquals(null, saved) }
+        ui.onNodeWithText("Save").performClick()
+        ui.runOnIdle { assertEquals(ProfilePhotoEdit.Remove, saved) }
+    }
+
     @Test fun savesEditedNameWithoutReplacingThePhoto() {
         var savedName: String? = null
         ui.setContent {
             AccountProfileSheet(
                 readProfile = { AccountProfile("Ada Chen", null) },
                 updateProfile = { name, photo ->
-                    assertEquals(null, photo)
+                    assertEquals(ProfilePhotoEdit.Unchanged, photo)
                     savedName = name
                 },
                 dismiss = {},

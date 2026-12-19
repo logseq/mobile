@@ -8,4 +8,6 @@
     <string name="account_profile_load_failed">无法加载个人资料。</string>
     <string name="account_profile_save_failed">无法保存个人资料。</string>
     <string name="account_profile_photo_failed">无法处理这张照片。</string>
+    <string name="account_profile_help">所有图谱共用你的账号姓名和头像。下次在某个图谱中贡献内容时，该图谱会显示更新后的资料。</string>
+    <string name="account_profile_remove_photo">移除头像</string>
 </resources>

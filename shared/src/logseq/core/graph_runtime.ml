@@ -158,7 +158,17 @@ let refresh_search runtime =
 let search_index_pending runtime = runtime.search_index <> None
   && not (state runtime).search_index_is_fresh && not (state runtime).search_rebuild_failed
 
-let refresh_search_affected runtime before intent operations =
+(* Attribution can change an author's title outside the edited intent, both
+   when projecting a contribution and when rolling it back. *)
+let include_changed_author creator before after affected =
+  match creator with
+  | None -> affected
+  | Some (actor : Created_by.identity) ->
+    let title db = Option.bind (Ds.entid db "block/uuid" (Ds.Uuid actor.uuid))
+      (fun id -> Read.value db id "block/title") in
+    if title before = title after then affected else actor.uuid :: affected
+
+let refresh_search_affected ?creator runtime before intent operations =
   if (state runtime).search_index_is_fresh || (state runtime).search_rebuild <> None then
     match runtime.search_index with
     | Some search_index ->
@@ -168,13 +178,14 @@ let refresh_search_affected runtime before intent operations =
                | Some (Ds.One_value (Ds.Uuid uuid)) -> Some uuid | _ -> None)
            | Ds.Add (_, "block/uuid", Ds.Uuid uuid) -> Some uuid
            | _ -> None) operations in
+         let affected = include_changed_author creator before (db runtime)
+           (created @ Ops.affected_uuids before intent) in
          let version =
            if (state runtime).search_index_is_fresh then
              Graph_sqlite.search_source_version runtime.path
            else None
          in
-         Index.refresh_uuids_with_version search_index before (db runtime)
-           (created @ Ops.affected_uuids before intent) ~version
+         Index.refresh_uuids_with_version search_index before (db runtime) affected ~version
        with Failure _ ->
          runtime.state :=
            { !(runtime.state) with search_index_is_fresh = false; search_rebuild = None })
@@ -194,6 +205,7 @@ let refresh_search_after_rebase runtime before operations changed_uuids =
             operations
       in
       (try
+         let affected = include_changed_author (runtime.current_creator ()) before after affected in
          Graph_sqlite.set_search_version search_index.path None;
          (* Local writes are already indexed. An acknowledgement may change the
             persisted graph and sync metadata without changing any search rows. *)
@@ -775,7 +787,8 @@ let stage ?journal_tasks runtime (operation : Ops.pending_operation) =
           | _ -> false) report.tx_data
         then Error "Long block text is read-only on mobile"
         else Ok () in
-      let projected, tx, reversed = Journal_sync.capture_report ?creator:(runtime.current_creator ()) report in
+      let creator = runtime.current_creator () in
+      let projected, tx, reversed = Journal_sync.capture_report ?creator report in
       let local_properties = local_property_changes normalized.intent in
       let local_only = local_properties <> [] && tx = "[]" in
       if local_only then Graph_sqlite.store_local_properties runtime.path local_properties
@@ -803,7 +816,8 @@ let stage ?journal_tasks runtime (operation : Ops.pending_operation) =
          preserve_journal_selection runtime visible_before existing attributes
            (Ops.affected_uuids before normalized.intent)
        | _ -> ());
-      refresh_search_affected runtime before normalized.intent operations;
+      refresh_search_affected ?creator:(if projected == report.db_after then None else creator)
+        runtime before normalized.intent operations;
       (match previous with None -> refresh_split_page_cache runtime before normalized.intent | Some _ -> ());
       Ok ()
 

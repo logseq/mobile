@@ -8,4 +8,6 @@
     <string name="account_profile_load_failed">Could not load your profile.</string>
     <string name="account_profile_save_failed">Could not save your profile.</string>
     <string name="account_profile_photo_failed">Could not prepare the photo.</string>
+    <string name="account_profile_help">Your account name and photo identify you across all graphs. Changes appear in each graph the next time you contribute.</string>
+    <string name="account_profile_remove_photo">Remove photo</string>
 </resources>

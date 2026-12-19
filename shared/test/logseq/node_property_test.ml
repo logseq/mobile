@@ -75,6 +75,8 @@ let projection_and_navigation () =
 
 let inherited_empty_and_closed_values () =
   let db = Ds.db_with [
+    put R.gamma "block/tags" (Ds.Ref_to (Q.ref_uuid Q.project));
+    put Q.project "logseq.property.class/extends" (Ds.Ref_to (Q.ref_uuid Q.project));
     put Q.project "logseq.property.class/properties" (Ds.Ref_to (Ds.Ident R.summary));
     put Q.beta "block/tags" (Ds.Ref_to (Q.ref_uuid Q.project));
     Ds.RetractAttr (Q.ref_uuid Q.beta, R.summary);
@@ -84,7 +86,10 @@ let inherited_empty_and_closed_values () =
   let projected = result (read session Q.alpha) in
   check ~msg:"hidden property definitions stay hidden" (not (List.exists (fun p -> member "attr" p = `String R.summary) (properties projected)));
   check_eq (member "closed" (property R.score projected)) (`Bool true);
+  let leaf = Option.get (Ds.entid db "block/uuid" (Ds.Uuid R.gamma)) in
+  check ~msg:"hidden inherited fields do not add a shortcut" (not (Node_property.has_hidden_properties db leaf));
   let db = Ds.db_with [put R.summary_property "logseq.property/hide?" (Ds.Bool false)] db in
+  check ~msg:"an empty inherited field adds a property shortcut" (Node_property.has_hidden_properties db leaf);
   let session, _ = R.make_session db in
   check_eq ~msg:"tag-declared empty properties remain available for editing"
     (member "raw" (property R.summary (result (read session Q.beta)))) `Null
@@ -910,13 +915,27 @@ let empty_pages_expose_the_add_property_flow () =
       check ~msg:"new names offer explicit creation" (find ("property.add." ^ owner ^ ".create") <> -1);
       search "Summary";
       click ("property.add.option." ^ owner ^ "." ^ R.summary);
-      let body = List.find_map (function Model.NodePropertyEffect (_, _, body) -> Some (J.from_string body) | _ -> None)
-        (List.rev (App.model app).pending_effects) |> Option.get in
+      let effect_id, raw_body = List.find_map (function
+        | Model.NodePropertyEffect (id, _, body) -> Some (id, body)
+        | _ -> None) (List.rev (App.model app).pending_effects) |> Option.get in
+      let body = J.from_string raw_body in
       check_eq ~msg:"property creation stays bound to its graph" (member "graphId" body)
         (match (App.model app).selected_graph_id with Some graph -> `String graph | None -> `String "");
       check_eq (member "action" body) (`String "add");
       check_eq (member "blockUuid" body) (`String owner);
-      check_eq (member "attr" body) (`String R.summary)))) [Q.page; Q.project])
+      check_eq (member "attr" body) (`String R.summary);
+      App_test.send app (Model.DequeueEffect effect_id);
+      let response = Core_effect_test.execute session "node-property" ["text", `String raw_body] in
+      ignore (result response);
+      let snapshot = match Response_snapshot.decode_response (J.to_string response) with
+        | Ok value -> value | Error message -> fail message in
+      App_test.send app (Model.ApplyCoreSnapshot snapshot);
+      App_test.send app (Model.ResolveEffect (effect_id, true, J.to_string response));
+      App_test.flush app;
+      check_eq ~msg:"a successful add closes the picker" (find ("property.add." ^ owner ^ ".sheet")) (-1);
+      click ("property.add." ^ owner);
+      check ~msg:"the picker can add another property after a successful add"
+        (find ("property.add." ^ owner ^ ".sheet") <> -1)))) [Q.page; Q.project])
     [App_test.ios_backend; App_test.kotlin_backend]
 
 let create_named_property session owner title = Rpc_test.dispatch_json session "nodeProperty" (J.to_string (`Assoc [

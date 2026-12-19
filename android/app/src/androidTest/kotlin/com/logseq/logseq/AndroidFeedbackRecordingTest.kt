@@ -99,7 +99,7 @@ class AndroidFeedbackRecordingTest(private val scenario: String) {
             if (kind == "push-preference" && scenario == "notification-settings") {
                 val value = DiscussionPushPreferences.decode(effect.getString("text"))
                 runBlocking { AndroidDiscussionPush(pushTestContext).setPreferences(value, "", null) }
-            } else if (kind !in setOf("refresh-graphs", "persist-ui-session", "persist-composer-draft", "save-settings", "present-attachment")) {
+            } else if (kind !in setOf("refresh-graphs", "persist-ui-session", "persist-composer-draft", "save-settings", "present-attachment", "sync-pending", "report-error")) {
                 val response = request("executeEffect", effect.toString())
                 if (kind == "maintain-search-index") message = response else apply(response)
             }
@@ -599,6 +599,98 @@ class AndroidFeedbackRecordingTest(private val scenario: String) {
                     runCatching { ui.onNodeWithTag("button.outliner.selection.copy").assertIsDisplayed() }.isSuccess
                 }
                 pause()
+            }
+            "add-property", "block-deadline", "block-scheduled", "add-fourth" -> {
+                mount(1)
+                val block = uuid(11)
+                ui.onNodeWithTag("button.outliner.properties.$block").assertDoesNotExist()
+                if (scenario == "add-fourth") {
+                    for (label in listOf("A", "B", "C")) {
+                        val result = request("nodeProperty", JSONObject().put("blockUuid", block)
+                            .put("action", "create").put("title", "Field $label").toString())
+                        check(JSONObject(result).getBoolean("ok")) { "$label: " + result.take(300) }
+                        apply(result)
+                    }
+                }
+                ui.onNodeWithTag("button.outliner.zoom.$block.Journal content").performClick()
+                pause()
+                ui.onNodeWithTag("button.overflow-menu").performClick()
+                ui.onNodeWithTag("property.add.$block").performClick()
+                pause()
+                val field = if (scenario.startsWith("block-")) scenario.removePrefix("block-") else "description"
+                val attr = "logseq.property/$field"
+                ui.onNodeWithTag("property.add.option.$block.$attr").performScrollTo().performClick()
+                pause()
+                if (field != "description") {
+                    ui.onNodeWithTag("task-dates.input").performTextInput("January 1, 2030")
+                    ui.onNodeWithTag("task-dates.submit").performClick()
+                    pause()
+                    val properties = JSONObject(request("nodeProperties", block)).getJSONObject("result")
+                        .getJSONObject("nodeProperties").getJSONArray("properties")
+                    val rows = (0 until properties.length()).map(properties::getJSONObject)
+                    val refreshed = JSONObject(request("refresh")).getJSONObject("result").getJSONArray("outlinerRows")
+                    val saved = (0 until refreshed.length()).map { refreshed.getJSONObject(it).getJSONObject("block") }
+                        .single { it.getString("uuid") == block }
+                    assertTrue("Saving $field must apply the Task tag", saved.getBoolean("isTask"))
+                    assertTrue("No $field", rows.single { it.getString("attr") == attr }.optString("editorValue").isNotBlank())
+                }
+                if (field == "description") ui.onNodeWithTag("property.value.$block.$attr").assertIsDisplayed()
+                else ui.onNodeWithTag("property.inline.$block.$attr").assertIsDisplayed()
+                if (scenario == "block-deadline") {
+                    ui.onNodeWithTag("properties.expand.$block").performClick()
+                    val scheduled = ui.onNodeWithTag("property.inline.$block.logseq.property/scheduled")
+                    scheduled.assertDoesNotExist()
+                    ui.onNode(hasTestTag("property.value.$block.$attr") and
+                        hasAnyAncestor(hasTestTag("property.inline.$block.$attr"))).performClick()
+                    pause()
+                    ui.onNodeWithTag("task-dates.input").performTextReplacement("January 2, 2030")
+                    ui.onNodeWithTag("task-dates.submit").performClick()
+                    pause()
+                    scheduled.assertDoesNotExist()
+                }
+                if (scenario == "add-property") {
+                    ui.onNodeWithTag("button.navigation.back").performClick()
+                    pause()
+                    ui.onNodeWithTag("button.outliner.properties.$block").assertIsDisplayed().performClick()
+                    pause()
+                    ui.onNodeWithTag("property.value.$block.$attr").assertIsDisplayed()
+                }
+            }
+            "editor-date", "slash-date" -> {
+                mount(1)
+                val block = uuid(11)
+                ui.onNodeWithTag("outliner-block-content-$block").performClick()
+                pause()
+                val editor = ui.onNodeWithTag("field.outliner.block.$block", useUnmergedTree = true)
+                val field = if (scenario == "slash-date") "deadline" else "scheduled"
+                if (scenario == "slash-date") {
+                    editor.performTextReplacement("Edited ")
+                    pause()
+                    editor.performTextInput("/")
+                    pause()
+                    editor.performTextInput("dead")
+                    ui.runOnIdle { NativeEditorInput.flush() }
+                    ui.waitUntil(5000) {
+                        drain()
+                        ui.onAllNodesWithTag("button.outliner.autocomplete.0").fetchSemanticsNodes().isNotEmpty()
+                    }
+                    pause()
+                    ui.onNodeWithTag("button.outliner.autocomplete.0").performClick()
+                } else {
+                    ui.onNodeWithTag("button.outliner.editor.task").performClick()
+                    pause()
+                    editor.performTextReplacement("Edited")
+                    ui.onNodeWithTag("button.outliner.editor.scheduled").performClick()
+                }
+                pause()
+                ui.onNodeWithTag("task-dates.input").performTextInput("January 1, 2030")
+                ui.onNodeWithTag("task-dates.submit").performClick()
+                pause()
+                val properties = JSONObject(request("nodeProperties", uuid(11))).getJSONObject("result")
+                    .getJSONObject("nodeProperties").getJSONArray("properties")
+                assertTrue("Saved $field", (0 until properties.length()).map(properties::getJSONObject)
+                    .any { it.getString("attr") == "logseq.property/$field" && it.optString("editorValue").isNotBlank() })
+                editor.assertTextContains("Edited", substring = true)
             }
             "natural-date" -> {
                 mount(1)

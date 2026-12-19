@@ -858,6 +858,9 @@ let native_outliner_row ?payload_model_source ~allow_drag ~trailing_inset model_
         if icon = "" then `Null else Yojson.Basic.from_string icon);
       "markup", (try Yojson.Basic.from_string row.markup_json with _ -> `List []);
       "depth", `Int row.depth; "hasChildren", `Bool row.has_children;
+      "propertiesLabel", (if not row.has_children && metadata_member "hasHiddenProperties" row = `Bool true
+        && View_base.active_node_uuid current <> row.row_uuid
+        then `String (View_base.tr current "Show properties") else `String "");
       "collapsed", `Bool row.is_collapsed; "isAsset", `Bool row.is_asset;
       "assetType", `String (View_base.outliner_row_asset_type row);
       "imageDimensions", metadata_member "imageDimensions" row;

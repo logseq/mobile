@@ -78,13 +78,15 @@ internal class CognitoAuthProvider(context: Context, transport: CognitoUserPool?
         return AccountProfile(value("name").orEmpty(), value("picture"))
     }
 
-    suspend fun updateProfile(fullName: String, photo: ByteArray?) {
+    suspend fun updateProfile(fullName: String, photo: ProfilePhotoEdit) {
         val tokens = checkNotNull(sessionTokens(needsAccess = true))
         val attributes = JSONArray().put(JSONObject().put("Name", "name").put("Value", fullName))
-        if (photo != null) {
-            val url = uploadProfilePhoto(photo, checkNotNull(tokens.idToken))
-            attributes.put(JSONObject().put("Name", "picture").put("Value", url))
+        val picture = when (photo) {
+            ProfilePhotoEdit.Unchanged -> null
+            ProfilePhotoEdit.Remove -> ""
+            is ProfilePhotoEdit.Replace -> uploadProfilePhoto(photo.bytes, checkNotNull(tokens.idToken))
         }
+        if (picture != null) attributes.put(JSONObject().put("Name", "picture").put("Value", picture))
         val response = transport.post("UpdateUserAttributes", JSONObject().put("AccessToken", tokens.accessToken)
             .put("UserAttributes", attributes))
         check(!response.has("__type"))
@@ -240,6 +242,12 @@ internal class CognitoAuthProvider(context: Context, transport: CognitoUserPool?
         val interactiveOperations = setOf("InitiateAuth", "RespondToAuthChallenge", "SignUp", "ConfirmSignUp",
             "ResendConfirmationCode", "ForgotPassword", "ConfirmForgotPassword", "AssociateSoftwareToken", "VerifySoftwareToken")
     }
+}
+
+internal sealed interface ProfilePhotoEdit {
+    data object Unchanged : ProfilePhotoEdit
+    data object Remove : ProfilePhotoEdit
+    class Replace(val bytes: ByteArray) : ProfilePhotoEdit
 }
 
 internal data class AccountProfile(val fullName: String, val photo: String?)
