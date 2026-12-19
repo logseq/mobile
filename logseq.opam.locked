@@ -140,7 +140,7 @@ depends: [
   "reason" {= "3.18.0" & ?vendor}
   "record_builder" {= "v0.17.0" & ?vendor}
   "result" {= "1.5" & ?vendor}
-  "sedlex" {= "3.7" & ?vendor}
+  "sedlex" {= "3.8.1" & ?vendor}
   "seq" {= "base+dune" & ?vendor}
   "sexp_pretty" {= "v0.17.0" & ?vendor}
   "sexplib" {= "v0.17.0" & ?vendor}
@@ -686,8 +686,8 @@ pin-depends: [
     "https://github.com/janestreet/result/releases/download/1.5/result-1.5.tbz"
   ]
   [
-    "sedlex.3.7"
-    "https://github.com/ocaml-community/sedlex/archive/refs/tags/v3.7.tar.gz"
+    "sedlex.3.8.1"
+    "https://github.com/ocaml-community/sedlex/releases/download/v3.8.1/sedlex-3.8.1.tbz"
   ]
   ["seq.base+dune" "https://github.com/c-cube/seq/archive/0.2.2.tar.gz"]
   [
@@ -1594,11 +1594,11 @@ x-opam-monorepo-duniverse-dirs: [
     ]
   ]
   [
-    "https://github.com/ocaml-community/sedlex/archive/refs/tags/v3.7.tar.gz"
+    "https://github.com/ocaml-community/sedlex/releases/download/v3.8.1/sedlex-3.8.1.tbz"
     "sedlex"
     [
-      "md5=893790268f68a1bb60dcc139f390a2d3"
-      "sha512=053bceea4944309705e6b8014381711a2c4f7f0ab235cd239e2d2f5a2dbd3efe1b1c2d533631a8545dacf563cdb5b7469fe53982ef79ace270ee8a4a471f1fe2"
+      "sha256=b8efae9d2a9a39c2ca2c43a2684f3fb686a8775329f7f9b07c3e3d8a2b7682d6"
+      "sha512=ae6ac8282b9e899a510745d64a817d06d908bc61f29530568323eb4145b3db38cf61a82575e2b4c15825f570f2b270ab885c3d27adedbbbe7cdad12510de6d80"
     ]
   ]
   [
