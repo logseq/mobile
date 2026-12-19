@@ -16,7 +16,6 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import com.logseq.logseq.AndroidE2EECrypto
 import com.logseq.logseq.AndroidHttpTransport
-import com.logseq.logseq.widgetRequest
 import org.json.JSONObject
 
 internal enum class BackgroundSyncResult { Success, Skipped, Retry }
@@ -37,7 +36,7 @@ internal data class WidgetTaskStatusChange(
     val expectedStatusUuid: String,
     val statusUuid: String,
 ) {
-    fun request(): String = widgetRequest("setWidgetTaskStatus", JSONObject()
+    fun request(): String = coreDispatchRequest("setWidgetTaskStatus", JSONObject()
         .put("graphId", graphId)
         .put("uuid", uuid)
         .put("expectedStatusUuid", expectedStatusUuid)

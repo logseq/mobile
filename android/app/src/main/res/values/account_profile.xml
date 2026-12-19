@@ -8,4 +8,11 @@
     <string name="account_profile_load_failed">Could not load your profile.</string>
     <string name="account_profile_save_failed">Could not save your profile.</string>
     <string name="account_profile_photo_failed">Could not prepare the photo.</string>
+    <string name="account_profile_account">Account</string>
+    <string name="account_profile_graph">This graph</string>
+    <string name="account_profile_help">Your name and photo appear with your contributions across graphs. To remove either, clear the name or remove the photo and save. Each graph updates when you next contribute.</string>
+    <string name="account_profile_graph_help">Choose how other members see you in this graph. Leave the name blank to use your account name.</string>
+    <string name="account_profile_display_name">Display name</string>
+    <string name="account_profile_hide_photo">Hide account photo</string>
+    <string name="account_profile_remove_photo">Remove photo</string>
 </resources>

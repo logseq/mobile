@@ -8,4 +8,11 @@
     <string name="account_profile_load_failed">无法加载个人资料。</string>
     <string name="account_profile_save_failed">无法保存个人资料。</string>
     <string name="account_profile_photo_failed">无法处理这张照片。</string>
+    <string name="account_profile_account">账号</string>
+    <string name="account_profile_graph">当前图谱</string>
+    <string name="account_profile_help">你的姓名和头像用于标识你在各个图谱中的贡献。清空姓名或移除头像后保存，即可从账号中清除对应信息。下次在各图谱中贡献内容时，个人资料会随之更新。</string>
+    <string name="account_profile_graph_help">设置其他成员在此图谱中看到的个人资料。留空则使用账号姓名。</string>
+    <string name="account_profile_display_name">显示名称</string>
+    <string name="account_profile_hide_photo">隐藏账号头像</string>
+    <string name="account_profile_remove_photo">移除头像</string>
 </resources>

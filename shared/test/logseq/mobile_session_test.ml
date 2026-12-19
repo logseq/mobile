@@ -214,6 +214,105 @@ let configured_identity_authors_new_nodes_and_survives_reopen () =
       page_uuid = "page"; parent_uuid = "page"; order = "a3"; created_at = 14 });
     check_eq ~msg:"invalid or removed identity never reuses a prior account" (author "anonymous") None)
 
+let graph_profile_updates_author_metadata () =
+  with_host (fun host directory ->
+    let module Ds = Datascript in
+    let module Graph = Mobile_graph in
+    let module Ops = Pending_ops in
+    let module U = Yojson.Basic.Util in
+    let graph = host.Mobile_session.database.Mobile_database.graph in
+    let active = Filename.concat directory "graph.sqlite" in
+    let checkpoint = Filename.concat directory "checkpoint" in
+    Graph_sqlite.prepare_staging active;
+    ignore (Ds.store (Graph_bootstrap.install_canonical_entities
+      (Ds.parse_tx_data_string Graph_bootstrap_data.transaction_edn
+       |> List.map Graph_bootstrap.normalize_scalar_maps) (Graph_store.storage active)));
+    (match Sync_checkpoint.save_checkpoint_atomic checkpoint (Sync_checkpoint.create "graph" "1" 7) with
+     | Ok () -> () | Error message -> fail message);
+    let call action fields = Mobile_session.call host (Yojson.Basic.to_string (`Assoc [
+      "apiVersion", `Int 1; "method", `String "dispatch";
+      "params", `Assoc ["action", `String action;
+        "payload", `String (Yojson.Basic.to_string (`Assoc fields))]])) |> Yojson.Basic.from_string in
+    let result action fields =
+      let response = call action fields in
+      if U.member "ok" response <> `Bool true then fail (Yojson.Basic.to_string response);
+      U.member "result" response in
+    let configure token = ignore (result "configure" ["graphId", `String "graph";
+      "baseUrl", `String "https://example.com"; "token", `String token]) in
+    let rich_token = "header.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJjb2duaXRvOnVzZXJuYW1lIjoiQWxpY2UiLCJlbWFpbCI6ImFsaWNlQGV4YW1wbGUuY29tIiwibmFtZSI6IkFkYSBDaGVuIiwicGljdHVyZSI6Imh0dHBzOi8vYXNzZXRzLmxvZ3NlcS5jb20vYWRhLmpwZyJ9.signature" in
+    let cleared_token = "header.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJjb2duaXRvOnVzZXJuYW1lIjoiQWxpY2UiLCJlbWFpbCI6ImFsaWNlQGV4YW1wbGUuY29tIiwibmFtZSI6IiIsInBpY3R1cmUiOiIifQ==.signature" in
+    configure "malformed-token";
+    ignore (result "openGraph" ["graphId", `String "graph"; "activePath", `String active;
+      "checkpointPath", `String checkpoint; "isEncrypted", `Bool false]);
+    configure rich_token;
+    ignore (result "completeGraphCatalog" ["baseUrl", `String "https://example.com";
+      "token", `String rich_token; "status", `Int 200;
+      "body", `String {|{"graphs":[{"graph-id":"graph","graph-name":"Shared","graph-e2ee?":false,"graph-ready-for-use?":true}]}|}]);
+    let alice = "00000000-0000-4000-8000-000000000001" in
+    let read_profile () = result "graphProfile" ["graphId", `String "graph"] in
+    let other = call "graphProfile" ["graphId", `String "other"] in
+    check_eq ~msg:"a different graph cannot read this profile" (U.member "ok" other) (`Bool false);
+    let initial = read_profile () in
+    check_eq (U.member "actorUuid" initial) (`String alice);
+    check_eq (U.member "displayName" initial) (`String "");
+    check_eq (U.member "hidePhoto" initial) (`Bool false);
+    let wrong_actor = call "setGraphProfile" ["graphId", `String "graph";
+      "actorUuid", `String "00000000-0000-4000-8000-000000000002";
+      "displayName", `String "Graph Pen"; "hidePhoto", `Bool true] in
+    check_eq ~msg:"another user's actor UUID is rejected" (U.member "ok" wrong_actor) (`Bool false);
+    let write_profile display_name hide_photo = ignore (result "setGraphProfile" [
+      "graphId", `String "graph"; "actorUuid", `String alice;
+      "displayName", `String display_name; "hidePhoto", `Bool hide_photo]) in
+    write_profile "Graph Pen" true;
+    let overridden = read_profile () in
+    check_eq (U.member "displayName" overridden) (`String "Graph Pen");
+    check_eq (U.member "hidePhoto" overridden) (`Bool true);
+    let database () = match !(graph.current) with
+      | Some opened -> Graph_runtime.db opened.read_runtime
+      | None -> fail "graph is not open" in
+    let actor_text attr =
+      let db = database () in
+      match Ds.entity db (Ds.Lookup_ref ("block/uuid", Ds.Uuid alice)) with
+      | None -> None
+      | Some actor ->
+        (match Ds.Entity.entity_attr_raw actor attr with
+         | Some (Ds.One_value (Ds.String text)) -> Some text
+         | _ -> None) in
+    let stage id intent =
+      match Graph.stage graph { Ops.operation_id = id; base_t = 7; state = Ops.Queued; intent } with
+      | Ok _ -> () | Error message -> fail message in
+    stage "page-create" (Ops.Create_page { uuid = "page"; title = "Project"; created_at = 10 });
+    check_eq ~msg:"new authorship uses the graph display name"
+      (actor_text "logseq.property.user/name") (Some "Graph Pen");
+    check_eq ~msg:"the graph can hide the account photo"
+      (actor_text "logseq.property.user/avatar") None;
+    check_eq ~msg:"the author UUID and username remain stable"
+      (actor_text "block/name") (Some "Alice");
+    write_profile "" false;
+    let inherited = read_profile () in
+    check_eq (U.member "displayName" inherited) (`String "");
+    check_eq (U.member "hidePhoto" inherited) (`Bool false);
+    check_eq ~msg:"a blank graph name inherits the account name on existing authorship"
+      (actor_text "logseq.property.user/name") (Some "Ada Chen");
+    check_eq ~msg:"unhiding restores the account photo on existing authorship"
+      (actor_text "logseq.property.user/avatar") (Some "https://assets.logseq.com/ada.jpg");
+    configure cleared_token;
+    stage "block-create" (Ops.Insert_block { uuid = "first"; title = "First";
+      page_uuid = "page"; parent_uuid = "page"; order = "a0"; created_at = 11 });
+    check_eq ~msg:"a cleared account name falls back to the username"
+      (actor_text "logseq.property.user/name") (Some "Alice");
+    check_eq ~msg:"the generated author page title follows the display name"
+      (actor_text "block/title") (Some "Alice");
+    check_eq ~msg:"a cleared account photo does not leave the old photo behind"
+      (actor_text "logseq.property.user/avatar") None;
+    configure "header.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEifQ.signature";
+    write_profile "Temporary alias" false;
+    write_profile "" false;
+    check_eq ~msg:"a reset without name claims removes the alias from the author"
+      (actor_text "logseq.property.user/name") None;
+    check_eq ~msg:"a reset without name claims removes the generated title"
+      (actor_text "block/title") None)
+
 let assets_are_stored_inside_the_open_graph () =
   with_host (fun host root ->
     let directory = Filename.concat root "graphs" in
@@ -1002,6 +1101,7 @@ let cases =
     case "first cached graph bootstrap loads favorites" first_cached_graph_bootstrap_loads_favorites;
     case "first download import loads favorites" first_download_import_loads_favorites;
     case "cold launch defers sidebar but switching graphs loads it" cold_launch_defers_sidebar_but_switching_graphs_loads_it; case "assets are stored inside the open graph" assets_are_stored_inside_the_open_graph; case "configured identity authors new nodes and survives reopen" configured_identity_authors_new_nodes_and_survives_reopen;
+    case "graph profile updates author metadata" graph_profile_updates_author_metadata;
     case "synced encrypted assets decrypt to raw image bytes" synced_encrypted_assets_decrypt_to_raw_image_bytes;
     case "requests without a database path use the existing session"
       requests_without_a_database_path_use_the_existing_session;

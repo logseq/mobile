@@ -41,6 +41,13 @@ import org.json.JSONObject
 import com.logseq.logseq.AndroidAppEntryParser
 import java.io.File
 
+internal data class GraphProfile(val graphId: String, val actorUuid: String, val displayName: String, val hidePhoto: Boolean)
+
+internal class GraphProfileActions(
+    val read: suspend () -> GraphProfile,
+    val save: suspend (GraphProfile) -> Unit,
+)
+
 // Kotlin port of the former Dart app state: owns the LUI
 // backend, the JNI bridge, the effect drain, bootstrap/restore, graph
 // catalog polling, app entries (deep links + share intents), and
@@ -757,6 +764,26 @@ internal class LogseqRuntime(
     fun closeAccountProfile() {
         accountProfileOpen = false
         scope.launch { hostUpdate("resume-settings", "null") }
+    }
+
+    fun graphProfileActions(): GraphProfileActions? {
+        val graphId = selectedGraphId.takeIf { hasOpenGraph && it.isNotBlank() } ?: return null
+        return GraphProfileActions({ readGraphProfile(graphId) }, ::saveGraphProfile)
+    }
+
+    private suspend fun readGraphProfile(graphId: String): GraphProfile {
+        val response = bridge.callCore(coreDispatchRequest("graphProfile", JSONObject().put("graphId", graphId)))
+        val profile = JSONObject(response).getJSONObject("result")
+        return GraphProfile(graphId, profile.getString("actorUuid"), profile.getString("displayName"), profile.getBoolean("hidePhoto"))
+    }
+
+    private suspend fun saveGraphProfile(profile: GraphProfile) {
+        val response = bridge.callCore(coreDispatchRequest("setGraphProfile", JSONObject()
+            .put("graphId", profile.graphId).put("actorUuid", profile.actorUuid)
+            .put("displayName", profile.displayName).put("hidePhoto", profile.hidePhoto)))
+        check(JSONObject(response).getBoolean("ok"))
+        applyCoreResponse(response)
+        requestSyncNow()
     }
 
     suspend fun refreshAccountProfileToken() {
