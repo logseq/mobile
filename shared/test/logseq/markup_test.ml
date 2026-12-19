@@ -206,6 +206,18 @@ let emphasized_inline_math_preserves_parser_boundaries () =
     (parse_bare "**$2 [[1,n]]$ and $x$**");
   check_eq
     [ Markup_emphasis ("bold", [
+        Markup_text "$5 for "; Markup_node_ref ("topic", "Topic"); Markup_text "—$10"
+      ]) ]
+    (parse [summary "topic" "Topic"] [] "**$5 for [[topic]]—$10**");
+  check_eq
+    [ Markup_emphasis ("italic", [
+        Markup_emphasis ("bold", [
+          Markup_math ("2 [[1,n]]", false); Markup_text "+"; Markup_math ("x", false)
+        ])
+      ]) ]
+    (parse_bare "***$2 [[1,n]]$+$x$***");
+  check_eq
+    [ Markup_emphasis ("bold", [
         Markup_link ("https://example.org", [Markup_text "Run "; Markup_code "npm install"]);
         Markup_text " and "; Markup_math ("x", false)
       ]) ]

@@ -265,14 +265,10 @@ let emphasis = function
 
 let escaped_hash_or_backslash = Str.regexp {|\\[\\#]|}
 
-(* In "$5 for [[item]]—$p$", the second dollar opens a complete formula. *)
-let price_before_page = Str.regexp {|[0-9][0-9.,]* +.*\[\[|}
-
-let overlaps_formula text stop =
-  let suffix = String.sub text (stop - 1) (String.length text - stop + 1) in
-  match Angstrom.parse_string ~consume:Prefix (Inline.latex_fragment config) suffix with
-  | Ok (Inline.Latex_Fragment (Inline.Inline _)) -> true
-  | _ -> false
+(* A price followed by a separator, as in "$5 for [[item]]—$10", is
+   prose. Look only at the candidate, so a following equation cannot
+   change how a complete interval such as "$2 [[1,n]]$" is parsed. *)
+let price_prefix = Str.regexp {|[0-9][0-9.,]*\( .*\]\]\)?\(-\|–\|—\)$|}
 
 (* mldoc omits math in nested emphasis and can consume TeX subscript braces.
    Keep links and code intact, then recognize math in the remaining prose.
@@ -309,8 +305,8 @@ let emphasis_math span =
         pos >>= fun stop ->
         match node with
         | Inline.Latex_Fragment (Inline.Inline expr)
-          when text.[start] = '$' && Str.string_match price_before_page expr 0
-               && overlaps_formula text stop -> fail "price before page reference"
+          when text.[start] = '$' && Str.string_match price_prefix expr 0 ->
+          fail "price separator"
         | Inline.Latex_Fragment (Inline.Inline _) -> return node
         | _ -> return (Inline.Plain (String.sub text start (stop - start))) in
       split (if triple then fragment else fragment <|> Inline.nested_link_or_link config) text
