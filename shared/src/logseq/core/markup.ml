@@ -265,6 +265,48 @@ let emphasis = function
 
 let escaped_hash_or_backslash = Str.regexp {|\\[\\#]|}
 
+(* mldoc's nested emphasis grammar omits TeX and may consume its subscript
+   braces. Start from the original emphasis span to retain code boundaries,
+   then add math to the nested grammar without enabling tags or embeds. *)
+let emphasis_math span =
+  let paired c = match String.index_opt span c with
+    | None -> false
+    | Some i -> String.contains_from span (i + 1) c in
+  if not (paired '$' || paired '\\') then None else
+  let open Angstrom in
+  let found = ref false in
+  let split parser text =
+    match parse_string ~consume:Consume.All (many1 (parser <|> Inline.plain config)) text with
+    | Ok nodes -> Inline.concat_plains_without_pos nodes
+    | Error _ -> [Inline.Plain text] in
+  let rec expand ~literal = function
+    | Inline.Plain text when not literal && String.contains text '[' ->
+      split (Inline.nested_link_or_link config) text |> List.concat_map (parse_text ~literal)
+    | node -> parse_text ~literal node
+  and parse_text ~literal = function
+    | Inline.Plain text ->
+      let math = lift3 (fun start node stop -> match node with
+        | Inline.Latex_Fragment (Inline.Inline _) -> node
+        | _ -> Inline.Plain (String.sub text start (stop - start)))
+          pos (Inline.latex_fragment config) pos in
+      let child = if literal then math else
+        choice [math; Inline.emphasis config; Inline.subscript config; Inline.superscript config] in
+      List.map descend (split child text)
+    | node -> [descend node]
+  and descend = function
+    (* mldoc treats the body of triple emphasis as literal text. *)
+    | Inline.Emphasis (`Italic, [Inline.Emphasis (`Bold, children)]) ->
+      Inline.Emphasis (`Italic, [Inline.Emphasis (`Bold, List.concat_map (expand ~literal:true) children)])
+    | Inline.Emphasis (style, children) -> Inline.Emphasis (style, List.concat_map (expand ~literal:false) children)
+    | Inline.Latex_Fragment (Inline.Inline _) as node -> found := true; node
+    | node -> node in
+  match parse_string ~consume:Consume.All (Inline.emphasis config) span with
+  | Ok node ->
+    (match descend node with
+     | Inline.Emphasis (_, children) when !found -> Some children
+     | _ -> None)
+  | _ -> None
+
 let rec tag_part node =
   match node with
   | Inline.Nested_link link -> node_name link
@@ -324,9 +366,10 @@ and convert_nodes ~decode_escaped_hash source references tags nodes =
   collect [] nodes
 
 and convert_node ~decode_escaped_hash source references tags node position =
-  let raw = [ Markup_text (match position with
+  let literal = match position with
     | None -> Inline.ascii node
-    | Some _ -> source_slice source position) ] in
+    | Some _ -> source_slice source position in
+  let raw = [ Markup_text literal ] in
   match node with
   | Inline.Plain value ->
     (* The inline parser keeps Markdown escapes. The block parser already
@@ -354,12 +397,11 @@ and convert_node ~decode_escaped_hash source references tags node position =
   | Inline.Export_Snippet ("html", html) -> [Markup_html html]
   | Inline.Macro macro -> convert_macro macro raw
   | Inline.Emphasis (style, children) ->
-    [
-      Markup_emphasis
-        ( emphasis style
-        , convert_nodes ~decode_escaped_hash source references tags
-            (List.map (fun child -> (child, None)) children) );
-    ]
+    let children = match Option.bind position (fun _ -> emphasis_math literal) with
+      | Some parsed -> parsed
+      | None -> children in
+    [Markup_emphasis (emphasis style, convert_nodes ~decode_escaped_hash source references tags
+      (List.map (fun child -> (child, None)) children))]
   | Inline.Nested_link link ->
     (match find_summary references (node_name link) with
      | Some summary ->
