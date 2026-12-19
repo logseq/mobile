@@ -66,5 +66,5 @@ fi
 bash "$repo_root/.cursor/persist-cloud-agent-env.sh"
 
 test -d duniverse/lui
-opam exec --color=never --switch=5.5.2 -- dune --version
+opam exec --switch=5.5.2 -- dune --version
 echo "install-macos: ok"

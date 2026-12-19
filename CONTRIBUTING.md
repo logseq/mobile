@@ -14,29 +14,7 @@ Run the commands from the repository root unless a step changes directories. Use
 
 ### Shared core setup
 
-The native app builds and shared tests need Git, Python 3, opam 2.6.1, OCaml 5.5.2, Dune 3.24.2, and the pinned sources in `duniverse/`. You also need GitHub access to the Logseq dependencies, including LUI. The first build downloads source archives and bootstraps the mobile cross-compiler when needed.
-
-#### Pinned OCaml toolchain
-
-The mobile build toolchain is fixed to one coordinated set:
-
-- OCaml 5.5.2 (host and iOS/Android cross compilers bootstrapped from the OCaml 5.5.2 source tag)
-- opam CLI 2.6.1
-- Dune 3.24.2
-- Melange 7.0.1-55
-- js_of_ocaml 6.5.0, with js_of_ocaml-compiler 6.5.0 and js_of_ocaml-ppx 6.5.0 from the same release archive
-- dune-build-info 3.24.2 and dune-configurator 3.24.2 where used
-
-Melange, js_of_ocaml, and the Dune companion libraries are built from the locked `duniverse/` sources for app/JS targets; native-only core work does not require installing them separately in the host switch. `logseq.opam` keeps package consumer floors and `dune-project` keeps its Dune language version; the exact build-tool versions live in `logseq.opam.locked`, CI, the workspace switch, bootstrap defaults, and cache keys.
-
-Do not upgrade any of these tools independently. Any version change needs explicit coordinated approval and must update `logseq.opam.locked`, CI tool setup and cache keys, bootstrap defaults, assertions, and docs together, then rerun the lock, core tests, and target builds. Check the active toolchain and locked companion versions after dependencies are installed:
-
-```sh
-test "$(opam --color=never --version)" = "2.6.1"
-test "$(opam exec --color=never --switch=5.5.2 -- ocamlc -version)" = "5.5.2"
-test "$(opam exec --color=never --switch=5.5.2 -- dune --version)" = "3.24.2"
-grep -E '"(ocaml|dune|dune-build-info|dune-configurator|melange|js_of_ocaml|js_of_ocaml-compiler|js_of_ocaml-ppx)" \{' logseq.opam.locked
-```
+The native app builds and shared tests need Git, Python 3, opam 2.6.1, OCaml 5.5.2, Dune 3.24.2, and the pinned sources in `duniverse/`. Exact tool versions are declared in `dune-project`; edit it and regenerate `logseq.opam` with Dune instead of editing the opam file by hand. You also need GitHub access to the Logseq dependencies, including LUI. The first build downloads source archives and bootstraps the mobile cross-compiler when needed.
 
 On a fresh opam installation, run `opam init --bare` first. Skip the first command below if you already have the `5.5.2` switch.
 

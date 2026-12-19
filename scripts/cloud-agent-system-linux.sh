@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Linux Cloud Agent system layer: apt packages, SDL3, OCaml 5.5.2 / opam 2.6.1.
+# Linux Cloud Agent system layer: apt packages, SDL3, opam 5.5.2.
 # Idempotent. Sourced or executed from cloud-agent-install.sh / base-install-linux.sh.
 set -euo pipefail
 

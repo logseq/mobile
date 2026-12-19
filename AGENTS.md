@@ -59,7 +59,7 @@ There are two Cloud Agent environment files:
 - [`.cursor/environment.json`](.cursor/environment.json) — **macOS** (`"platform": "macos"`, Xcode 27.2). Use this for iOS Simulator builds, the OCaml core, and Android JVM / native arm64 work. Nested virtualization and Docker are not available on macOS.
 - [`.cursor/environment.linux.json`](.cursor/environment.linux.json) — **Ubuntu** with `"virtualization": "nested"`. Use this for the OCaml core gate and the Android emulator. Point a separate Linux environment at this file in the Cloud Agents dashboard.
 
-macOS Builds run `.cursor/base-install-macos.sh` then `.cursor/install-macos.sh` (Homebrew tools, OCaml 5.5.2 switch with opam CLI 2.6.1, Android SDK, duniverse, Dune cache, iOS Simulator OCaml toolchain, SwiftPM, Gradle). Linux Builds run the matching `.cursor/base-install-linux.sh` / `.cursor/install-linux.sh` wrappers around [`scripts/cloud-agent-install.sh`](scripts/cloud-agent-install.sh).
+macOS Builds run `.cursor/base-install-macos.sh` then `.cursor/install-macos.sh` (Homebrew opam, OCaml 5.5.2, Android SDK, duniverse, Dune cache, iOS Simulator OCaml toolchain, SwiftPM, Gradle). Linux Builds run the matching `.cursor/base-install-linux.sh` / `.cursor/install-linux.sh` wrappers around [`scripts/cloud-agent-install.sh`](scripts/cloud-agent-install.sh).
 
 Do not run `swift test`. Do not switch or install Xcode in the install scripts; the environment file pins it. Do not start Android emulators or Maestro unless that stack is in scope.
 
@@ -67,7 +67,7 @@ The Linux-runnable surface is the OCaml core in `shared/native/` (inbox capture,
 
 ### OCaml core
 
-Use the pinned `5.5.2` opam switch (OCaml 5.5.2, opam CLI 2.6.1, Dune 3.24.2; see [CONTRIBUTING.md](CONTRIBUTING.md#pinned-ocaml-toolchain) for the full coordinated toolchain and do not upgrade tools independently). Create it if needed with `opam switch create 5.5.2`:
+Use the `5.5.2` opam switch (create it if needed with `opam switch create 5.5.2`):
 
 ```sh
 eval $(opam env --switch=5.5.2)

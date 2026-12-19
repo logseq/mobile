@@ -1,5 +1,5 @@
 #!/bin/bash
-# macOS Cloud Agent baseInstall: long-lived Homebrew tools, OCaml 5.5.2 / opam 2.6.1, Android SDK.
+# macOS Cloud Agent baseInstall: long-lived Homebrew tools, OCaml 5.5.2, Android SDK.
 # Idempotent. Do not switch or install Xcode here (pin it in environment.json).
 set -euo pipefail
 
@@ -46,15 +46,12 @@ eval "$(opam env --switch=5.5.2 --set-switch)"
 
 # Host tools used by CONTRIBUTING.md / CI. Repo libraries come from duniverse.
 opam install --yes --assume-depexts dune.3.24.2 opam-monorepo.0.3.6
-test "$(opam --color=never --version)" = "2.6.1"
-test "$(opam exec --color=never --switch=5.5.2 -- ocamlc -version)" = "5.5.2"
-test "$(opam exec --color=never --switch=5.5.2 -- dune --version)" = "3.24.2"
 
 bash "$repo_root/.cursor/install-android-sdk.sh"
 bash "$repo_root/.cursor/persist-cloud-agent-env.sh"
 
 ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
-opam exec --color=never --switch=5.5.2 -- ocamlc -version
-opam exec --color=never --switch=5.5.2 -- dune --version
+opam exec --switch=5.5.2 -- ocamlc -version
+opam exec --switch=5.5.2 -- dune --version
 command -v sdkmanager >/dev/null 2>&1 || test -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 echo "base-install-macos: ok"

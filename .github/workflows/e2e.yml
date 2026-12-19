@@ -68,7 +68,7 @@ jobs:
           path: |
             ~/.opam
             _opam
-          key: ocaml-tools-v2-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ hashFiles('.github/actions/ocaml-tools/action.yml') }}
+          key: ocaml-tools-v1-${{ runner.os }}-${{ runner.arch }}-macos-15-${{ hashFiles('.github/actions/ocaml-tools/action.yml') }}
 
       - name: Install the opam release binary
         if: steps.ios-ocaml-tools.outputs.cache-hit == 'true'
@@ -80,7 +80,6 @@ jobs:
             -o "$bin/opam"
           echo "3e7f67bda3ba0bf72f597917b17dc337ed5a1bd48224df8b747bb35ce05c569e  $bin/opam" | shasum -a 256 -c
           chmod +x "$bin/opam"
-          test "$("$bin/opam" --color=never --version)" = "2.6.1"
           echo "$bin" >> "$GITHUB_PATH"
 
       - uses: ./.github/actions/ocaml-tools

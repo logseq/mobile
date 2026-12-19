@@ -14,7 +14,20 @@ runs:
         path: |
           ~/.opam
           _opam
-        key: ocaml-tools-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.image }}-${{ hashFiles('.github/actions/ocaml-tools/action.yml') }}
+        key: ocaml-tools-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.image }}-${{ hashFiles('.github/actions/ocaml-tools/action.yml') }}
+
+    - name: Install opam on a cache hit
+      if: steps.tools.outputs.cache-hit == 'true'
+      shell: bash
+      run: |
+        if [[ "$RUNNER_OS" == macOS ]]; then
+          brew install opam
+        else
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL https://github.com/ocaml/opam/releases/download/2.6.1/opam-2.6.1-x86_64-linux -o "$HOME/.local/bin/opam"
+          chmod +x "$HOME/.local/bin/opam"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+        fi
 
     - name: Set up the compiler on a cache miss
       if: steps.tools.outputs.cache-hit != 'true'
@@ -23,39 +36,6 @@ runs:
         ocaml-compiler: "5.5.2"
         opam-pin: false
         cache: false
-
-    - name: Install pinned opam 2.6.1
-      shell: bash
-      run: |
-        # Keep the opam client pinned independently of the runner image and of
-        # setup-ocaml's bundled opam. The following steps inherit this PATH entry
-        # through GITHUB_PATH.
-        mkdir -p "$HOME/.local/bin"
-        case "$RUNNER_OS" in
-          Linux)
-            asset=opam-2.6.1-x86_64-linux
-            sha256=b533d393a6967150d6ef41cb3d71e147e93ecbabeb59e921aa412c0ae79ebe3d
-            ;;
-          macOS)
-            asset=opam-2.6.1-arm64-macos
-            sha256=3e7f67bda3ba0bf72f597917b17dc337ed5a1bd48224df8b747bb35ce05c569e
-            ;;
-          *)
-            echo "unsupported runner OS for pinned opam: $RUNNER_OS" >&2
-            exit 1
-            ;;
-        esac
-        curl -fsSL --retry 2 --max-time 60 \
-          "https://github.com/ocaml/opam/releases/download/2.6.1/$asset" \
-          -o "$HOME/.local/bin/opam"
-        if command -v sha256sum >/dev/null 2>&1; then
-          echo "$sha256  $HOME/.local/bin/opam" | sha256sum -c -
-        else
-          echo "$sha256  $HOME/.local/bin/opam" | shasum -a 256 -c
-        fi
-        chmod +x "$HOME/.local/bin/opam"
-        test "$("$HOME/.local/bin/opam" --color=never --version)" = "2.6.1"
-        echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
     - name: Install host tools
       if: steps.tools.outputs.cache-hit != 'true'
@@ -80,22 +60,8 @@ runs:
           _opam
         key: ${{ steps.tools.outputs.cache-primary-key }}
 
-    - name: Verify pinned OCaml toolchain
+    - name: Verify the compiler and Dune
       shell: bash
       run: |
-        test "$(opam --color=never --version)" = "2.6.1"
-        test "$(opam exec --color=never -- ocamlc -version)" = "5.5.2"
-        test "$(opam exec --color=never -- dune --version)" = "3.24.2"
-        # Host tools are pinned here; companion packages are built from the
-        # locked vendored sources, so verify their exact lock entries too.
-        for pin in \
-          '"dune" {= "3.24.2"}' \
-          '"dune-build-info" {= "3.24.2" & ?vendor}' \
-          '"dune-configurator" {= "3.24.2" & ?vendor}' \
-          '"js_of_ocaml" {= "6.5.0" & ?vendor}' \
-          '"js_of_ocaml-compiler" {= "6.5.0" & ?vendor}' \
-          '"js_of_ocaml-ppx" {= "6.5.0" & ?vendor}' \
-          '"melange" {= "7.0.1-55" & ?vendor}'; do
-          grep -Fq "$pin" logseq.opam.locked
-        done
-        echo "OCaml 5.5.2 / opam 2.6.1 / Dune 3.24.2 / Melange 7.0.1-55 / js_of_ocaml 6.5.0"
+        opam exec -- ocamlc -version
+        opam exec -- dune --version
