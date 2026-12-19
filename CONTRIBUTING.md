@@ -44,6 +44,8 @@ grep -oE 'logseq/[A-Za-z0-9_-]+\.git#[A-Za-z0-9._/-]+' logseq.opam | sort -u |
 
 For the Linux core gate install the host libraries listed in the [CI workflow](.github/workflows/ci.yml). The [Cloud Agent setup script](scripts/cloud-agent-install.sh) automates dependency setup on the supported Ubuntu environment. On macOS, the [native tests workflow](.github/workflows/native-tests.yml) lists the Homebrew packages used by CI.
 
+Cloud Agent snapshots are defined in [`.cursor/environment.json`](.cursor/environment.json) (macOS / iOS Simulator) and [`.cursor/environment.linux.json`](.cursor/environment.linux.json) (Ubuntu + nested virtualization for the Android emulator). The macOS file is the default for this repository; create a second Linux environment in the dashboard and set its environment.json location to `.cursor/environment.linux.json` when you need KVM-backed emulator tests.
+
 ### iOS
 
 Use an Apple silicon Mac with Xcode, an installed iOS simulator runtime, and Swift 6.2 or later. Xcode needs GitHub SSH access for the LUI package. Open [`apple/Project.xcworkspace`](apple/Project.xcworkspace) and select the **Logseq App** scheme for Xcode development.
