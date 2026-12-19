@@ -30,7 +30,7 @@ if [ "${LOGSEQ_CLOUD_SKIP_SYSTEM:-0}" != 1 ]; then
 fi
 
 if command -v opam >/dev/null 2>&1; then
-  eval "$(opam env --switch=5.5.0 --set-switch)" || true
+  eval "$(opam env --switch=5.5.2 --set-switch)" || true
 fi
 
 opam pin add -n -y melange-edn-core git+https://github.com/logseq/melange-edn.git#main

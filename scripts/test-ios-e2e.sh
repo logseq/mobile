@@ -189,7 +189,7 @@ if [[ ${LOGSEQ_IOS_E2E_SEED_GRAPH:-0} == 1 || -n $fixture_seed_mode ]]; then
     elif command -v dune >/dev/null 2>&1; then
       seed_command=(dune exec shared/native/logseq_e2e_seed.exe --)
     else
-      seed_command=(opam exec --switch=5.5.0 -- dune exec shared/native/logseq_e2e_seed.exe --)
+      seed_command=(opam exec --switch=5.5.2 -- dune exec shared/native/logseq_e2e_seed.exe --)
     fi
     if [[ $fixture_seed_mode != --live ]]; then
       if [[ -n $fixture_seed_mode ]]; then

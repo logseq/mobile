@@ -16,7 +16,7 @@ if [[ ! -d $db_sync_root ]]; then
   exit 1
 fi
 
-eval "$(opam env --switch=5.5.0 --set-switch)"
+eval "$(opam env --switch=5.5.2 --set-switch)"
 
 token=${LOGSEQ_LIVE_TOKEN:-}
 if [[ -z $token ]]; then

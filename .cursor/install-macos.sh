@@ -23,7 +23,7 @@ if ! command -v opam >/dev/null 2>&1; then
   echo "error: opam is missing; run base-install-macos.sh first" >&2
   exit 1
 fi
-eval "$(opam env --switch=5.5.0 --set-switch)"
+eval "$(opam env --switch=5.5.2 --set-switch)"
 
 bash "$repo_root/.cursor/vendor-ocaml.sh"
 
@@ -31,13 +31,13 @@ mkdir -p "$HOME/.config/dune"
 printf '(lang dune 3.0)\n(cache enabled)\n' > "$HOME/.config/dune/config"
 
 # Compile the core and the test runner without executing tests.
-opam exec --switch=5.5.0 -- dune build \
+opam exec --switch=5.5.2 -- dune build \
   shared/native/logseq_e2e_seed.exe \
   shared/native/logseq_sync_client.exe \
   shared/test/test_main.exe
 
 # Cross OCaml + libffi for the iOS Simulator (stamped; skipped when complete).
-if [ ! -x "$repo_root/_build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.0/bin/ocamlopt.opt" ]; then
+if [ ! -x "$repo_root/_build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.2/bin/ocamlopt.opt" ]; then
   bash "$repo_root/scripts/bootstrap-ios-ocaml.sh" simulator
 fi
 sdk_path=$(xcrun --sdk iphonesimulator --show-sdk-path)
@@ -66,5 +66,5 @@ fi
 bash "$repo_root/.cursor/persist-cloud-agent-env.sh"
 
 test -d duniverse/lui
-opam exec --switch=5.5.0 -- dune --version
+opam exec --switch=5.5.2 -- dune --version
 echo "install-macos: ok"

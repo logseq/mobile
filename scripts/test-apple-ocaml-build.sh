@@ -49,12 +49,12 @@ echo "ok - desktop macOS build scripts are removed"
 
 simulator_settings=$(LOGSEQ_IOS_PRINT_BUILD_SETTINGS=1 \
   "$repo_root/scripts/build-mobile-ios-simulator.sh")
-assert_contains "simulator uses OCaml 5.5" "$simulator_settings" "ocaml-version=5.5.0"
+assert_contains "simulator uses OCaml 5.5" "$simulator_settings" "ocaml-version=5.5.2"
 assert_contains "simulator toolchain is workspace-local" "$simulator_settings" \
   "toolchain-root=$expected_root"
 
 device_settings=$(LOGSEQ_IOS_PRINT_BUILD_SETTINGS=1 \
   "$repo_root/scripts/build-mobile-ios-device.sh")
-assert_contains "device uses OCaml 5.5" "$device_settings" "ocaml-version=5.5.0"
+assert_contains "device uses OCaml 5.5" "$device_settings" "ocaml-version=5.5.2"
 assert_contains "device toolchain is workspace-local" "$device_settings" \
   "toolchain-root=$expected_root"

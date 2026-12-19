@@ -24,7 +24,7 @@ runs:
           brew install opam
         else
           mkdir -p "$HOME/.local/bin"
-          curl -fsSL https://github.com/ocaml/opam/releases/download/2.6.0/opam-2.6.0-x86_64-linux -o "$HOME/.local/bin/opam"
+          curl -fsSL https://github.com/ocaml/opam/releases/download/2.6.1/opam-2.6.1-x86_64-linux -o "$HOME/.local/bin/opam"
           chmod +x "$HOME/.local/bin/opam"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
         fi
@@ -33,7 +33,7 @@ runs:
       if: steps.tools.outputs.cache-hit != 'true'
       uses: ocaml/setup-ocaml@v3
       with:
-        ocaml-compiler: "5.5.0"
+        ocaml-compiler: "5.5.2"
         opam-pin: false
         cache: false
 

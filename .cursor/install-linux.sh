@@ -16,13 +16,13 @@ export DUNE_CACHE_STORAGE_MODE="${DUNE_CACHE_STORAGE_MODE:-copy}"
 bash "$repo_root/scripts/cloud-agent-install.sh"
 
 if command -v opam >/dev/null 2>&1; then
-  eval "$(opam env --switch=5.5.0 --set-switch)" || true
+  eval "$(opam env --switch=5.5.2 --set-switch)" || true
 fi
 
 mkdir -p "$HOME/.config/dune"
 printf '(lang dune 3.0)\n(cache enabled)\n' > "$HOME/.config/dune/config"
 
-opam exec --switch=5.5.0 -- dune build \
+opam exec --switch=5.5.2 -- dune build \
   shared/native/logseq_e2e_seed.exe \
   shared/native/logseq_sync_client.exe \
   shared/test/test_main.exe

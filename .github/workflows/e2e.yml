@@ -76,9 +76,9 @@ jobs:
           bin="$RUNNER_TEMP/ios-e2e-bin"
           mkdir -p "$bin"
           curl -fsSL --retry 2 --max-time 25 --retry-max-time 50 \
-            https://github.com/ocaml/opam/releases/download/2.6.0/opam-2.6.0-arm64-macos \
+            https://github.com/ocaml/opam/releases/download/2.6.1/opam-2.6.1-arm64-macos \
             -o "$bin/opam"
-          echo "b57ed6cc082e560063989a285c59786b7c670087da2d317a87e4ba4c7973e71f  $bin/opam" | shasum -a 256 -c
+          echo "3e7f67bda3ba0bf72f597917b17dc337ed5a1bd48224df8b747bb35ce05c569e  $bin/opam" | shasum -a 256 -c
           chmod +x "$bin/opam"
           echo "$bin" >> "$GITHUB_PATH"
 
@@ -94,10 +94,10 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: |
-            _build/apple-toolchains/ios/host-5.5.0
-            _build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.0
+            _build/apple-toolchains/ios/host-5.5.2
+            _build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.2
             _build/apple-toolchains/ios/libffi-arm64-apple-ios17.0-simulator
-          key: apple-toolchain-${{ runner.os }}-xcode26.3-ios-simulator-5.5.0-${{ hashFiles('scripts/bootstrap-ios-ocaml.sh', 'scripts/build-mobile-libffi.sh') }}
+          key: apple-toolchain-${{ runner.os }}-xcode26.3-ios-simulator-5.5.2-${{ hashFiles('scripts/bootstrap-ios-ocaml.sh', 'scripts/build-mobile-libffi.sh') }}
 
       - name: Select build cache week
         id: cache-week
@@ -108,10 +108,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/dune
-          key: ios-smoke-dune-v1-${{ runner.arch }}-xcode26.3-${{ steps.cache-week.outputs.value }}
+          key: ios-smoke-dune-v2-${{ runner.arch }}-xcode26.3-5.5.2-${{ steps.cache-week.outputs.value }}
           restore-keys: |
-            ios-smoke-dune-v1-${{ runner.arch }}-xcode26.3-
-            ios-simulator-dune-v2-${{ runner.arch }}-xcode26.3-
+            ios-smoke-dune-v2-${{ runner.arch }}-xcode26.3-5.5.2-
 
       - name: Cache Swift package downloads
         uses: actions/cache@v4
@@ -127,15 +126,15 @@ jobs:
         if: >-
           !cancelled() && steps.ios-toolchain.outputs.cache-primary-key != '' &&
           steps.ios-toolchain.outputs.cache-hit != 'true' &&
-          hashFiles('_build/apple-toolchains/ios/host-5.5.0/.logseq-toolchain-complete') != '' &&
-          hashFiles('_build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.0/.logseq-toolchain-complete') != '' &&
+          hashFiles('_build/apple-toolchains/ios/host-5.5.2/.logseq-toolchain-complete') != '' &&
+          hashFiles('_build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.2/.logseq-toolchain-complete') != '' &&
           hashFiles('_build/apple-toolchains/ios/libffi-arm64-apple-ios17.0-simulator/.libffi-*-complete') != '' &&
           hashFiles('_build/apple-toolchains/ios/libffi-arm64-apple-ios17.0-simulator/lib/libffi.a') != ''
         uses: actions/cache/save@v4
         with:
           path: |
-            _build/apple-toolchains/ios/host-5.5.0
-            _build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.0
+            _build/apple-toolchains/ios/host-5.5.2
+            _build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.2
             _build/apple-toolchains/ios/libffi-arm64-apple-ios17.0-simulator
           key: ${{ steps.ios-toolchain.outputs.cache-primary-key }}
 
@@ -251,10 +250,10 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: |
-            _build/apple-toolchains/ios/host-5.5.0
-            _build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.0
+            _build/apple-toolchains/ios/host-5.5.2
+            _build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.2
             _build/apple-toolchains/ios/libffi-arm64-apple-ios17.0-simulator
-          key: apple-toolchain-${{ runner.os }}-xcode26.3-ios-simulator-5.5.0-${{ hashFiles('scripts/bootstrap-ios-ocaml.sh', 'scripts/build-mobile-libffi.sh') }}
+          key: apple-toolchain-${{ runner.os }}-xcode26.3-ios-simulator-5.5.2-${{ hashFiles('scripts/bootstrap-ios-ocaml.sh', 'scripts/build-mobile-libffi.sh') }}
 
       - name: Restore legacy iOS OCaml toolchain cache
         id: ios-toolchain-legacy
@@ -275,10 +274,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/dune
-          key: ios-simulator-dune-v2-${{ runner.arch }}-xcode26.3-${{ steps.cache-week.outputs.value }}
+          key: ios-simulator-dune-v3-${{ runner.arch }}-xcode26.3-5.5.2-${{ steps.cache-week.outputs.value }}
           restore-keys: |
-            ios-simulator-dune-v2-${{ runner.arch }}-xcode26.3-
-            ios-simulator-dune-v1-${{ runner.arch }}-xcode26.3-
+            ios-simulator-dune-v3-${{ runner.arch }}-xcode26.3-5.5.2-
 
       - name: Restore Swift package downloads
         id: swift-downloads
@@ -351,15 +349,15 @@ jobs:
         if: >-
           always() && steps.ios-toolchain.outputs.cache-primary-key != '' &&
           steps.ios-toolchain.outputs.cache-hit != 'true' &&
-          hashFiles('_build/apple-toolchains/ios/host-5.5.0/.logseq-toolchain-complete') != '' &&
-          hashFiles('_build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.0/.logseq-toolchain-complete') != '' &&
+          hashFiles('_build/apple-toolchains/ios/host-5.5.2/.logseq-toolchain-complete') != '' &&
+          hashFiles('_build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.2/.logseq-toolchain-complete') != '' &&
           hashFiles('_build/apple-toolchains/ios/libffi-arm64-apple-ios17.0-simulator/.libffi-*-complete') != '' &&
           hashFiles('_build/apple-toolchains/ios/libffi-arm64-apple-ios17.0-simulator/lib/libffi.a') != ''
         uses: actions/cache/save@v4
         with:
           path: |
-            _build/apple-toolchains/ios/host-5.5.0
-            _build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.0
+            _build/apple-toolchains/ios/host-5.5.2
+            _build/apple-toolchains/ios/arm64-apple-ios17.0-simulator-5.5.2
             _build/apple-toolchains/ios/libffi-arm64-apple-ios17.0-simulator
           key: ${{ steps.ios-toolchain.outputs.cache-primary-key }}
 
@@ -461,7 +459,7 @@ jobs:
           path: |
             _build/android-toolchain
             _build/android-sqlite-host
-          key: android-toolchain-${{ runner.os }}-x86_64-5.5.0-${{ hashFiles('scripts/bootstrap-android-ocaml.sh', 'scripts/build-mobile-libffi.sh', 'scripts/build-android-sqlite.sh') }}
+          key: android-toolchain-${{ runner.os }}-x86_64-5.5.2-${{ hashFiles('scripts/bootstrap-android-ocaml.sh', 'scripts/build-mobile-libffi.sh', 'scripts/build-android-sqlite.sh') }}
 
       - name: Enable KVM
         run: |
@@ -527,4 +525,4 @@ jobs:
           path: |
             _build/android-toolchain
             _build/android-sqlite-host
-          key: android-toolchain-${{ runner.os }}-x86_64-5.5.0-${{ hashFiles('scripts/bootstrap-android-ocaml.sh', 'scripts/build-mobile-libffi.sh', 'scripts/build-android-sqlite.sh') }}
+          key: android-toolchain-${{ runner.os }}-x86_64-5.5.2-${{ hashFiles('scripts/bootstrap-android-ocaml.sh', 'scripts/build-mobile-libffi.sh', 'scripts/build-android-sqlite.sh') }}

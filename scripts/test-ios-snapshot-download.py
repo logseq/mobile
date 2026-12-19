@@ -77,7 +77,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--simulator", help="Run the same HTTP checks in a booted iOS simulator")
     args = parser.parse_args()
-    subprocess.run(["opam", "exec", "--switch=5.5.0", "--", "dune", "build", "shared/test/transport_host.exe"], cwd=ROOT, check=True)
+    subprocess.run(["opam", "exec", "--switch=5.5.2", "--", "dune", "build", "shared/test/transport_host.exe"], cwd=ROOT, check=True)
     scratch = ROOT / ("apple/.build/snapshot-http-check-ios" if args.simulator
                       else "apple/.build/snapshot-http-check")
     build = ["swift", "build", "--package-path", str(ROOT / "apple"),

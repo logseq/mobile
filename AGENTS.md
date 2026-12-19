@@ -59,7 +59,7 @@ There are two Cloud Agent environment files:
 - [`.cursor/environment.json`](.cursor/environment.json) — **macOS** (`"platform": "macos"`, Xcode 27.2). Use this for iOS Simulator builds, the OCaml core, and Android JVM / native arm64 work. Nested virtualization and Docker are not available on macOS.
 - [`.cursor/environment.linux.json`](.cursor/environment.linux.json) — **Ubuntu** with `"virtualization": "nested"`. Use this for the OCaml core gate and the Android emulator. Point a separate Linux environment at this file in the Cloud Agents dashboard.
 
-macOS Builds run `.cursor/base-install-macos.sh` then `.cursor/install-macos.sh` (Homebrew opam 5.5.0, Android SDK, duniverse, Dune cache, iOS Simulator OCaml toolchain, SwiftPM, Gradle). Linux Builds run the matching `.cursor/base-install-linux.sh` / `.cursor/install-linux.sh` wrappers around [`scripts/cloud-agent-install.sh`](scripts/cloud-agent-install.sh).
+macOS Builds run `.cursor/base-install-macos.sh` then `.cursor/install-macos.sh` (Homebrew opam, OCaml 5.5.2, Android SDK, duniverse, Dune cache, iOS Simulator OCaml toolchain, SwiftPM, Gradle). Linux Builds run the matching `.cursor/base-install-linux.sh` / `.cursor/install-linux.sh` wrappers around [`scripts/cloud-agent-install.sh`](scripts/cloud-agent-install.sh).
 
 Do not run `swift test`. Do not switch or install Xcode in the install scripts; the environment file pins it. Do not start Android emulators or Maestro unless that stack is in scope.
 
@@ -67,10 +67,10 @@ The Linux-runnable surface is the OCaml core in `shared/native/` (inbox capture,
 
 ### OCaml core
 
-Use the `5.5.0` opam switch (create it if needed with `opam switch create 5.5.0`):
+Use the `5.5.2` opam switch (create it if needed with `opam switch create 5.5.2`):
 
 ```sh
-eval $(opam env --switch=5.5.0)
+eval $(opam env --switch=5.5.2)
 dune runtest
 ```
 
@@ -86,7 +86,7 @@ opam pin add -n -y melange-transit-native git+https://github.com/logseq/melange-
 opam install . --deps-only --yes --with-test
 ```
 
-`opam init` on this VM must use `--disable-sandboxing`. New shells need `eval $(opam env --switch=5.5.0)` unless `.bashrc` already loads it.
+`opam init` on this VM must use `--disable-sandboxing`. New shells need `eval $(opam env --switch=5.5.2)` unless `.bashrc` already loads it.
 
 On macOS 26 with the Xcode 27 SDK, create the switch with `ac_cv_func_pipe2=no ac_cv_func_dup3=no` (`.cursor/base-install-macos.sh` does this). Autoconf otherwise enables `pipe2`/`dup3`, and `dune build` SIGSEGVs. `opam-monorepo pull` also crashes on that combination; macOS Cloud Agent install uses `.cursor/vendor-duniverse.py` instead.
 

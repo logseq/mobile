@@ -8,7 +8,7 @@ description: Build and run the OCaml core test gate on Linux (opam deps, duniver
 The only Linux-runnable surface is the OCaml core in `shared/`. The gate is:
 
 ```sh
-eval $(opam env)          # 'default' switch here; README documents 5.5.0
+eval $(opam env)          # 'default' switch here; README documents 5.5.2
 dune build @shared/native/runtest
 ```
 
