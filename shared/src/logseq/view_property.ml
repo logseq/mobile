@@ -86,6 +86,11 @@ let adaptive_row stacked children : t = custom (fun context parent ->
   mount_children context node children;
   node)
 
+let task_date = function
+  | "logseq.property/scheduled" -> Some ("scheduled", "calendar")
+  | "logseq.property/deadline" -> Some ("deadline", "deadline")
+  | _ -> None
+
 let with_add_property_picker ?(in_tag_properties = false) model_source raw_source send render : t =
  custom (fun context parent ->
   let own source = Signal.own_signal context.ui_scope source in
@@ -108,6 +113,13 @@ let with_add_property_picker ?(in_tag_properties = false) model_source raw_sourc
       | _ -> ())));
     let add fields = ignore (send (Model.SubmitNodeProperty (add_id,
       J.to_string (`Assoc (("blockUuid", `String owner) :: ("graphId", `String graph) :: fields))))) in
+    let select attr =
+      match Lui_ui.host context, task_date attr, View_base.active_node_projection (Signal.sample model_source) with
+      | KotlinHost, Some (name, _), Some route
+        when route.node_uuid = owner && route.node_page_uuid <> owner && not in_tag_properties ->
+        Signal.set adding false;
+        ignore (send (Model.OpenBlockTaskDate (owner, name)))
+      | _ -> add ["action", `String "add"; "attr", `String attr] in
     let available = own (Signal.map2 (fun json query -> list (field "availableProperties" json)
       |> List.filter (fun property -> Outliner_state.includes_case_insensitive
         (property_title (Signal.sample model_source) property) query)) source (Signal.value search)) in
@@ -136,7 +148,7 @@ let with_add_property_picker ?(in_tag_properties = false) model_source raw_sourc
               list_section_item [button ~text:(property_title (Signal.sample model_source) property) ~variant:`ghost ~text_alignment:`start ~min_height:44
                 ~accessibility_identifier:("property.add.option." ^ owner ^ "." ^ attr)
                 ~disabled_signal:(View_query.waiting model_source add_id)
-                ~on_press:(fun _ -> add ["action", `String "add"; "attr", `String attr]) []])];
+                ~on_press:(fun _ -> select attr) []])];
           if_ ~test:can_create
             (list_section [list_section_item [button ~text:(View_base.tr (Signal.sample model_source) "Create") ~variant:`ghost ~min_height:44
               ~accessibility_identifier:(add_id ^ ".create") ~disabled_signal:(View_query.waiting model_source add_id)
@@ -189,10 +201,28 @@ let view ?(compact = false) ?task_completed ~render_block model_source raw_sourc
   let owners = own (Signal.map (fun json -> let owner = text (field "ownerUuid" json) in
     if owner = "" || list (field "properties" json) = [] then [] else [owner]) source) in
   mount context ?parent
-  (keyed ~source:owners ~key:Fun.id ~cmp:String.compare ~mount:(fun owner_source ->
+  (keyed ~source:owners ~key:Fun.id ~cmp:String.compare ~mount:(fun owner_source -> custom (fun context parent ->
+    let own source = Signal.own_signal context.ui_scope source in
     let owner = Signal.sample owner_source in
     let expanded = Signal.state context.ui_scheduler false in
     let all_properties = own (Signal.map (fun json -> list (field "properties" json)) source) in
+    if not compact then begin
+      let add_id = "property.add." ^ owner in
+      let count = ref 0 in
+      ignore (Signal.own context.ui_scope (Signal.observe all_properties (fun values ->
+        let previous = !count in
+        count := List.length values;
+        if !count > 3 && !count > previous then begin
+          let model : Model.logseq_model = Signal.sample model_source in
+          let matches = function
+            | Model.NodePropertyEffect (_, key, _) ->
+              key = add_id || Option.exists (fun (editor : Model.task_date_editor) ->
+                editor.task_date_key = key && editor.task_date_targets = [owner]) model.task_date_editor
+            | _ -> false in
+          if List.exists matches model.in_flight_effects || List.exists matches model.pending_effects then
+            Signal.set expanded true
+        end)))
+    end;
     let properties = own (Signal.map2 (fun values expanded ->
       if expanded then values else List.filteri (fun index _ -> index < 3) values) all_properties (Signal.value expanded)) in
     let layout children = if compact then
@@ -200,7 +230,7 @@ let view ?(compact = false) ?task_completed ~render_block model_source raw_sourc
         [row ~gap:16 ~cross:`center children]
       else column ~gap:2 ~padding_horizontal:16 ~margin_bottom:12 ~cross:`stretch
         ~accessibility_identifier:("properties." ^ owner) children in
-    View_base.with_string_prop Lui_protocol.FontSize (if compact then "14" else "16") (layout [
+    mount context ?parent (View_base.with_string_prop Lui_protocol.FontSize (if compact then "14" else "16") (layout [
       keyed ~source:properties ~key:(fun property -> text (field "attr" property)) ~cmp:String.compare
         ~mount:(fun property_source -> custom (fun context parent ->
           let own source = Signal.own_signal context.ui_scope source in
@@ -224,10 +254,7 @@ let view ?(compact = false) ?task_completed ~render_block model_source raw_sourc
             | _ -> ())));
           let submit fields = ignore (send (Model.SubmitNodeProperty (id,
             J.to_string (`Assoc (("blockUuid", `String owner) :: fields))))) in
-          let task_date = match attr with
-            | "logseq.property/scheduled" -> Some ("scheduled", "calendar")
-            | "logseq.property/deadline" -> Some ("deadline", "deadline")
-            | _ -> None in
+          let task_date = task_date attr in
           let edit_task_date name () = ignore (send (Model.OpenBlockTaskDate (owner, name))) in
           let edit () =
             let property = Signal.sample property_source in
@@ -352,4 +379,4 @@ let view ?(compact = false) ?task_completed ~render_block model_source raw_sourc
             (if expanded then "Collapse" else "Expand")) (Signal.value expanded))))
           ~accessibility_identifier:("properties.expand." ^ owner)
           ~on_press:(fun _ -> Signal.set expanded (not (Signal.sample (Signal.value expanded)))) []);
-    ]))))
+    ]))))))

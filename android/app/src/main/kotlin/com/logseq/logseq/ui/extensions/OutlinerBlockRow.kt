@@ -321,6 +321,9 @@ private fun OutlinerBlockRow(
     } else {
         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
     }
+    val propertiesLabel = row.raw.optString("propertiesLabel", "").takeIf {
+        it.isNotEmpty() && !row.hasChildren && !row.selectionMode && !row.editing
+    }
     val guideCount = row.depth + if (row.hasChildren && !row.collapsed) 1 else 0
     val bulletDepth = if (row.hasChildren && !row.collapsed) row.depth else -1
     val markerInset = row.depth * 22 + if (row.listMarker != null) 0 else 3
@@ -358,7 +361,7 @@ private fun OutlinerBlockRow(
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth()
-                        .padding(end = if (row.hasChildren) 24.dp else 0.dp),
+                        .padding(end = if (row.hasChildren || propertiesLabel != null) 24.dp else 0.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
                     if (row.depth > 0) {
@@ -537,6 +540,19 @@ private fun OutlinerBlockRow(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+                if (propertiesLabel != null) {
+                    val icon = logseqIconResolver.icon("view-list")
+                    if (icon != null) {
+                        Box(Modifier.align(Alignment.TopEnd).size(24.dp)
+                            .then(outlinerControlTag("button.outliner.properties.${row.uuid}"))
+                            .clickable(role = Role.Button) {
+                                currentContext.emit("open-node", "uuid" to (row.embedSourceUuid ?: row.uuid))
+                            }, contentAlignment = Alignment.Center) {
+                            Icon(icon, propertiesLabel, tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp))
                         }
                     }
                 }

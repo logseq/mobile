@@ -218,6 +218,8 @@ let decorate ?actor ?on_comment_reference db =
               match Task_reminders.reminder_details db uuid with
               | [] -> [] | details -> ["reminderDetails", `Assoc details]
             else [])
+         @ (if List.assoc_opt "hasChildren" fields <> Some (`Bool true) && Node_property.has_hidden_properties db body
+            then ["hasHiddenProperties", `Bool true] else [])
          @ discussion body @ fields)
     | _ -> encoded in
   decorate [] 128 false

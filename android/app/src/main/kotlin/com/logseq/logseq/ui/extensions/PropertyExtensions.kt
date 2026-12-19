@@ -3,9 +3,11 @@ package com.logseq.logseq.ui.extensions
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.DatePicker
@@ -13,6 +15,8 @@ import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerFormatter
 import androidx.compose.material3.DatePickerState
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -22,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
@@ -38,6 +43,7 @@ import dev.lui.LuiExtensionValueKind
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.LocalTime
 import java.util.Date
 import java.util.Locale
 import android.icu.text.DateFormat
@@ -161,8 +167,28 @@ private fun PropertyDatePicker(context: LuiExtensionContext) {
                 }
         }
     }
-    DatePicker(state = picker, dateFormatter = CalendarDateFormatter, showModeToggle = false,
-        modifier = Modifier.fillMaxWidth().testTag(context.string("identifier") ?: ""))
+    val identifier = context.string("identifier") ?: ""
+    Column(Modifier.fillMaxWidth()) {
+        if (dateTime) {
+            val host = LocalContext.current
+            val clock = android.text.format.DateFormat.getTimeFormat(host)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(context.string("time-label") ?: "", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                TextButton(
+                    onClick = {
+                        val base = currentSelection
+                        android.app.TimePickerDialog(host, { _, hour, minute ->
+                            val updated = base.with(LocalTime.of(hour, minute))
+                            currentContext.emit("change", mapOf("value" to updated.toInstant().toEpochMilli().toString()))
+                        }, base.hour, base.minute, android.text.format.DateFormat.is24HourFormat(host)).show()
+                    },
+                    modifier = Modifier.testTag("$identifier.time"),
+                ) { Text(clock.format(Date.from(currentSelection.toInstant()))) }
+            }
+        }
+        DatePicker(state = picker, dateFormatter = CalendarDateFormatter, showModeToggle = false,
+            modifier = Modifier.fillMaxWidth().testTag(identifier))
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

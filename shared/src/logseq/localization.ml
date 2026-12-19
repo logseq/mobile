@@ -5329,6 +5329,7 @@ let dictionaries = [
     ("Next week", "下周");
     ("Custom…", "自定义…");
     ("Choose a future date and time", "请选择未来的日期和时间");
+    ("Show properties", "查看属性");
     ("Edit Profile", "编辑个人资料");
     ("Home", "首页");
     ("Tasks", "任务");

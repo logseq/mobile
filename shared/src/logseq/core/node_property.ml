@@ -13,6 +13,14 @@ let visible db attr =
      | Some id -> get db id "logseq.property/hide?" <> Ds.Bool true
      | None -> String.starts_with ~prefix:"user.property/" attr
 
+let has_hidden_properties db eid =
+  Ds.Db.datoms db Ds.Eavt ~e:eid ()
+  |> Seq.exists (fun (d : Ds.datom) ->
+    match d.a with
+    | "logseq.property/status" | "logseq.property/priority"
+    | "logseq.property/deadline" | "logseq.property/scheduled" -> false
+    | attr -> visible db attr)
+
 let render ?(defer_values = false) db ~owner ~encode_block =
   match Ds.entid db "block/uuid" (Ds.Uuid owner) with
   | None -> Error "Object no longer exists"

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -31,7 +32,18 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.text.AnnotatedString
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.espresso.Espresso.closeSoftKeyboard
+import androidx.test.espresso.Espresso.onView
+import androidx.test.espresso.UiController
+import androidx.test.espresso.ViewAction
+import androidx.test.espresso.action.ViewActions.click
+import androidx.test.espresso.matcher.ViewMatchers.isAssignableFrom
+import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.platform.app.InstrumentationRegistry
+import android.view.View
+import android.widget.TimePicker
+import org.hamcrest.Matcher
+import org.hamcrest.Matchers.allOf
 import com.logseq.logseq.runtime.LogseqNativeBridge
 import com.logseq.logseq.runtime.LuiPatchFilter
 import com.logseq.logseq.runtime.dispatchLuiEvent
@@ -48,7 +60,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneId
+import java.util.Date
 
 @RunWith(AndroidJUnit4::class)
 class AndroidNodePropertiesTest {
@@ -132,6 +146,55 @@ class AndroidNodePropertiesTest {
             }.first { it.optString("kind") == "node-property" }
             val expected = original.plusDays(3).toInstant().toEpochMilli().toString()
             assertEquals(expected, JSONObject(effect.getString("text")).getString("value"))
+        }
+    }
+
+    @Test fun datetimeTimeSelectionPreservesTheDayAndReachesTheBridge() {
+        val attr = "user.property/StartsAt"
+        val original = LocalDate.of(2026, 3, 20).atTime(14, 35).atZone(ZoneId.systemDefault())
+        val property = JSONObject().put("attr", attr).put("title", "Starts at")
+            .put("kind", "datetime").put("editable", true).put("text", "March 20, 14:35")
+            .put("editorValue", original.toInstant().toEpochMilli().toString())
+        mountProperties(JSONArray().put(property))
+        ui.onNodeWithTag("property.value.page.$attr").performClick()
+        val editor = "property.page.$attr"
+        val time = "view.edit.date.$editor.time"
+        ui.onNodeWithTag(time).performScrollTo().assertTextEquals(clockText(original.toLocalTime()))
+        ui.onNodeWithTag(time).performClick()
+        onView(isAssignableFrom(TimePicker::class.java)).perform(setTimePickerTime(9, 15))
+        onView(withId(android.R.id.button2)).perform(click())
+        ui.onNodeWithTag(time).assertTextEquals(clockText(original.toLocalTime()))
+        ui.onNodeWithTag(time).performClick()
+        onView(isAssignableFrom(TimePicker::class.java)).perform(setTimePickerTime(9, 15))
+        onView(withId(android.R.id.button1)).perform(click())
+        ui.onNodeWithTag(time).assertTextEquals(clockText(LocalTime.of(9, 15)))
+        ui.onNodeWithTag("view.edit.save.$editor").performClick()
+        ui.runOnIdle {
+            val effect = generateSequence {
+                bridge.takeEffect().takeIf(String::isNotEmpty)?.let { JSONObject(it).optJSONObject("effect") }
+            }.first { it.optString("kind") == "node-property" }
+            val expected = original.withHour(9).withMinute(15).withSecond(0).withNano(0)
+                .toInstant().toEpochMilli().toString()
+            assertEquals(expected, JSONObject(effect.getString("text")).getString("value"))
+        }
+    }
+
+    private fun clockText(time: LocalTime): String {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val instant = LocalDate.now().atTime(time).atZone(ZoneId.systemDefault()).toInstant()
+        return android.text.format.DateFormat.getTimeFormat(context).format(Date.from(instant))
+    }
+
+    private fun setTimePickerTime(hour: Int, minute: Int): ViewAction = object : ViewAction {
+        override fun getConstraints(): Matcher<View> =
+            allOf(isAssignableFrom(TimePicker::class.java), isDisplayed())
+
+        override fun getDescription() = "Set the time picker to $hour:$minute"
+
+        override fun perform(uiController: UiController, view: View) {
+            (view as TimePicker).hour = hour
+            (view as TimePicker).minute = minute
+            uiController.loopMainThreadUntilIdle()
         }
     }
 
@@ -243,7 +306,7 @@ class AndroidNodePropertiesTest {
         directory.resolve("properties-dark.png").outputStream().use {
             screen.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it)
         }
-        assertEquals("The property surface follows the Android host dark appearance", 0x101318,
+        assertEquals("The property surface follows the Android host dark appearance", LogseqTheme.darkScheme.background.toArgb() and 0xFFFFFF,
             screen.getPixel(10, screen.height / 2) and 0xFFFFFF)
         val bitmap = ui.onNodeWithTag("property.value.page.user.property/Ready").captureToImage().asAndroidBitmap()
         var blue = 0
@@ -281,10 +344,8 @@ class AndroidNodePropertiesTest {
                 input.performTextReplacement("January 1, 2000 at 3:20pm")
                 ui.onNode(hasText("January 1,", substring = true) and calendar, useUnmergedTree = true).assertIsDisplayed()
                 closeSoftKeyboard()
-                ui.onNode((hasText("03") or hasText("3") or hasText("15")) and hasSetTextAction() and calendar,
-                    useUnmergedTree = true).performScrollTo().assertIsDisplayed()
-                ui.onNode(hasText("20") and hasSetTextAction() and calendar, useUnmergedTree = true)
-                    .assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString("20")))
+                ui.onNodeWithTag("view.edit.date.property.page.user.property/$attr.time")
+                    .performScrollTo().assertTextEquals(clockText(LocalTime.of(15, 20)))
                 input.assertTextEquals("January 1, 2000 at 3:20pm")
                 input.performTextReplacement("2026-10-23 15:20")
                 closeSoftKeyboard()
@@ -303,8 +364,8 @@ class AndroidNodePropertiesTest {
                 assertTrue("A native picker submits its selection", selected != null)
                 val value = selected!!.getString("value")
                 if (attr == "Due") assertEquals("2026-10-23", value)
-                else assertEquals(java.time.LocalDate.of(2026, 10, 23), java.time.Instant.ofEpochMilli(value.toLong())
-                    .atZone(java.time.ZoneId.systemDefault()).toLocalDate())
+                else assertEquals(LocalDate.of(2026, 10, 23).atTime(15, 20).atZone(ZoneId.systemDefault())
+                    .toInstant().toEpochMilli().toString(), value)
             }
             ui.onNodeWithTag("view.edit.cancel.property.page.user.property/$attr").performClick()
         }
