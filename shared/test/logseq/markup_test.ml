@@ -189,6 +189,28 @@ let emphasized_inline_math_preserves_parser_boundaries () =
       ]) ]
     (parse_bare "**_see_$p$_now_**");
   check_eq
+    [ Markup_emphasis ("bold", [
+        Markup_math ("[[1,n]]", false); Markup_text " and "; Markup_node_ref ("topic", "Topic")
+      ]) ]
+    (parse [summary "topic" "Topic"] [] "**$[[1,n]]$ and [[topic]]**");
+  check_eq
+    [ Markup_emphasis ("bold", [
+        Markup_text "$5 for "; Markup_node_ref ("topic", "Topic"); Markup_text "—";
+        Markup_math ("p", false)
+      ]) ]
+    (parse [summary "topic" "Topic"] [] "**$5 for [[topic]]—$p$**");
+  check_eq
+    [ Markup_emphasis ("bold", [
+        Markup_math ("2 [[1,n]]", false); Markup_text " and "; Markup_math ("x", false)
+      ]) ]
+    (parse_bare "**$2 [[1,n]]$ and $x$**");
+  check_eq
+    [ Markup_emphasis ("bold", [
+        Markup_link ("https://example.org", [Markup_text "Run "; Markup_code "npm install"]);
+        Markup_text " and "; Markup_math ("x", false)
+      ]) ]
+    (parse_bare "**[Run `npm install`](https://example.org) and $x$**");
+  check_eq
     [
       Markup_emphasis
         ( "bold"

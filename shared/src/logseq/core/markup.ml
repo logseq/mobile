@@ -265,6 +265,15 @@ let emphasis = function
 
 let escaped_hash_or_backslash = Str.regexp {|\\[\\#]|}
 
+(* In "$5 for [[item]]—$p$", the second dollar opens a complete formula. *)
+let price_before_page = Str.regexp {|[0-9][0-9.,]* +.*\[\[|}
+
+let overlaps_formula text stop =
+  let suffix = String.sub text (stop - 1) (String.length text - stop + 1) in
+  match Angstrom.parse_string ~consume:Prefix (Inline.latex_fragment config) suffix with
+  | Ok (Inline.Latex_Fragment (Inline.Inline _)) -> true
+  | _ -> false
+
 (* mldoc omits math in nested emphasis and can consume TeX subscript braces.
    Keep links and code intact, then recognize math in the remaining prose.
    Let mldoc handle the emphasis delimiters around these indivisible nodes. *)
@@ -278,20 +287,35 @@ let emphasis_math span =
     match parse_string ~consume:Consume.All (many1 (parser <|> Inline.plain config)) text with
     | Ok nodes -> Inline.concat_plains_without_pos nodes
     | Error _ -> [Inline.Plain text] in
-  let math = function
-    | Inline.Plain text ->
-      let fragment = lift3 (fun start node stop -> match node with
-        | Inline.Latex_Fragment (Inline.Inline _) -> node
-        | _ -> Inline.Plain (String.sub text start (stop - start)))
-          pos (Inline.latex_fragment config) pos in
-      split fragment text
-    | node -> [node] in
   let triple = S.starts_with ~prefix:"***" span || S.starts_with ~prefix:"___" span in
-  let links = function
-    | Inline.Plain text when not triple && String.contains text '[' ->
-      split (Inline.nested_link_or_link config) text
+  (* A Markdown link can itself contain code in its label. Match the whole
+     link before reaching those backticks. Page references share [[...]]
+     with TeX intervals, so recognize those in source order with math. *)
+  let code_or_link = if triple then Inline.md_code else
+    let link =
+      pos >>= fun start ->
+      Inline.nested_link_or_link config >>= fun node ->
+      pos >>= fun stop ->
+      if span.[start] = '[' && span.[start + 1] = '['
+         && not (String.contains (String.sub span start (stop - start)) '`')
+      then fail "defer page reference"
+      else return node in
+    Inline.md_code <|> link in
+  let math_or_reference = function
+    | Inline.Plain text ->
+      let fragment =
+        pos >>= fun start ->
+        Inline.latex_fragment config >>= fun node ->
+        pos >>= fun stop ->
+        match node with
+        | Inline.Latex_Fragment (Inline.Inline expr)
+          when text.[start] = '$' && Str.string_match price_before_page expr 0
+               && overlaps_formula text stop -> fail "price before page reference"
+        | Inline.Latex_Fragment (Inline.Inline _) -> return node
+        | _ -> return (Inline.Plain (String.sub text start (stop - start))) in
+      split (if triple then fragment else fragment <|> Inline.nested_link_or_link config) text
     | node -> [node] in
-  let nodes = split Inline.md_code span |> List.concat_map links |> List.concat_map math in
+  let nodes = split code_or_link span |> List.concat_map math_or_reference in
   if not (List.exists (function Inline.Latex_Fragment _ -> true | _ -> false) nodes) then None
   else
     (* The marker cannot occur in the input. Punctuation on each side lets
