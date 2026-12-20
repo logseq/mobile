@@ -3,9 +3,33 @@ package com.logseq.logseq
 import java.io.File
 import com.logseq.logseq.resolveAndroidFile
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Test
 
 class AndroidPlatformServicesTest {
+    @Test
+    fun `servers with the same graph ID keep separate catalogs and checkpoints`() {
+        val directory = java.nio.file.Files.createTempDirectory("sync-servers").toFile()
+        try {
+            val custom = "http://sync.example.ts.net:8787"
+            fun root(url: String) = serverStorageRoot(directory, url, custom)
+            assertEquals(directory, root(custom))
+            assertEquals(root(custom), root("$custom/api/"))
+            assertNotEquals(root(custom), root("$custom/team"))
+            val servers = listOf(custom, DEFAULT_BASE_URL)
+            for (server in servers) {
+                val graph = AndroidGraphLocalStorage.prepare(File(root(server), "graphs"), "same-id", "Notes")
+                File(graph, "sync.checkpoint").writeText(server)
+                File(root(server), "logseq.sqlite").writeText(server)
+            }
+            for (server in servers) {
+                val graph = AndroidGraphLocalStorage.directory(File(root(server), "graphs"), "same-id")
+                assertEquals(server, File(graph, "sync.checkpoint").readText())
+                assertEquals(server, File(root(server), "logseq.sqlite").readText())
+            }
+        } finally { directory.deleteRecursively() }
+    }
+
     @Test
     fun `relative assets resolve against the app files directory`() {
         assertEquals(

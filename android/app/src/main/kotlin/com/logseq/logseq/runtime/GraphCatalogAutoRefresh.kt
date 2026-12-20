@@ -29,6 +29,9 @@ internal class GraphCatalogAutoRefresh(
     private var catalogFingerprint: String? = null
 
     fun rememberCatalog(response: String) {
+        // Bootstrap has replaced the core session. Its first refresh must use the new server.
+        activeRefresh?.cancel()
+        activeRefresh = null
         catalogFingerprint = fingerprint(response)
     }
 

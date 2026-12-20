@@ -13,6 +13,7 @@ import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okio.ByteString.Companion.encodeUtf8
 import com.logseq.logseq.AndroidGraphSnapshotDownloader
 import com.logseq.logseq.AndroidRuntimeLogLevel
 import com.logseq.logseq.AndroidRuntimeLogSource
@@ -28,6 +29,14 @@ internal const val DEFAULT_BASE_URL = "https://api.logseq.io"
 internal fun normalizedBaseUrl(value: String?): String =
     value?.trim().orEmpty().ifBlank { DEFAULT_BASE_URL }
 
+internal fun serverStorageRoot(filesDir: File, baseUrl: String, legacyServer: String): File {
+    // Match the shared core's Api.api_root, including installations behind a path prefix.
+    fun root(url: String) = url.removeSuffix("/").removeSuffix("/api")
+    val server = root(baseUrl)
+    if (server == root(legacyServer)) return filesDir
+    return File(filesDir, "servers/${server.encodeUtf8().sha256().hex()}")
+}
+
 internal fun resolveAppFile(filesDirectory: File, path: String): File {
     return resolveAndroidFile(filesDirectory, path)
 }
@@ -36,16 +45,25 @@ class AndroidPlatformServices(private val context: Context) {
     private val preferences = context.getSharedPreferences(preferencesName, Context.MODE_PRIVATE)
     private val snapshotDownloader = AndroidGraphSnapshotDownloader()
 
+    private val baseUrl get() = normalizedBaseUrl(preferences.getString("logseq.baseURL", null))
+
+    private fun storageRoot(server: String) = serverStorageRoot(
+        context.filesDir, server, preferences.getString("logseq.legacyServer", null) ?: server,
+    )
+
+    private val graphsDirectory get() = File(storageRoot(baseUrl), "graphs")
+
     fun loadStorageState(): Map<String, Any> {
-        val graphsDirectory = File(context.filesDir, "graphs").apply { mkdirs() }
+        val server = baseUrl
+        val root = storageRoot(server)
+        val graphsDirectory = File(root, "graphs").apply { mkdirs() }
         val localGraphIds = AndroidGraphLocalStorage.localGraphIds(graphsDirectory)
         val packageInfo = context.packageManager.getPackageInfo(context.packageName, 0)
         val rawTabs = preferences.getString("logseq.mobile.sidebarTabs", "").orEmpty()
-        val baseUrl = normalizedBaseUrl(preferences.getString("logseq.baseURL", null))
         return mapOf(
-            "databasePath" to File(context.filesDir, "logseq.sqlite").path,
+            "databasePath" to File(root, "logseq.sqlite").path,
             "graphsDirectory" to graphsDirectory.path,
-            "baseUrl" to baseUrl,
+            "baseUrl" to server,
             "selectedGraphId" to preferences.getString("logseq.selectedGraphId", "").orEmpty(),
             "localGraphIds" to localGraphIds,
             "composerDraft" to preferences.getString("logseq.composerDraft", "").orEmpty(),
@@ -63,7 +81,7 @@ class AndroidPlatformServices(private val context: Context) {
                     .split(',')
                     .map(String::trim)
                     .filter(String::isNotEmpty),
-                "baseURL" to baseUrl,
+                "baseURL" to server,
                 "version" to packageInfo.versionName.orEmpty().ifBlank { "Development" },
                 "revision" to BuildConfig.GIT_REVISION,
             ),
@@ -76,6 +94,8 @@ class AndroidPlatformServices(private val context: Context) {
 
     fun saveSettings(encoded: String) {
         val settings = JSONObject(encoded)
+        val previousServer = baseUrl
+        val nextServer = normalizedBaseUrl(settings.optString("baseURL", DEFAULT_BASE_URL))
         preferences.edit()
             .putString("logseq.appearance", settings.optString("appearance", "system"))
             .putString("logseq.darkTheme", normalizedDarkTheme(settings.optString(
@@ -93,10 +113,16 @@ class AndroidPlatformServices(private val context: Context) {
                 settings.optJSONArray("sidebarTabs")?.toStringList()?.joinToString(",")
                     ?: "journals,flashcards,graphs",
             )
-            .putString(
-                "logseq.baseURL",
-                normalizedBaseUrl(settings.optString("baseURL", DEFAULT_BASE_URL)),
-            )
+            .putString("logseq.baseURL", nextServer)
+            .also { edit ->
+                if (previousServer != nextServer) {
+                    // The original files stay in place for the server configured before the first switch.
+                    if (!preferences.contains("logseq.legacyServer")) {
+                        edit.putString("logseq.legacyServer", previousServer)
+                    }
+                    edit.remove("logseq.selectedGraphId")
+                }
+            }
             .apply()
         applyAndroidApplicationAppearance(context, settings.optString("appearance", "system"))
     }
@@ -274,7 +300,7 @@ class AndroidPlatformServices(private val context: Context) {
 
     fun deleteLocalGraph(graphId: String): Boolean {
         if (graphId.isBlank() || graphId.contains('/') || graphId.contains("..")) return false
-        val directory = AndroidGraphLocalStorage.directory(File(context.filesDir, "graphs"), graphId)
+        val directory = AndroidGraphLocalStorage.directory(graphsDirectory, graphId)
         if (!directory.exists()) return true
         return directory.deleteRecursively()
     }
@@ -282,7 +308,7 @@ class AndroidPlatformServices(private val context: Context) {
     fun exportGraphDatabase(): Boolean {
         val graphId = preferences.getString("logseq.selectedGraphId", "").orEmpty()
         if (graphId.isBlank()) return false
-        val database = File(AndroidGraphLocalStorage.directory(File(context.filesDir, "graphs"), graphId), "graph.sqlite")
+        val database = File(AndroidGraphLocalStorage.directory(graphsDirectory, graphId), "graph.sqlite")
         if (!database.isFile) return false
         return presentPageShare("", JSONArray(listOf(database.path)).toString())
     }
@@ -320,14 +346,14 @@ class AndroidPlatformServices(private val context: Context) {
             path
         } else {
             val graphId = preferences.getString("logseq.selectedGraphId", "").orEmpty()
-            val directory = AndroidGraphLocalStorage.directory(File(context.filesDir, "graphs"), graphId)
+            val directory = AndroidGraphLocalStorage.directory(graphsDirectory, graphId)
             val graphFile = File(directory, path)
             if (graphId.isNotBlank() && graphFile.isFile) graphFile.path
             else resolveAppFile(context.filesDir, path).path
         }
 
     fun deleteTemporaryFile(path: String) {
-        val graphsDirectory = File(context.filesDir, "graphs").canonicalFile
+        val graphsDirectory = this.graphsDirectory.canonicalFile
         val file = File(path).canonicalFile
         val isGraphTemporaryFile = file.path.startsWith(graphsDirectory.path + File.separator) &&
             file.name.startsWith("logseq-graph-") &&
