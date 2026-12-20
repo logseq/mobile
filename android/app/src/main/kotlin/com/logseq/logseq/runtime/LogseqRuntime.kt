@@ -2,6 +2,7 @@ package com.logseq.logseq.runtime
 
 import android.app.Activity
 import android.graphics.BitmapFactory
+import android.security.NetworkSecurityPolicy
 import android.util.Log
 import androidx.core.view.HapticFeedbackConstantsCompat
 import androidx.core.view.ViewCompat
@@ -1021,7 +1022,11 @@ internal class LogseqRuntime(
                 }
             }
             val firstCatalog = restored.catalogEmpty && !hasOpenGraph && configuredAccessToken.isNotBlank()
-            if (firstCatalog && graphCatalogAutoRefresh?.refresh(retryTransient = true) == false &&
+            if (configuredAccessToken.isNotBlank() &&
+                requiresSyncHttps(state.baseUrl, NetworkSecurityPolicy.getInstance()::isCleartextTrafficPermitted)
+            ) {
+                LogseqDialogs.notifyError(activity.getString(R.string.sync_requires_https))
+            } else if (firstCatalog && graphCatalogAutoRefresh?.refresh(retryTransient = true) == false &&
                 hasAuthenticatedSession && !hasOpenGraph && configuredAccessToken == restoredAuthentication.accessToken
             ) {
                 LogseqDialogs.notifyError(activity.getString(R.string.graph_catalog_load_failed))

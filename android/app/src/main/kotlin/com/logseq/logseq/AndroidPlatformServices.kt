@@ -13,6 +13,7 @@ import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okio.ByteString.Companion.encodeUtf8
 import com.logseq.logseq.AndroidGraphSnapshotDownloader
 import com.logseq.logseq.AndroidRuntimeLogLevel
@@ -29,11 +30,15 @@ internal const val DEFAULT_BASE_URL = "https://api.logseq.io"
 internal fun normalizedBaseUrl(value: String?): String =
     value?.trim().orEmpty().ifBlank { DEFAULT_BASE_URL }
 
+private fun serverRoot(url: String): String {
+    // Match Api.api_root, then use the transport's canonical host and port.
+    val root = url.removeSuffix("/").removeSuffix("/api")
+    return root.toHttpUrlOrNull()?.toString() ?: root
+}
+
 internal fun serverStorageRoot(filesDir: File, baseUrl: String, legacyServer: String): File {
-    // Match the shared core's Api.api_root, including installations behind a path prefix.
-    fun root(url: String) = url.removeSuffix("/").removeSuffix("/api")
-    val server = root(baseUrl)
-    if (server == root(legacyServer)) return filesDir
+    val server = serverRoot(baseUrl)
+    if (server == serverRoot(legacyServer)) return filesDir
     return File(filesDir, "servers/${server.encodeUtf8().sha256().hex()}")
 }
 
@@ -115,7 +120,7 @@ class AndroidPlatformServices(private val context: Context) {
             )
             .putString("logseq.baseURL", nextServer)
             .also { edit ->
-                if (previousServer != nextServer) {
+                if (serverRoot(previousServer) != serverRoot(nextServer)) {
                     // The original files stay in place for the server configured before the first switch.
                     if (!preferences.contains("logseq.legacyServer")) {
                         edit.putString("logseq.legacyServer", previousServer)

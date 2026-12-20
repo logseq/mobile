@@ -31,6 +31,17 @@ class AndroidPlatformServicesTest {
     }
 
     @Test
+    fun `equivalent server URLs keep downloaded graphs and unsynced edits visible`() {
+        val files = File("files")
+        fun root(url: String) = serverStorageRoot(files, url, DEFAULT_BASE_URL)
+        assertEquals(files, root("https://API.LOGSEQ.IO:443/api/"))
+        assertEquals(root("http://sync.example/team"), root("http://SYNC.EXAMPLE:80/team/api"))
+        assertNotEquals(root("http://sync.example/team"), root("http://sync.example:8787/team"))
+        assertNotEquals(root("https://sync.example/team"), root("https://sync.example/Team"))
+        assertNotEquals(root("https://sync.example"), root("http://sync.example"))
+    }
+
+    @Test
     fun `relative assets resolve against the app files directory`() {
         assertEquals(
             File("/data/user/0/com.logseq.logseq/files/Assets/photo.png"),

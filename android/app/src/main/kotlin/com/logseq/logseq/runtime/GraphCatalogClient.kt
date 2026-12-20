@@ -2,7 +2,13 @@ package com.logseq.logseq.runtime
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONObject
+
+internal fun requiresSyncHttps(baseUrl: String, permitsHttp: (String) -> Boolean): Boolean {
+    val url = baseUrl.toHttpUrlOrNull() ?: return false
+    return !url.isHttps && !permitsHttp(url.host)
+}
 
 // Network waits happen between short core calls, leaving native UI events available.
 internal class GraphCatalogClient(

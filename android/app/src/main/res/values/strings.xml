@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="sync_requires_https">Android blocks HTTP for this sync server. Use an HTTPS URL. On Tailscale, you can use Tailscale Serve.</string>
     <string name="graph_catalog_load_failed">Unable to load sync graphs. Tap Refresh to try again.</string>
     <string name="video_playback_back">Back</string>
     <string name="video_playback_failed">Unable to play this video</string>
