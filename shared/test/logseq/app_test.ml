@@ -3532,6 +3532,8 @@ let capture_refreshes_the_retained_journal_behind_a_node_route () =
 
 let recent_journal_edits_refresh_the_retained_journals_pane () =
   let page = { Model.uuid = "today"; title = "Today"; page_journal_day = None} in
+  let yesterday = { Model.uuid = "yesterday"; title = "Yesterday"; page_journal_day = Some 20260905 } in
+  let synced = journal_outline_row "remote" "yesterday" "Synced" "Yesterday" 20260905 0 in
   let original =
     journal_outline_row "first" "today" "Original" "Today" 20260906 0
   in
@@ -3544,6 +3546,7 @@ let recent_journal_edits_refresh_the_retained_journals_pane () =
       (Model.initial ()) with
       Model.selected_graph_id = Some "graph-a";
       selected_page = Some page;
+      empty_journals = [yesterday, 20260905];
       journal_outliner_rows = [ original ];
       outliner_rows = [ original ];
     }
@@ -3570,12 +3573,12 @@ let recent_journal_edits_refresh_the_retained_journals_pane () =
          {
            (empty_core_projection ()) with
            selected_graph_id = Some "graph-a";
-           journal_outliner_rows = [ edited; inserted ];
-           outliner_rows = [ edited; inserted ];
+           journal_outliner_rows = [ edited; inserted; synced ];
+           outliner_rows = [ edited; inserted; synced ];
          })
   in
   check_eq ~msg:"returning from a Recent page refreshes the retained Journals data"
-    updated.journal_outliner_rows [ edited; inserted ]
+    updated.journal_outliner_rows [ edited; inserted; synced ]
 
 let synchronized_capture_refreshes_an_already_visible_journal () =
   let first_row =
@@ -3604,6 +3607,31 @@ let synchronized_capture_refreshes_an_already_visible_journal () =
   in
   check_eq ~msg:"a sync snapshot must expose captures without restarting"
     updated.outliner_rows [ first_row; captured_row ]
+
+let sync_populates_an_empty_visible_journal backend () =
+  let app = App.create (backend ()) in
+  start app;
+  let today = journal_outline_row "today-row" "today" "" "Today" 20261220 0 in
+  let october = { Model.uuid = "october"; title = "October"; page_journal_day = Some 20261001 } in
+  let remote = journal_outline_row "remote" "october" "Synced" "October" 20261001 0 in
+  let older = journal_outline_row "older" "september" "Older" "September" 20260930 0 in
+  let apply cursor rows empty_journals =
+    send app (Model.ApplyCoreSnapshot {
+      (empty_core_projection ()) with selected_graph_id = Some "graph-a";
+      graph_name = Some "Work"; sync_connected = true; applied_server_t = Some cursor;
+      outliner_rows = rows; journal_outliner_rows = rows; empty_journals });
+    flush app in
+  let find = descendant_with_identifier (Lui_app.runtime app) (Lui_app.root_node app) in
+  apply 38 [today] [october, 20261001];
+  check ~msg:"the empty October journal is already visible" (find "button.journal.october" <> -1);
+  apply 39 [today; remote; older] [];
+  check_eq (App.model app).applied_server_t (Some 39);
+  let block = find "outliner.block.remote" in
+  check ~msg:"the first synced block appears without navigation" (block <> -1);
+  check ~msg:"sync does not expand journal pagination" (find "outliner.block.older" = -1);
+  apply 40 [today; {remote with row_title = "Edited remotely"}; older] [];
+  check_eq ~msg:"the mounted row receives subsequent remote edits"
+    (Yojson.Basic.Util.member "title" (native_row_payload app block)) (`String "Edited remotely")
 
 let journal_refresh_applies_edits_deletions_and_a_new_day_without_loading_older_days
     () =
@@ -12004,6 +12032,8 @@ let cases =
     case "capture-refreshes-the-retained-journal-behind-a-node-route" capture_refreshes_the_retained_journal_behind_a_node_route;
     case "recent-journal-edits-refresh-the-retained-journals-pane" recent_journal_edits_refresh_the_retained_journals_pane;
     case "synchronized-capture-refreshes-an-already-visible-journal" synchronized_capture_refreshes_an_already_visible_journal;
+    case "ios-sync-populates-an-empty-visible-journal" (sync_populates_an_empty_visible_journal ios_backend);
+    case "android-sync-populates-an-empty-visible-journal" (sync_populates_an_empty_visible_journal kotlin_backend);
     case "journal-refresh-applies-edits-deletions-and-a-new-day-without-loading-older-days" journal_refresh_applies_edits_deletions_and_a_new_day_without_loading_older_days;
     case "flashcard-reveal-state-resets-only-when-the-current-card-changes" flashcard_reveal_state_resets_only_when_the_current_card_changes;
     case "flashcards-render-the-main-branch-reveal-and-rating-contract" flashcards_render_the_main_branch_reveal_and_rating_contract;
