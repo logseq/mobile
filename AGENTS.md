@@ -2,6 +2,8 @@
 
 Logseq uses native SwiftUI on iOS and Kotlin/Jetpack Compose on Android, backed by an OCaml DataScript core. Build and test setup is in [CONTRIBUTING.md](CONTRIBUTING.md).
 
+For OCaml Unicode, text encoding, offsets, casing, escaping, hashing or truncation, load [ocaml-unicode](.agents/skills/ocaml-unicode/SKILL.md) before editing or reviewing.
+
 See [Mobile UX Rules](UX_RULES.md) when changing navigation, safe areas, or outliner interactions.
 
 Follow [Mobile Performance Rules](PERFORMANCE.md) when changing code that runs during outliner editing, property interactions, or composer use on iOS or Android. This includes shared core, sync, and rendering changes.
