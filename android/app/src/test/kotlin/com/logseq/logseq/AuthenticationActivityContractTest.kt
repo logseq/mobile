@@ -46,7 +46,7 @@ class AuthenticationActivityContractTest {
     }
 
     @Test
-    fun `cleartext networking is limited to the local development backend`() {
+    fun `release HTTP is limited to loopback and Tailscale MagicDNS domains`() {
         val application = manifest().documentElement
             .getElementsByTagName("application")
             .item(0) as Element
@@ -61,10 +61,12 @@ class AuthenticationActivityContractTest {
         val baseConfig = config.getElementsByTagName("base-config").item(0) as Element
         assertEquals("false", baseConfig.getAttribute("cleartextTrafficPermitted"))
         val domains = config.getElementsByTagName("domain")
-        val localDomains = (0 until domains.length)
-            .map { domains.item(it).textContent.trim() }
-            .toSet()
-        assertEquals(setOf("127.0.0.1", "localhost"), localDomains)
+        val exceptions = (0 until domains.length).associate { index ->
+            val domain = domains.item(index) as Element
+            assertEquals("true", (domain.parentNode as Element).getAttribute("cleartextTrafficPermitted"))
+            domain.textContent.trim() to domain.getAttribute("includeSubdomains").toBoolean()
+        }
+        assertEquals(mapOf("127.0.0.1" to false, "localhost" to false, "ts.net" to true), exceptions)
     }
 
     @Test
