@@ -9,6 +9,16 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class GraphCatalogClientTest {
+    @Test
+    fun `HTTP guidance follows the active Android network policy`() {
+        val loopbackOnly = { host: String -> host == "127.0.0.1" || host == "localhost" }
+        assertEquals(true, requiresSyncHttps("http://sync.example.ts.net:8787", loopbackOnly))
+        assertEquals(true, requiresSyncHttps("http://100.64.0.2:8787", loopbackOnly))
+        assertEquals(false, requiresSyncHttps("https://sync.example.ts.net", loopbackOnly))
+        assertEquals(false, requiresSyncHttps("http://127.0.0.1:8787", loopbackOnly))
+        assertEquals(false, requiresSyncHttps("http://sync.example.ts.net:8787") { true })
+    }
+
     private suspend fun refresh(firstStatus: Int?, retry: Boolean): Pair<Int, Int> {
         var sends = 0
         val client = GraphCatalogClient(

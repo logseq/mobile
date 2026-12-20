@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="sync_requires_https">Android 已阻止此同步服务器的 HTTP 连接。请使用 HTTPS 地址。Tailscale 用户可通过 Tailscale Serve 启用 HTTPS。</string>
     <string name="graph_catalog_load_failed">无法加载同步图谱，请点击刷新重试。</string>
 </resources>

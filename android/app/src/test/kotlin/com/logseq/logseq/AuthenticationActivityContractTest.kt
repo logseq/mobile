@@ -46,7 +46,7 @@ class AuthenticationActivityContractTest {
     }
 
     @Test
-    fun `release HTTP is limited to loopback and Tailscale MagicDNS domains`() {
+    fun `release HTTP is limited to loopback`() {
         val application = manifest().documentElement
             .getElementsByTagName("application")
             .item(0) as Element
@@ -66,7 +66,7 @@ class AuthenticationActivityContractTest {
             assertEquals("true", (domain.parentNode as Element).getAttribute("cleartextTrafficPermitted"))
             domain.textContent.trim() to domain.getAttribute("includeSubdomains").toBoolean()
         }
-        assertEquals(mapOf("127.0.0.1" to false, "localhost" to false, "ts.net" to true), exceptions)
+        assertEquals(mapOf("127.0.0.1" to false, "localhost" to false), exceptions)
     }
 
     @Test
