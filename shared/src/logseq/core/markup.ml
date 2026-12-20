@@ -265,6 +265,79 @@ let emphasis = function
 
 let escaped_hash_or_backslash = Str.regexp {|\\[\\#]|}
 
+(* "$0-$" can be a complete formula. A dash only separates prices when
+   there is another amount ("$5-$10") or a page label ("$5 for [[item]]—$p$"). *)
+let price_range = Str.regexp {|[0-9][0-9.,]*\(-\|–\|—\)\$[0-9]|}
+let price_with_page = Str.regexp {|[0-9][0-9.,]* .*\]\]\(-\|–\|—\)$|}
+
+(* mldoc omits math in nested emphasis and can consume TeX subscript braces.
+   Keep links and code intact, then recognize math in the remaining prose.
+   Let mldoc handle the emphasis delimiters around these indivisible nodes. *)
+let emphasis_math span =
+  let paired c = match String.index_opt span c with
+    | None -> false
+    | Some i -> String.contains_from span (i + 1) c in
+  if not (paired '$' || paired '\\') || String.contains span '\000' then None else
+  let open Angstrom in
+  let split parser text =
+    match parse_string ~consume:Consume.All (many1 (parser <|> Inline.plain config)) text with
+    | Ok nodes -> Inline.concat_plains_without_pos nodes
+    | Error _ -> [Inline.Plain text] in
+  let triple = S.starts_with ~prefix:"***" span || S.starts_with ~prefix:"___" span in
+  (* A Markdown link can itself contain code in its label. Match the whole
+     link before reaching those backticks. Page references share [[...]]
+     with TeX intervals, so recognize those in source order with math. *)
+  let code_or_link = if triple then Inline.md_code else
+    let link =
+      pos >>= fun start ->
+      Inline.nested_link_or_link config >>= fun node ->
+      pos >>= fun stop ->
+      if span.[start] = '[' && span.[start + 1] = '['
+         && not (String.contains (String.sub span start (stop - start)) '`')
+      then fail "defer page reference"
+      else return node in
+    Inline.md_code <|> link in
+  let math_or_reference = function
+    | Inline.Plain text ->
+      let fragment =
+        pos >>= fun start ->
+        Inline.latex_fragment config >>= fun node ->
+        pos >>= fun stop ->
+        match node with
+        | Inline.Latex_Fragment (Inline.Inline expr)
+          when text.[start] = '$'
+               && (Str.string_match price_range text (start + 1)
+                   || Str.string_match price_with_page expr 0) ->
+          fail "price separator"
+        | Inline.Latex_Fragment (Inline.Inline _) -> return node
+        | _ -> return (Inline.Plain (String.sub text start (stop - start))) in
+      split (if triple then fragment else fragment <|> Inline.nested_link_or_link config) text
+    | node -> [node] in
+  let nodes = split code_or_link span |> List.concat_map math_or_reference in
+  if not (List.exists (function Inline.Latex_Fragment _ -> true | _ -> false) nodes) then None
+  else
+    (* The marker cannot occur in the input. Punctuation on each side lets
+       an adjacent underscore open or close italics as it did before. *)
+    let marker = ".\000." in
+    let boundary = Str.regexp_string marker in
+    let tokens = Queue.create () in
+    let mask = function
+      | Inline.Plain text -> text
+      | node -> Queue.add node tokens; marker in
+    let masked = String.concat "" (List.map mask nodes) in
+    let rec restore = function
+      | Inline.Emphasis (style, children) -> [Inline.Emphasis (style, List.concat_map restore children)]
+      | Inline.Plain text when String.contains text '\000' ->
+        Str.full_split boundary text |> List.map (function
+          | Str.Text part -> Inline.Plain part
+          | Str.Delim _ -> Queue.take tokens)
+      | node -> [node] in
+    match parse_string ~consume:Consume.All (Inline.nested_emphasis config) masked with
+    | Ok (Inline.Emphasis (_, children)) ->
+      let parsed = List.concat_map restore children in
+      if Queue.is_empty tokens then Some parsed else None
+    | _ -> None
+
 let rec tag_part node =
   match node with
   | Inline.Nested_link link -> node_name link
@@ -324,9 +397,10 @@ and convert_nodes ~decode_escaped_hash source references tags nodes =
   collect [] nodes
 
 and convert_node ~decode_escaped_hash source references tags node position =
-  let raw = [ Markup_text (match position with
+  let literal = match position with
     | None -> Inline.ascii node
-    | Some _ -> source_slice source position) ] in
+    | Some _ -> source_slice source position in
+  let raw = [ Markup_text literal ] in
   match node with
   | Inline.Plain value ->
     (* The inline parser keeps Markdown escapes. The block parser already
@@ -354,12 +428,11 @@ and convert_node ~decode_escaped_hash source references tags node position =
   | Inline.Export_Snippet ("html", html) -> [Markup_html html]
   | Inline.Macro macro -> convert_macro macro raw
   | Inline.Emphasis (style, children) ->
-    [
-      Markup_emphasis
-        ( emphasis style
-        , convert_nodes ~decode_escaped_hash source references tags
-            (List.map (fun child -> (child, None)) children) );
-    ]
+    let children = match Option.bind position (fun _ -> emphasis_math literal) with
+      | Some parsed -> parsed
+      | None -> children in
+    [Markup_emphasis (emphasis style, convert_nodes ~decode_escaped_hash source references tags
+      (List.map (fun child -> (child, None)) children))]
   | Inline.Nested_link link ->
     (match find_summary references (node_name link) with
      | Some summary ->

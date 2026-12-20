@@ -1041,6 +1041,29 @@ class AndroidFeedbackRecordingTest(private val scenario: String) {
                 if (verify) assertEquals("video", JSONObject(selectedSnapshot).getJSONObject("result").getJSONArray("outlinerRows")
                     .getJSONObject(0).getJSONObject("block").getJSONArray("markup").getJSONObject(0).getString("type"))
             }
+            "inline-math" -> {
+                mount(5)
+                val block = uuid(15)
+                val area = "A=\\pi r^2"
+                val radius = "r=\\sqrt{A/\\pi}"
+                val source = "Circle: **area \$$area\$** and *radius \\($radius\\)*. Diameter \$2r\$."
+                ui.onNodeWithTag("outliner-block-content-$block").performClick()
+                pause()
+                ui.onNodeWithTag("field.outliner.block.$block", useUnmergedTree = true)
+                    .performTextReplacement(source)
+                pause()
+                ui.onNodeWithTag("button.outliner.editor.hideKeyboard").performClick()
+                pause()
+                if (verify) {
+                    for (formula in listOf("2r", area, radius)) {
+                        ui.onNodeWithContentDescription(formula, useUnmergedTree = true).assertIsDisplayed()
+                    }
+                    ui.onNodeWithTag("block.rich.math.rendered", useUnmergedTree = true).assertIsDisplayed()
+                    ui.onNodeWithTag("outliner-block-content-$block").performClick()
+                    drain()
+                    ui.onNodeWithTag("field.outliner.block.$block", useUnmergedTree = true).assertTextContains(source)
+                }
+            }
             "math" -> {
                 mount(5); pause()
                 if (verify) ui.onNodeWithText("For each mouse", substring = true)

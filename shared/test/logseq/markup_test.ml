@@ -119,6 +119,144 @@ let inline_math_cloze_and_text_coalescing () =
     [ Markup_text "first second" ]
     (append_node [ Markup_text "first" ] (Markup_text " second"))
 
+let emphasized_inline_math_preserves_parser_boundaries () =
+  check_eq
+    [
+      Markup_emphasis ("bold", [ Markup_text "bold "; Markup_math ("x^2", false) ]);
+      Markup_text " and ";
+      Markup_math ("a^2", false);
+      Markup_text " + ";
+      Markup_math ("b^2", false);
+    ]
+    (parse_bare "**bold $x^2$** and $a^2$ + $b^2$");
+  check_eq
+    [ Markup_emphasis ("bold", [ Markup_math ("x_{i}^{2}", false) ]) ]
+    (parse_bare "**$x_{i}^{2}$**");
+  check_eq
+    [ Markup_emphasis ("italic", [ Markup_math ("x_{i}^{2}", false) ]) ]
+    (parse_bare {|*\(x_{i}^{2}\)*|});
+  check_eq
+    [ Markup_emphasis ("italic", [
+        Markup_emphasis ("bold", [Markup_math ("x", false); Markup_text " foo_{i} [[foo]]"])
+      ]) ]
+    (parse_bare "***$x$ foo_{i} [[foo]]***");
+  check_eq
+    [ Markup_emphasis ("bold", [
+        Markup_code "$a$"; Markup_text " "; Markup_math ("b", false);
+        Markup_text " #project {{cloze test}} $$c$$"
+      ]) ]
+    (parse [] [summary "tag-id" "project"] "**`$a$` $b$ #project {{cloze test}} $$c$$**");
+  check_eq
+    [ Markup_emphasis ("bold", [
+        Markup_text "pay $5 for "; Markup_code "$something";
+        Markup_text " and "; Markup_math ("x", false)
+      ]) ]
+    (parse_bare "**pay $5 for `$something` and $x$**");
+  check_eq
+    [ Markup_emphasis ("bold", [
+        Markup_text "pay $5 for ";
+        Markup_link ("https://example.org/$id", [Markup_text "item"]);
+        Markup_text " and "; Markup_math ("x", false)
+      ]) ]
+    (parse_bare "**pay $5 for [item](https://example.org/$id) and $x$**");
+  check_eq
+    [ Markup_emphasis ("bold", [
+        Markup_text "Pay $5 for ";
+        Markup_link ("https://example.org", [Markup_text "admission"]);
+        Markup_text "—"; Markup_math ("p", false); Markup_text " after fees"
+      ]) ]
+    (parse_bare "**Pay $5 for [admission](https://example.org)—$p$ after fees**");
+  check_eq
+    [ Markup_emphasis ("bold", [
+        Markup_emphasis ("italic", [
+          Markup_text "see "; Markup_link ("https://example.org", [Markup_text "docs"])
+        ]);
+        Markup_text " and "; Markup_math ("x_{i} + y_{j}", false)
+      ]) ]
+    (parse_bare "**_see [docs](https://example.org)_ and $x_{i} + y_{j}$**");
+  let url = "https://en.wikipedia.org/wiki/Java_(programming_language)" in
+  check_eq
+    [ Markup_emphasis ("bold", [
+        Markup_emphasis ("italic", [Markup_text "see "; Markup_link (url, [Markup_text "Java"])]);
+        Markup_text " and "; Markup_math ("x", false)
+      ]) ]
+    (parse_bare ("**_see [Java](" ^ url ^ ")_ and $x$**"));
+  check_eq
+    [ Markup_emphasis ("bold", [
+        Markup_emphasis ("italic", [Markup_text "see"]);
+        Markup_math ("p", false);
+        Markup_emphasis ("italic", [Markup_text "now"])
+      ]) ]
+    (parse_bare "**_see_$p$_now_**");
+  check_eq
+    [ Markup_emphasis ("bold", [
+        Markup_math ("[[1,n]]", false); Markup_text " and "; Markup_node_ref ("topic", "Topic")
+      ]) ]
+    (parse [summary "topic" "Topic"] [] "**$[[1,n]]$ and [[topic]]**");
+  check_eq
+    [ Markup_emphasis ("bold", [
+        Markup_text "$5 for "; Markup_node_ref ("topic", "Topic"); Markup_text "—";
+        Markup_math ("p", false)
+      ]) ]
+    (parse [summary "topic" "Topic"] [] "**$5 for [[topic]]—$p$**");
+  check_eq
+    [ Markup_emphasis ("bold", [
+        Markup_math ("2 [[1,n]]", false); Markup_text " and "; Markup_math ("x", false)
+      ]) ]
+    (parse_bare "**$2 [[1,n]]$ and $x$**");
+  check_eq
+    [ Markup_emphasis ("bold", [
+        Markup_text "$5 for "; Markup_node_ref ("topic", "Topic"); Markup_text "—$10"
+      ]) ]
+    (parse [summary "topic" "Topic"] [] "**$5 for [[topic]]—$10**");
+  check_eq
+    [ Markup_emphasis ("italic", [
+        Markup_emphasis ("bold", [
+          Markup_math ("2 [[1,n]]", false); Markup_text "+"; Markup_math ("x", false)
+        ])
+      ]) ]
+    (parse_bare "***$2 [[1,n]]$+$x$***");
+  check_eq
+    [ Markup_emphasis ("bold", [
+        Markup_text "One-sided limits: "; Markup_math ("0-", false);
+        Markup_text "/"; Markup_math ("0+", false)
+      ]) ]
+    (parse_bare "**One-sided limits: $0-$/$0+$**");
+  check_eq
+    [ Markup_emphasis ("bold", [
+        Markup_text "$5-$10 and "; Markup_math ("x", false)
+      ]) ]
+    (parse_bare "**$5-$10 and $x$**");
+  check_eq
+    [ Markup_emphasis ("bold", [
+        Markup_link ("https://example.org", [Markup_text "Run "; Markup_code "npm install"]);
+        Markup_text " and "; Markup_math ("x", false)
+      ]) ]
+    (parse_bare "**[Run `npm install`](https://example.org) and $x$**");
+  check_eq
+    [
+      Markup_emphasis
+        ( "bold"
+        , [
+            Markup_text "see ";
+            Markup_node_ref ("target", "Target");
+            Markup_text " ";
+            Markup_math ("x^2", false);
+          ] );
+    ]
+    (parse [ summary "target" "Target" ] [] "**see [[target]] $x^2$**");
+  List.iter
+    (fun (source, inner) ->
+       check_eq ~msg:source
+         [ Markup_emphasis ("bold", [ Markup_text inner ]) ]
+         (parse_bare source))
+    [
+      ({|**price is \$5**|}, "price is \\$5");
+      ("**cash $5 and $10**", "cash $5 and $10");
+      ("**spaced $ x^2$**", "spaced $ x^2$");
+      ("**spaced $x^2 $**", "spaced $x^2 $");
+    ]
+
 let timestamp_validation () =
   List.iter
     (fun (source, seconds, label) ->
@@ -247,6 +385,7 @@ let cases =
       external_link_protocols_preserve_source_separators;
     case "stable native json contract" stable_native_json_contract;
     case "inline math cloze and text coalescing" inline_math_cloze_and_text_coalescing;
+    case "emphasized inline math preserves parser boundaries" emphasized_inline_math_preserves_parser_boundaries;
     case "timestamp validation" timestamp_validation;
     case "block markup boundaries" block_markup_boundaries;
     case "playable and web embeds" playable_and_web_embeds;
