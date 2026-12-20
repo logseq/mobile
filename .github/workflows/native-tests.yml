@@ -249,8 +249,6 @@ jobs:
             _build/android-toolchain
             _build/android-sqlite-host
           key: android-toolchain-${{ runner.os }}-x86_64-5.5.2-${{ hashFiles('scripts/bootstrap-android-ocaml.sh', 'scripts/build-mobile-libffi.sh', 'scripts/build-android-sqlite.sh') }}
-      - name: Build the Android test APKs and graph seed tool
-        run: opam exec -- bash scripts/test-android-native-suite.sh --build-only
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -260,12 +258,14 @@ jobs:
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
-          target: google_apis
+          # These offline tests need clipboard focus. Pixel Launcher ANR dialogs
+          # on the Google APIs image can take it away from the editor.
+          target: default
           arch: x86_64
           profile: pixel_6
           disable-animations: true
           emulator-boot-timeout: 600
-          script: opam exec -- bash scripts/test-android-native-suite.sh --no-build
+          script: opam exec -- bash scripts/test-android-native-suite.sh
       - name: Upload instrumentation results
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
