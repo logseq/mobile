@@ -414,48 +414,18 @@ let triml (s : string) : string =
 let trimr (s : string) : string =
   encode_utf8 (List.rev (drop_while_js_ws (List.rev (decode_utf8 s))))
 
-let case_map_cp map cp =
-  match map (Uchar.unsafe_of_int cp) with
-  | `Self -> [ cp ]
-  | `Uchars us -> List.map Uchar.to_int us
-
-let capitalize (s : string) : string =
-  match decode_utf8 s with
-  | [] -> ""
-  | c :: rest ->
-      encode_utf8
-        (case_map_cp Uucp.Case.Map.to_upper c
-         @ List.concat_map (case_map_cp Uucp.Case.Map.to_lower) rest)
+let capitalize s =
+  if s = "" then s
+  else
+    let width = Uchar.utf_decode_length (String.get_utf_8_uchar s 0) in
+    uppercase (String.sub s 0 width)
+    ^ lowercase (String.sub s width (String.length s - width))
 
 (* String.length — UTF-16 code units: BMP 1, astral 2. *)
 let js_length (s : string) : int =
   List.fold_left
     (fun acc cp -> acc + (if cp > 0xFFFF then 2 else 1))
     0 (decode_utf8 s)
-
-let utf16_units s =
-  decode_utf8 s
-  |> List.concat_map (fun cp ->
-         if cp <= 0xFFFF then [ cp ]
-         else
-           let cp = cp - 0x10000 in
-           [ 0xD800 lor (cp lsr 10); 0xDC00 lor (cp land 0x3FF) ])
-  |> Array.of_list
-
-let of_utf16_units units =
-  let n = Array.length units in
-  let rec decode i acc =
-    if i >= n then encode_utf8 (List.rev acc)
-    else
-      let u = units.(i) in
-      if u >= 0xD800 && u <= 0xDBFF && i + 1 < n
-         && units.(i + 1) >= 0xDC00 && units.(i + 1) <= 0xDFFF then
-        let cp = 0x10000 + ((u - 0xD800) lsl 10) + (units.(i + 1) - 0xDC00) in
-        decode (i + 2) (cp :: acc)
-      else
-        decode (i + 1) ((if u >= 0xD800 && u <= 0xDFFF then 0xFFFD else u) :: acc)
-  in
-  decode 0 []
 
 (* subs on UTF-16 units — a boundary inside an astral char keeps/drops
    the whole char (a lone surrogate is not encodable). *)
@@ -870,11 +840,7 @@ let journal_day_local_range_ms (day : int) (future_days : int)
    common-util/capitalize-all *)
 let capitalize_all (s : string) : string =
   String.split_on_char ' ' s
-  |> List.map (fun w ->
-         if w = "" then w
-         else
-           Unicode.uppercase (String.sub w 0 1)
-           ^ Unicode.lowercase (String.sub w 1 (String.length w - 1)))
+  |> List.map Unicode.capitalize
   |> String.concat " "
 
 let month_short = Journal.month_short
@@ -3741,14 +3707,15 @@ let split_regex text pattern limit =
     let rec drop = function String "" :: rest -> drop rest | rest -> rest in
     if limit = 0 && List.length parts > 1 then List.rev (drop (List.rev parts)) else parts in
   if pattern = "" then begin
-    let units = Unicode.utf16_units text in
-    let count = Array.length units in
-    let chars length = List.init length (fun i -> String (Unicode.of_utf16_units [|units.(i)|])) in
-    let parts =
-      if limit <= 0 || limit >= count + 2 then String "" :: chars count @ [String ""]
-      else if limit = 1 then [String text]
-      else String "" :: chars (limit - 2) @ [String (Unicode.js_sub text (limit - 2) count)] in
-    trim parts
+    (* Keep the leading field and count whole scalars toward the limit. *)
+    let rec split slots acc = function
+      | rest when slots = 1 -> List.rev (String (Unicode.encode_utf8 rest) :: acc)
+      | [] -> List.rev (String "" :: acc)
+      | cp :: rest ->
+          split (slots - 1) (String (Unicode.encode_utf8 [cp]) :: acc) rest
+    in
+    if limit = 1 then [String text]
+    else trim (split (limit - 1) [String ""] (Unicode.decode_utf8 text))
   end else begin
     let regex = Regexp.compile pattern in
     if limit > 0 then

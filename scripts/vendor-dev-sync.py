@@ -45,7 +45,7 @@ def main():
     output += module("Ds_wire", "open Datascript\n" + definitions("lib/ds_wire.ml", [
         "escape_string", "iso_of_ms", "edn_date", "edn_float", "edn_of_transit", "wire_int64",
         "transit_of_value", "value_of_transit", "entity_ref_of_transit", "datom_of_transit"]))
-    output += module("Common_uuid", definitions("lib/common_uuid.ml", ["utf16_units"]))
+    output += module("Common_uuid", "let utf16_units = Unicode_text.utf16_units\n")
     output += module("Db_normalize", source("lib/db_normalize.ml"))
     adapters = (ROOT / "scripts/vendor-dev-sync-platform.ml").read_text()
     output += adapters.split("(* TRANSact *)")[0]

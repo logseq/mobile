@@ -1,29 +1,25 @@
-(* UTF-8 codec (scalar values as ints). *)
-let decode_utf8 (s : string) : int list =
-  let len = String.length s in
-  let byte i = Char.code (String.get s i) in
-  let rec loop i acc =
-    if i >= len then List.rev acc
+(* The standard decoder consumes the maximal malformed prefix as U+FFFD. *)
+let fold_utf8 f init text =
+  let rec loop index acc =
+    if index = String.length text then acc
     else
-      let b0 = byte i in
-      if b0 < 0x80 then loop (i + 1) (b0 :: acc)
-      else if b0 < 0xC0 then loop (i + 1) (0xFFFD :: acc)
-      else if b0 < 0xE0 && i + 1 < len then
-        loop (i + 2) (((b0 land 0x1F) lsl 6 lor (byte (i + 1) land 0x3F)) :: acc)
-      else if b0 < 0xF0 && i + 2 < len then
-        loop (i + 3)
-          (((b0 land 0x0F) lsl 12 lor ((byte (i + 1) land 0x3F) lsl 6)
-            lor (byte (i + 2) land 0x3F))
-          :: acc)
-      else if i + 3 < len then
-        loop (i + 4)
-          (((b0 land 0x07) lsl 18 lor ((byte (i + 1) land 0x3F) lsl 12)
-            lor ((byte (i + 2) land 0x3F) lsl 6)
-            lor (byte (i + 3) land 0x3F))
-          :: acc)
-      else acc |> List.rev
+      let decoded = String.get_utf_8_uchar text index in
+      let scalar = Uchar.to_int (Uchar.utf_decode_uchar decoded) in
+      loop (index + Uchar.utf_decode_length decoded) (f acc scalar)
   in
-  loop 0 []
+  loop 0 init
+
+let decode_utf8 text =
+  List.rev (fold_utf8 (fun acc scalar -> scalar :: acc) [] text)
+
+let utf16_units text =
+  let add acc scalar =
+    if scalar <= 0xFFFF then scalar :: acc
+    else
+      let n = scalar - 0x10000 in
+      (0xDC00 lor (n land 0x3FF)) :: (0xD800 lor (n lsr 10)) :: acc
+  in
+  List.rev (fold_utf8 add [] text)
 
 (* String.prototype.toLowerCase — per-codepoint full simple case mapping. *)
 let lowercase (s : string) : string =

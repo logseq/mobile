@@ -360,37 +360,7 @@ let rec datom_of_transit (t : Wire.t) : datom =
 end
 
 module Common_uuid = struct
-let utf16_units (s : string) : int list =
-  let n = String.length s in
-  let rec decode i acc =
-    if i >= n then List.rev acc
-    else
-      let b = Char.code s.[i] in
-      if b < 0x80 then decode (i + 1) (b :: acc)
-      else if b < 0xE0 then
-        let cp = ((b land 0x1F) lsl 6) lor (Char.code s.[i + 1] land 0x3F) in
-        decode (i + 2) (cp :: acc)
-      else if b < 0xF0 then
-        let cp =
-          ((b land 0x0F) lsl 12)
-          lor ((Char.code s.[i + 1] land 0x3F) lsl 6)
-          lor (Char.code s.[i + 2] land 0x3F)
-        in
-        decode (i + 3) (cp :: acc)
-      else
-        let cp =
-          ((b land 0x07) lsl 18)
-          lor ((Char.code s.[i + 1] land 0x3F) lsl 12)
-          lor ((Char.code s.[i + 2] land 0x3F) lsl 6)
-          lor (Char.code s.[i + 3] land 0x3F)
-        in
-        let hi = 0xD800 + ((cp - 0x10000) lsr 10) in
-        let lo = 0xDC00 + ((cp - 0x10000) land 0x3FF) in
-        decode (i + 4) (lo :: hi :: acc)
-  in
-  decode 0 []
-
-(* murmur3 hashUnencodedChars (clojure.lang.Murmur3). *)
+let utf16_units = Unicode_text.utf16_units
 
 end
 

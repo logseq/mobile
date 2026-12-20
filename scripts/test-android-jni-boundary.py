@@ -38,7 +38,7 @@ def main():
                                   "unix.cmxa", "threads.cmxa", "check.ml",
                                   *objects, "-o", str(executable)], cwd=temporary, check=True)
         failures = []
-        for mode in range(5):
+        for mode in range(6):
             for operation in ["send", "upload", "crypto"]:
                 result = subprocess.run([str(executable), str(mode), operation], capture_output=True,
                                         text=True, timeout=10)
