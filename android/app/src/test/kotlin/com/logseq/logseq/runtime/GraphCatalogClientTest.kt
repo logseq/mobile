@@ -40,6 +40,40 @@ class GraphCatalogClientTest {
     }
 
     @Test
+    fun `restoring a new server does not reuse an in-flight catalog from the old server`() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val applied = mutableListOf<String>()
+        val catalog = GraphCatalogAutoRefresh(
+            scope = this,
+            callCore = {
+                val server = if (started.complete(Unit)) {
+                    release.await()
+                    "official"
+                } else "self-hosted"
+                """{"ok":true,"result":{"graphs":[{"id":"$server"}]}}"""
+            },
+            applyCoreResponse = {
+                applied += JSONObject(it).getJSONObject("result").getJSONArray("graphs")
+                    .getJSONObject(0).getString("id")
+            },
+        )
+        try {
+            val old = async { catalog.refresh() }
+            started.await()
+            catalog.rememberCatalog("""{"ok":true,"result":{"graphs":[]}}""")
+            val current = async(start = CoroutineStart.UNDISPATCHED) { catalog.refresh(retryTransient = true) }
+            release.complete(Unit)
+            old.join()
+            assertEquals(true, current.await())
+            assertEquals(listOf("self-hosted"), applied)
+        } finally {
+            release.complete(Unit)
+            catalog.dispose()
+        }
+    }
+
+    @Test
     fun `first catalog still loads after joining a rejected background refresh`() = runBlocking {
         val release = CompletableDeferred<Unit>()
         var calls = 0

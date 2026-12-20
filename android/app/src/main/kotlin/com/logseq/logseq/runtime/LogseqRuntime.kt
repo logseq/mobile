@@ -899,8 +899,7 @@ internal class LogseqRuntime(
                 selectedGraphId = ""
                 appliedServerT = -1L
                 storageBaseUrl = storage.baseUrl
-                platformEffects.persistSelectedGraphId("")
-                runCoreRestore(hasAuthenticatedSession, storage.copy(selectedGraphId = ""))
+                runCoreRestore(hasAuthenticatedSession, storage)
             }
         }
         if (effect.kind == "sign-in" && resolution.succeeded &&
