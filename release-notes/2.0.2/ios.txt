@@ -1,8 +1,3 @@
-- Quick photo capture. Touch and hold the bottom + to pick a photo. Tap the small × to remove it from your draft.
-- Tap Home again to return to the top of Journals.
-- The page’s More menu drops the Comments shortcut. Open block discussions by long-pressing a block.
-- Cancel in the Delete block alert uses the system text color in light and dark mode.
-- Block discussions. Leave inline comments and emoji reactions, and follow replies and reactions from the Notifications tab or through push notifications.
-- A dedicated Tasks tab. See what’s due today and what’s coming up. Set scheduled dates and deadlines as you create tasks.
-- Native block menus. Long-press a block for a native iOS preview and quick access to reactions, comments, and task dates. The bullet stays aligned as the block lifts.
-- More responsive editing. Typing in Journals and editing tasks feel faster during sync. Long journals scroll more smoothly and jump less as images load.
+- Keep Journals open while another device adds the first block to an empty day. The block and later edits now appear as they sync, without leaving the page.
+- Save a page link next to a tag with the same name, such as [[Work]]#Work. The link and tag now keep their separate destinations when you edit the block.
+- When you add a property to a block with collapsed properties, the list expands to show the new field.
