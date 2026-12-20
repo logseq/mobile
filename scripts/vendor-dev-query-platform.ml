@@ -1,5 +1,30 @@
 (* Mobile adapters for the native query subset. *)
 
+(* SECTION: CAPITALIZE *)
+let capitalize s =
+  if s = "" then s
+  else
+    let width = Uchar.utf_decode_length (String.get_utf_8_uchar s 0) in
+    uppercase (String.sub s 0 width)
+    ^ lowercase (String.sub s width (String.length s - width))
+
+(* SECTION: WORDS *)
+let capitalize_all (s : string) : string =
+  String.split_on_char ' ' s
+  |> List.map Unicode.capitalize
+  |> String.concat " "
+
+(* SECTION: SPLIT *)
+    (* Keep the leading field and count whole scalars toward the limit. *)
+    let rec split slots acc = function
+      | rest when slots = 1 -> List.rev (String (Unicode.encode_utf8 rest) :: acc)
+      | [] -> List.rev (String "" :: acc)
+      | cp :: rest ->
+          split (slots - 1) (String (Unicode.encode_utf8 [cp]) :: acc) rest
+    in
+    if limit = 1 then [String text]
+    else trim (split (limit - 1) [String ""] (Unicode.decode_utf8 text))
+
 (* SECTION: GRAPH *)
 module Ldb = struct
   open Datascript

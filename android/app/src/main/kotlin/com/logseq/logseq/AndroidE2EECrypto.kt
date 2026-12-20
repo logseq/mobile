@@ -42,6 +42,9 @@ object AndroidE2EECrypto {
     }
 
     @JvmStatic
+    fun call(requestJSON: ByteArray): ByteArray = call(requestJSON.decodeToString()).encodeToByteArray()
+
+    @JvmStatic
     fun call(requestJSON: String): String = try {
         handle(JSONObject(requestJSON)).toString()
     } catch (error: Throwable) {

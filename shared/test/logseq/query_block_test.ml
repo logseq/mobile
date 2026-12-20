@@ -867,7 +867,18 @@ let journal_task_query_resolves_a_page_uuid () =
   set_db (Ds.db_with [put definition "block/title" (Ds.String missing)] db);
   expect missing []
 
+let split_unicode () =
+  let split limit expected =
+    let transform = Printf.sprintf {|(fn [_] (clojure.string/split "A😀BC" #"" %d))|} limit in
+    let result = Dev_query.Edn_eval.apply_edn ~entity_attr:(fun _ _ -> Ds.Nil) transform [] in
+    check_eq ~msg:transform result (Dev_query.Wire.Array (List.map (fun s -> Dev_query.Wire.String s) expected))
+  in
+  split 0 [""; "A"; "😀"; "B"; "C"];
+  split 4 [""; "A"; "😀"; "BC"];
+  split (-1) [""; "A"; "😀"; "B"; "C"; ""]
+
 let cases = [
+  case "empty-pattern split counts whole Unicode scalars" split_unicode;
   case "embedded journal task queries resolve page UUIDs" journal_task_query_resolves_a_page_uuid;
   case "embedded simple queries exclude their visible instance"
     (embedded_query_excludes_its_visible_instance "(page Journal)");

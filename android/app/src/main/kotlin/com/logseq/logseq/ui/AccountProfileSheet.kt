@@ -4,6 +4,7 @@ import android.content.ContentResolver
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
+import android.icu.text.BreakIterator
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -36,6 +37,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private fun profileInitial(name: String): String {
+    if (name.isEmpty()) return ""
+    val characters = BreakIterator.getCharacterInstance().apply { setText(name) }
+    return name.substring(0, characters.next()).uppercase()
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable internal fun AccountProfileSheet(
@@ -118,7 +125,7 @@ import kotlinx.coroutines.withContext
                     }) {
                         if (preview != null) Image(preview.asImageBitmap(), null, Modifier.size(44.dp).clip(CircleShape), contentScale = ContentScale.Crop)
                         else Surface(Modifier.size(44.dp), shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
-                            Box(contentAlignment = Alignment.Center) { Text(name.take(1).uppercase()) }
+                            Box(contentAlignment = Alignment.Center) { Text(profileInitial(name)) }
                         }
                         Spacer(Modifier.width(12.dp))
                         Text(stringResource(R.string.account_profile_change_photo))

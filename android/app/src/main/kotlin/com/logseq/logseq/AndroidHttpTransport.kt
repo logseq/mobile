@@ -21,12 +21,15 @@ object AndroidHttpTransport {
     }
 
     @JvmStatic
-    fun send(method: String, url: String, body: String, token: String): String = runCatching {
+    fun send(method: ByteArray, url: ByteArray, body: ByteArray, token: ByteArray): ByteArray =
+        send(method.decodeToString(), url.decodeToString(), body, token.decodeToString()).encodeToByteArray()
+
+    private fun send(method: String, url: String, body: ByteArray, token: String): String = runCatching {
         val connection = open(method, url, token)
         if (body.isNotEmpty()) {
             connection.doOutput = true
             connection.setRequestProperty("Content-Type", "application/json")
-            connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            connection.outputStream.use { it.write(body) }
         }
         response(connection)
     }.getOrElse {
@@ -36,6 +39,17 @@ object AndroidHttpTransport {
 
     @JvmStatic
     fun uploadFile(
+        method: ByteArray,
+        url: ByteArray,
+        filePath: ByteArray,
+        contentType: ByteArray,
+        token: ByteArray,
+    ): ByteArray = uploadFile(
+        method.decodeToString(), url.decodeToString(), filePath.decodeToString(),
+        contentType.decodeToString(), token.decodeToString(),
+    ).encodeToByteArray()
+
+    private fun uploadFile(
         method: String,
         url: String,
         filePath: String,

@@ -35,6 +35,11 @@ def main():
     def module(name, text):
         return f"module {name} = struct\n{text}\nend\n\n"
 
+    def replace_section(text, start, end, replacement):
+        first = text.index(start)
+        last = text.index(end, first)
+        return text[:first] + replacement + text[last:]
+
     adapters = (ROOT / "scripts/vendor-dev-query-platform.ml").read_text()
     sections = re.split(r"\(\* SECTION: ([A-Z_]+) \*\)", adapters)
     parts = dict(zip(sections[1::2], sections[2::2]))
@@ -43,12 +48,23 @@ def main():
     output += module("Wire", "include Dev_sync.Wire\nlet keyword s = Keyword s\n")
     output += module("Time", source("runtime/native/time.ml"))
     unicode = source("runtime/native/unicode.ml")
-    output += module("Unicode", unicode[unicode.index("(* UTF-8 codec"):])
+    # Use mobile's validated codec and contextual lowercase. Empty-pattern
+    # splitting works on scalars, so the surrogate slicing helpers are unused.
+    unicode = unicode[unicode.index("(* UTF-8 codec"):]
+    unicode = replace_section(unicode, "(* UTF-8 codec", "let encode_utf8",
+                              "let decode_utf8 = Unicode_text.decode_utf8\n\n")
+    unicode = replace_section(unicode, "(* String.prototype.toLowerCase", "(* String.prototype.toUpperCase",
+                              "let lowercase = Unicode_text.lowercase\n\n")
+    unicode = replace_section(unicode, "let case_map_cp", "(* String.length", parts["CAPITALIZE"].lstrip())
+    unicode = replace_section(unicode, "let utf16_units", "(* subs on UTF-16", "")
+    output += module("Unicode", unicode)
     output += module("Regexp", source("runtime/native/regexp.ml"))
     output += module("Ns_util", "let str_contains s sub = String_kit.includes ~sub s\n")
     output += module("Common_util", "open Datascript\n" + definitions("lib/common_util.ml", [
         "value_of_ms", "distinct_by", "parse_long", "js_string_of_float", "protect"]))
-    output += module("Date_time_util", source("lib/date_time_util.ml"))
+    date = replace_section(source("lib/date_time_util.ml"), "let capitalize_all", "let month_short",
+                           parts["WORDS"].lstrip())
+    output += module("Date_time_util", date)
     output += module("Page_ref", source("lib/page_ref.ml"))
     output += parts["GRAPH"]
     output += module("Ds_wire", "open Datascript\ninclude Dev_sync.Ds_wire\n" + definitions("lib/ds_wire.ml", [
@@ -58,7 +74,10 @@ def main():
     output += module("Db_query_dsl", source("lib/db_query_dsl.ml"))
     output += module("Db_inputs", source("lib/db_inputs.ml"))
     output += parts["TRANSFORM"]
-    output += module("Edn_eval", source("lib/edn_eval.ml").split("(* production wiring")[0])
+    evaluator = source("lib/edn_eval.ml").split("(* production wiring")[0]
+    evaluator = replace_section(evaluator, "    let units = Unicode.utf16_units text", "  end else begin",
+                                parts["SPLIT"].strip("\n") + "\n")
+    output += module("Edn_eval", evaluator)
     output += "open Datascript\n" + definitions("lib/render_resource.ml", [
         "form_of_wire", "value_of_form", "result_arg", "query_input_value", "resolve_page_ref_equality",
         "query_current_page_title", "resolve_custom_query_input", "add_query_rules", "execute_custom_query_typed"])
