@@ -786,8 +786,7 @@ val settings_language_choice_selected_ :
 val initial : unit -> logseq_model
 val search_query_ready : string -> bool
 val journal_section_key : outline_row -> string option
-val refresh_journal_window :
-  outline_row list -> outline_row list -> outline_row list
+val refresh_journal_window : logseq_model -> outline_row list -> outline_row list
 val journal_section_title : outline_row -> string
 val journal_section_markers : outline_row list -> journal_section_marker list
 val finish_journal_section :
