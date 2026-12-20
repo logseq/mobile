@@ -1313,15 +1313,18 @@ let journal_section_title (row : outline_row) =
      | Some day -> string_of_int day
      | None -> "")
 
-let refresh_journal_window current_rows projected_rows =
+let refresh_journal_window (current : logseq_model) projected_rows =
+  let include_day oldest day =
+    Some (match oldest with None -> day | Some previous -> min previous day)
+  in
+  let oldest_empty_day =
+    List.fold_left (fun oldest (_, day) -> include_day oldest day) None current.empty_journals
+  in
   let oldest_day =
     List.fold_left
       (fun oldest (row : outline_row) ->
-        match (oldest, row.journal_day) with
-        | Some previous, Some day -> Some (min day previous)
-        | None, Some day -> Some day
-        | _, None -> oldest)
-      None current_rows
+        match row.journal_day with None -> oldest | Some day -> include_day oldest day)
+      oldest_empty_day current.journal_outliner_rows
   in
   List.filter
     (fun (row : outline_row) ->
@@ -4077,7 +4080,8 @@ and apply_core_snapshot (current : logseq_model)
       else current.journal_outliner_rows
     in
     let empty_journals =
-      if projection.empty_journals = current.empty_journals then current.empty_journals
+      if current.selected_page <> None || projection.empty_journals = current.empty_journals
+      then current.empty_journals
       else projection.empty_journals in
     let selected_block_ids =
       if projection.projection_outliner_selected_block_ids = current.outliner_selected_block_ids
@@ -4148,8 +4152,7 @@ and apply_core_snapshot (current : logseq_model)
     in
     let projected_rows =
       if preserve_journal_window then
-        refresh_journal_window current.journal_outliner_rows
-          projection.outliner_rows
+        refresh_journal_window current projection.outliner_rows
       else projection.outliner_rows
     in
     (* Returning to the root uses its cache, not the outgoing node's rows. *)
@@ -4168,8 +4171,7 @@ and apply_core_snapshot (current : logseq_model)
           if selected_graph_changed || journal_refresh_active_ current then
             projection.journal_outliner_rows
           else
-            refresh_journal_window current.journal_outliner_rows
-              projection.journal_outliner_rows
+            refresh_journal_window current projection.journal_outliner_rows
         | Some _ -> current.journal_outliner_rows
     in
     let journal_rows = if selected_graph_changed then journal_rows
@@ -4309,7 +4311,9 @@ and apply_core_snapshot (current : logseq_model)
         navigation_root_rows = (if projection.node_routes = [] then projected_rows
           else if selected_graph_changed then projection.journal_outliner_rows
           else retain_shell_contents current.navigation_root_rows projection.journal_outliner_rows);
-        empty_journals = projection.empty_journals;
+        empty_journals =
+          (if sidebar.selected_page <> None && not selected_graph_changed
+           then current.empty_journals else projection.empty_journals);
         journal_tasks;
         task_date_editor = (if selected_graph_changed then None else current.task_date_editor);
         journal_outliner_rows = journal_rows;
