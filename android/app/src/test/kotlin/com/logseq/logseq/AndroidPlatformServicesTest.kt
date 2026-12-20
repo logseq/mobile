@@ -42,6 +42,16 @@ class AndroidPlatformServicesTest {
     }
 
     @Test
+    fun `storage keeps distinct API path prefixes even at the host root`() {
+        val files = File("files")
+        fun root(path: String) = serverStorageRoot(files, DEFAULT_BASE_URL + path, DEFAULT_BASE_URL)
+        assertEquals(files, root("/"))
+        assertNotEquals(files, root("//"))
+        assertEquals(root("//"), root("//api/"))
+        assertNotEquals(root("/team/"), root("/team//"))
+    }
+
+    @Test
     fun `relative assets resolve against the app files directory`() {
         assertEquals(
             File("/data/user/0/com.logseq.logseq/files/Assets/photo.png"),

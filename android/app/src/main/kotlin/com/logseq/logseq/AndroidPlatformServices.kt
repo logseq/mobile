@@ -33,7 +33,9 @@ internal fun normalizedBaseUrl(value: String?): String =
 private fun serverRoot(url: String): String {
     // Match Api.api_root, then use the transport's canonical host and port.
     val root = url.removeSuffix("/").removeSuffix("/api")
-    return root.toHttpUrlOrNull()?.toString() ?: root
+    // Api.request appends a slash before each route. Include it during parsing so
+    // OkHttp distinguishes requests for /graphs and //graphs on the same host.
+    return "$root/".toHttpUrlOrNull()?.toString()?.removeSuffix("/") ?: root
 }
 
 internal fun serverStorageRoot(filesDir: File, baseUrl: String, legacyServer: String): File {
