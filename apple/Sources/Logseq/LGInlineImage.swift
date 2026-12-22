@@ -65,13 +65,6 @@ extension LogseqImageDimensions {
         let prepared = try await call("prepareAssetDownload", metadata)
         if let expectedGraphId, prepared.graphId != expectedGraphId { throw CancellationError() }
         if let path = prepared.localPath { return URL(fileURLWithPath: path) }
-        guard let pending = prepared.request, let url = URL(string: pending.url) else {
-            throw URLError(.badURL)
-        }
-        let access = Access(graphId: prepared.graphId, token: pending.token)
-        if let until = deniedUntil[access], until > .now {
-            throw URLError(.badServerResponse)
-        }
         if let feedbackTitle {
             return try await LGFileDownloadFeedback.shared.download(title: feedbackTitle) {
                 try await download()
@@ -80,6 +73,13 @@ extension LogseqImageDimensions {
         return try await download()
 
         func download() async throws -> URL {
+            guard let pending = prepared.request, let url = URL(string: pending.url) else {
+                throw URLError(.badURL)
+            }
+            let access = Access(graphId: prepared.graphId, token: pending.token)
+            if let until = deniedUntil[access], until > .now {
+                throw URLError(.badServerResponse)
+            }
             var request = URLRequest(url: url)
             request.httpMethod = pending.method
             request.setValue("Bearer " + pending.token, forHTTPHeaderField: "Authorization")

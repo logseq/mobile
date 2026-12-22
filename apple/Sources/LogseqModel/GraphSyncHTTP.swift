@@ -36,6 +36,7 @@ struct LogseqSyncTransportEnvelope: Decodable {
     struct Result: Decodable {
         let syncTransport: LogseqSyncTransport?
         let pendingSyncError: String?
+        let pendingSyncResumeDelayMs: Int?
     }
     let result: Result?
 }

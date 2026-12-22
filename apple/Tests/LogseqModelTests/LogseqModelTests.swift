@@ -803,6 +803,23 @@ private let testEmptySnapshotJSON = """
         }
     }
 
+    @Test @MainActor func deniedPendingSyncWakesWithoutAnotherEdit() async throws {
+        let recorder = RequestRecorder()
+        let store = LogseqStore(call: { input in
+            recorder.append(input)
+            if recorder.all.count == 1 {
+                return #"{"ok":true,"result":{"revision":1,"blocks":[],"isPendingSyncPatch":true,"pendingSyncResumeDelayMs":30}}"#
+            }
+            return testEmptySnapshotJSON
+        })
+        await store.syncPendingForBackground()
+        #expect(recorder.all.count == 1)
+        try await waitUntil { recorder.all.count == 2 }
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(recorder.all.count == 2)
+        #expect(recorder.all.allSatisfy { $0.contains("beginPendingSync") })
+    }
+
     @Test @MainActor func rejectedTransactionStopsThePumpAndKeepsItsReason() async throws {
         let recorder = RequestRecorder()
         let request = LogseqPendingSyncRequest(

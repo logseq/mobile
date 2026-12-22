@@ -189,6 +189,7 @@ internal class LogseqRuntime(
     @Volatile private var storageBaseUrl = ""
     private val graphSyncEligibility = CoreGraphSyncEligibility()
     private var pendingSyncJob: kotlinx.coroutines.Job? = null
+    private val pendingSyncWakeup = AndroidPendingSyncWakeup(scope) { requestSyncNow() }
     @Volatile private var graphEventsSync: AndroidGraphEventsSync? = null
     private var journalDayJob: kotlinx.coroutines.Job? = null
     private var refreshedJournalDay: String? = null
@@ -517,6 +518,7 @@ internal class LogseqRuntime(
         graphSyncEligibility.update(response)
         if (!graphSyncEligibility.canSync(hasAuthenticatedSession, hasOpenGraph)) {
             pendingSyncRequested = false
+            pendingSyncWakeup.cancel()
             pendingSyncJob?.cancel()
         }
         if (!response.contains("\"appliedServerT\"") && !response.contains("\"selectedGraphId\"")) return
@@ -529,6 +531,10 @@ internal class LogseqRuntime(
             }
             if (result.has("selectedGraphId") && !result.isNull("selectedGraphId")) {
                 selectedGraphId = result.getString("selectedGraphId")
+            }
+            if (selectedGraphId != oldGraph) pendingSyncWakeup.cancel()
+            if (graphSyncEligibility.canSync(hasAuthenticatedSession, hasOpenGraph)) {
+                pendingSyncWakeup.update(result)
             }
             if (appliedServerT != oldCursor || selectedGraphId != oldGraph) requestTaskReminderRefresh()
         }
@@ -605,6 +611,7 @@ internal class LogseqRuntime(
             .put("params", JSONObject().put("action", "setAccessToken").put("payload", token))
             .toString())
         check(JSONObject(response).optBoolean("ok")) { "Core authentication refresh failed" }
+        val wasWaiting = pendingSyncWakeup.cancel()
         configuredAccessToken = token
         if (graphEventsSync != null) {
             restartingGraphEvents = true
@@ -616,6 +623,7 @@ internal class LogseqRuntime(
             }
         }
         applyCoreResponse(response)
+        if (wasWaiting && pendingSyncJob?.isActive != true) requestSyncNow()
         return token
     }
 
@@ -840,6 +848,7 @@ internal class LogseqRuntime(
             hasOpenGraph = false
             graphCatalogAutoRefresh?.stopPeriodic()
             graphEventsSession.cancel()
+            pendingSyncWakeup.cancel()
             pendingSyncJob?.cancel()
             graphEventsSession.join()
             pendingSyncJob?.join()
@@ -892,6 +901,7 @@ internal class LogseqRuntime(
                 graphCatalogAutoRefresh?.stopPeriodic()
                 hasOpenGraph = false
                 graphEventsSession.cancel()
+                pendingSyncWakeup.cancel()
                 pendingSyncJob?.cancel()
                 graphEventsSession.join()
                 pendingSyncJob?.join()
@@ -914,6 +924,7 @@ internal class LogseqRuntime(
             TaskReminderAlarms.clear(activity)
             graphCatalogAutoRefresh?.stopPeriodic()
             graphEventsSession.cancel()
+            pendingSyncWakeup.cancel()
             pendingSyncJob?.cancel()
             graphEventsSession.join()
             pendingSyncJob?.join()

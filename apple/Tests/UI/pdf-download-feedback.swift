@@ -121,6 +121,17 @@ private struct PDFDownloadReader: UIViewControllerRepresentable {
                 throw failure("Denied asset must not succeed")
             } catch let error as URLError where error.code == .badServerResponse {}
         }
+        guard feedback.notice == nil else { throw failure("Background previews must stay silent") }
+        do {
+            _ = try await LGGraphAssetLoader.load(uuid: "copy", assetType: "png", feedbackTitle: "Image", callCore: core) { _ in
+                deniedTransfers += 1
+                throw failure("Paused copies must not hit the network")
+            }
+            throw failure("Paused copy must not succeed")
+        } catch let error as URLError where error.code == .badServerResponse {}
+        guard feedback.notice?.phase == .failed, feedback.notice?.title == "Image" else {
+            throw failure("Paused copy must show the download failure")
+        }
         guard deniedTransfers == 1 else { throw failure("Denied graph must pause subsequent asset requests") }
         print("PASS: missing annotation PDF shows progress through cache, announces completion, opens page 3, bypasses cache hits, reports HTTP failure, and cancels cleanly")
     }
