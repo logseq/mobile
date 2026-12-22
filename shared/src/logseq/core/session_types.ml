@@ -187,6 +187,7 @@ type session_state =
   ; sync_connected : bool
   ; pending_sync : pending_sync option
   ; pending_retry : pending_retry option
+  ; pending_denied_until : int option
   ; pending_sync_error : string option
   ; next_pending_request_id : int
   ; semantic_queue : semantic_pending list
@@ -380,6 +381,7 @@ let create_session ?(journal_tasks = Journal_task_dates.create_cache ()) options
           sync_connected = false;
           pending_sync = None;
           pending_retry = None;
+          pending_denied_until = None;
           pending_sync_error = None;
           next_pending_request_id = 0;
           semantic_queue = [];

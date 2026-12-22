@@ -81,5 +81,41 @@ class AndroidGraphAssetLoaderTest {
         }
     }
 
+    @Test fun rejectedGraphPausesAllRemoteTypesUntilCredentialsChange() = runBlocking {
+        val directory = kotlin.io.path.createTempDirectory("asset-denied-").toFile()
+        val requests = java.util.concurrent.atomic.AtomicInteger()
+        val server = com.sun.net.httpserver.HttpServer.create(java.net.InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            requests.incrementAndGet()
+            exchange.sendResponseHeaders(403, -1)
+            exchange.close()
+        }
+        server.start()
+        try {
+            var token = "original"
+            var graph = "graph-1"
+            val loader = AndroidGraphAssetLoader(directory) {
+                """{"ok":true,"result":{"graphId":"$graph","request":{"url":"http://127.0.0.1:${server.address.port}/asset","token":"$token"}}}"""
+            }
+            suspend fun denied(type: String) {
+                assertTrue(runCatching { loader.load("asset-$type", type) }.isFailure)
+            }
+            denied("pdf")
+            denied("png")
+            denied("mp4")
+            assertEquals(1, requests.get())
+            graph = "graph-2"
+            denied("txt")
+            assertEquals(2, requests.get())
+            graph = "graph-1"
+            token = "renewed"
+            denied("mp3")
+            assertEquals(3, requests.get())
+        } finally {
+            server.stop(0)
+            directory.deleteRecursively()
+        }
+    }
+
     private fun action(request: String) = JSONObject(request).getJSONObject("params").getString("action")
 }

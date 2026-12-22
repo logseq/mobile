@@ -1305,7 +1305,10 @@ let configure session _input fields =
     if authentication_changed || Option.exists (fun (previous : Api.api_config) ->
       previous.base_url <> config.base_url) (state session).config then
       Journal_task_dates.clear_cache session.journal_tasks;
-    if changed || authentication_changed then cancel_pending_sync session;
+    if changed || authentication_changed then begin
+      cancel_pending_sync session;
+      session.state := { !(session.state) with pending_denied_until = None }
+    end;
     if changed then
       session.state := { !(session.state) with semantic_queue = [] };
     session.Types.state :=
@@ -1360,7 +1363,7 @@ let select_graph session payload =
          in
          if (state session).config <> Some config then begin
            cancel_pending_sync session;
-           session.state := { !(session.state) with semantic_queue = [];
+           session.state := { !(session.state) with semantic_queue = []; pending_denied_until = None;
              sync_transport = Sync_driver.invalidate (state session).sync_transport; sync_connected = false }
          end;
          clear_node_navigation session;
