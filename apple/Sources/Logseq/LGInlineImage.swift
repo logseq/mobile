@@ -26,6 +26,13 @@ extension LogseqImageDimensions {
 
 #if os(iOS)
 @MainActor enum LGGraphAssetLoader {
+    private struct Access: Hashable {
+        let graphId: String
+        let token: String
+    }
+
+    private static var deniedUntil: [Access: ContinuousClock.Instant] = [:]
+
     private struct Response: Decodable {
         let ok: Bool
         let result: Result?
@@ -58,6 +65,13 @@ extension LogseqImageDimensions {
         let prepared = try await call("prepareAssetDownload", metadata)
         if let expectedGraphId, prepared.graphId != expectedGraphId { throw CancellationError() }
         if let path = prepared.localPath { return URL(fileURLWithPath: path) }
+        guard let pending = prepared.request, let url = URL(string: pending.url) else {
+            throw URLError(.badURL)
+        }
+        let access = Access(graphId: prepared.graphId, token: pending.token)
+        if let until = deniedUntil[access], until > .now {
+            throw URLError(.badServerResponse)
+        }
         if let feedbackTitle {
             return try await LGFileDownloadFeedback.shared.download(title: feedbackTitle) {
                 try await download()
@@ -66,16 +80,17 @@ extension LogseqImageDimensions {
         return try await download()
 
         func download() async throws -> URL {
-            guard let pending = prepared.request, let url = URL(string: pending.url) else {
-                throw URLError(.badURL)
-            }
             var request = URLRequest(url: url)
             request.httpMethod = pending.method
             request.setValue("Bearer " + pending.token, forHTTPHeaderField: "Authorization")
             let (download, response) = try await downloadFile(request)
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-                throw URLError(.badServerResponse)
+            let status = (response as? HTTPURLResponse)?.statusCode
+            if status == 401 || status == 403 {
+                let now = ContinuousClock.now
+                deniedUntil = deniedUntil.filter { $0.value > now }
+                deniedUntil[access] = now.advanced(by: .seconds(60))
             }
+            guard status == 200 else { throw URLError(.badServerResponse) }
             let temporary = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             try FileManager.default.moveItem(at: download, to: temporary)
             defer { try? FileManager.default.removeItem(at: temporary) }

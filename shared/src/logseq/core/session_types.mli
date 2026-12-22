@@ -180,6 +180,7 @@ type session_state =
   ; sync_connected : bool
   ; pending_sync : pending_sync option
   ; pending_retry : pending_retry option
+  ; pending_denied_until : int option
   ; pending_sync_error : string option
   ; next_pending_request_id : int
   ; semantic_queue : semantic_pending list

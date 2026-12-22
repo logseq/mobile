@@ -2,6 +2,7 @@ package com.logseq.logseq.runtime
 
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -20,6 +21,8 @@ internal class AndroidGraphAssetLoader(
     private val callCore: suspend (String) -> String,
 ) {
     private val client = OkHttpClient()
+    private data class Access(val graphId: String, val token: String)
+    private val deniedUntil = mutableMapOf<Access, Long>()
 
     suspend fun load(uuid: String, assetType: String, expectedGraphId: String? = null): String {
         val metadata = JSONObject().put("uuid", uuid).put("assetType", assetType)
@@ -29,8 +32,14 @@ internal class AndroidGraphAssetLoader(
         }
         prepared.optString("localPath").takeIf(String::isNotEmpty)?.let { return it }
         val pending = prepared.getJSONObject("request")
+        val access = Access(prepared.getString("graphId"), pending.optString("token"))
+        synchronized(deniedUntil) {
+            check(deniedUntil[access]?.let { it - System.nanoTime() > 0 } != true) {
+                "Asset download paused after authorization failure"
+            }
+        }
         val file = download(Request.Builder().url(pending.getString("url"))
-            .header("Authorization", "Bearer " + pending.optString("token")).build())
+            .header("Authorization", "Bearer " + access.token).build(), access)
         try {
             return withContext(Dispatchers.IO) {
                 ensureActive()
@@ -49,7 +58,7 @@ internal class AndroidGraphAssetLoader(
         return response.getJSONObject("result")
     }
 
-    private suspend fun download(request: Request): File = suspendCancellableCoroutine { continuation ->
+    private suspend fun download(request: Request, access: Access): File = suspendCancellableCoroutine { continuation ->
         val call = client.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
@@ -60,6 +69,11 @@ internal class AndroidGraphAssetLoader(
                 var temporary: File? = null
                 try {
                     response.use {
+                        if (it.code == 401 || it.code == 403) synchronized(deniedUntil) {
+                            val now = System.nanoTime()
+                            deniedUntil.entries.removeAll { entry -> entry.value - now <= 0 }
+                            deniedUntil[access] = now + TimeUnit.MINUTES.toNanos(1)
+                        }
                         check(it.code == 200) { "Asset download failed (HTTP ${it.code})" }
                         directory.mkdirs()
                         val file = File.createTempFile("asset-", ".download", directory)

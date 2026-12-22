@@ -360,8 +360,11 @@ let restore_semantic_queue (session : Types.session) =
       }
   | None -> ()
 
+let access_paused session =
+  Option.exists (fun until -> Types.now_ms () < until) (Types.state session).pending_denied_until
+
 let begin_pending_sync (session : Types.session) (config : Api.api_config) =
-  if not (String_kit.is_blank config.token) then begin
+  if not (String_kit.is_blank config.token) && not (access_paused session) then begin
     restore_semantic_queue session;
     let pending = Model.pending_blocks (Types.state session).model in
     let assets = List.filter (fun b -> b.Model.is_asset) pending in
@@ -433,9 +436,13 @@ let rec finish_pending_block session (pump : Types.pending_sync) (block : Model.
             block.uuid))
   else mark_pending_failed session block;
   pump.Types.active := None;
-  prepare_pending_next session pump;
-  if (Types.state session).pending_sync = None then
-    activate_semantic_request session pump.config None
+  if access_paused session then
+    session.state := { !(session.state) with pending_sync = None }
+  else begin
+    prepare_pending_next session pump;
+    if (Types.state session).pending_sync = None then
+      activate_semantic_request session pump.config None
+  end
 
 let asset_datoms_operation ?order session (block : Model.block) status =
   Rpc.asset_datoms_operation ?order
@@ -817,17 +824,23 @@ let complete_pending_sync (session : Types.session) payload =
          `Assoc (("status", `Int 200) :: List.remove_assoc "status" fields)
        | _ -> input)
     | _ -> input in
-  let complete ~semantic expected failure_ids label handle =
+  let complete ?(signed_upload = false) ~semantic expected failure_ids label handle =
     let ( let* ) = Result.bind in
     let* _ = validate_completion_id input expected in
     (* A successful text response can itself contain JSON resembling a sync message. *)
     let failure = match (Types.state session).active_title, Json_util.member "status" input with
       | Some _, `Int 200 -> completion_error input
       | _ -> completion_failure input in
-    let transient = completion_error input <> None ||
+    (* A signed storage PUT can expire independently of graph access. *)
+    let denied = match Json_util.member "status" input with
+      | `Int (401 | 403) -> not signed_upload
+      | _ -> false in
+    if denied then
+      session.state := { !(session.state) with pending_denied_until = Some (Types.now_ms () + 60_000) };
+    let transient = not denied && (completion_error input <> None ||
       (match Json_util.member "status" input with
        | `Int status -> status = 408 || status = 429 || (status >= 500 && status <= 599)
-       | _ -> false) in
+       | _ -> false)) in
     let attempt = match (Types.state session).pending_retry with
       | Some retry when retry.request_id = expected -> retry.attempt
       | _ -> 0 in
@@ -888,7 +901,8 @@ let complete_pending_sync (session : Types.session) payload =
             | Ok response when response.status >= 200 && response.status < 300 ->
               Error "Incomplete large block download"
             | _ -> Ok () in
-          Option.iter (fun config -> activate_title session config active.remaining_titles) state.config;
+          if not (access_paused session) then
+            Option.iter (fun config -> activate_title session config active.remaining_titles) state.config;
           result) in
       (* Once consumed, publish the recorded failure and next request together. *)
       (match (Types.state session).active_title with
@@ -926,7 +940,10 @@ let complete_pending_sync (session : Types.session) payload =
               | Types.Update_status _ -> "Update task status"
               | Types.Create_journal _ -> "Create journal"
               | Types.Create_block _ -> "Create block" in
-            complete ~semantic:false active.id [block.uuid] (label ^ " (" ^ block.uuid ^ ")")
+            let signed_upload = match active.operation with
+              | Types.Confirm_asset_upload _ -> true
+              | _ -> false in
+            complete ~signed_upload ~semantic:false active.id [block.uuid] (label ^ " (" ^ block.uuid ^ ")")
               (fun () -> complete_transport_response session pump active input)
         | None ->
           if finished then Ok ()

@@ -1423,6 +1423,37 @@ let asset_upload_falls_back_when_prepare_method_is_unsupported () =
   check_eq (member "url" transaction) (`String "ws://127.0.0.1:8787/sync/encrypted-1");
   check_eq !cleaned ["/tmp/encrypted-retry-asset"]
 
+let denied_asset_pauses_pending_sync_until_token_changes () =
+  let session, _, _ = retry_asset_session () in
+  ignore (dispatch_json session "addAsset"
+    {|{"uuid":"other","title":"book.pdf","now":3,"assetType":"pdf","assetSize":128,"assetChecksum":"def","localPath":"/documents/book.pdf"}|});
+  let request = proxy_asset_upload session in
+  let denied = pending_completion session request (`Int 403) (`String "denied") `Null in
+  check_eq ~msg:"stop before next asset" (member "pendingSyncRequest" denied) `Null;
+  check_eq (member "pendingSyncError" denied) (`String "Sync server returned HTTP 403: denied");
+  check_eq ~msg:"same session stays paused" (pending_request (dispatch_json session "beginPendingSync" "")) None;
+  ignore (dispatch_json session "configure"
+    {|{"baseUrl":"http://127.0.0.1:8787","graphId":"plain-1","token":"renewed"}|});
+  check_eq (member "token" (required_pending_request session)) (`String "renewed")
+
+let denied_title_stops_the_batch () =
+  let title asset_uuid = { Types.asset_uuid; restore = (fun _ -> failwith "cannot restore a denied title") } in
+  let session = configure_plain_session (Session.create_session
+      { Session.default_options with pending_titles = (fun _ -> [title "one"; title "two"]) }) in
+  let request = required_pending_request session in
+  let denied = pending_completion session request (`Int 401) (`String "expired") `Null in
+  check_eq (member "pendingSyncRequest" denied) `Null;
+  check_eq (pending_request (dispatch_json session "beginPendingSync" "")) None
+
+let rejected_signed_upload_does_not_pause_graph_access () =
+  let session, _, _ = retry_asset_session () in
+  let prepare = required_pending_request session in
+  let upload = required_pending (complete_request session prepare
+    {|{"mode":"direct","url":"https://storage.example.test/object","headers":{}}|}) in
+  check_eq (member "token" upload) (`String "");
+  ignore (pending_completion session upload (`Int 403) (`String "expired") `Null);
+  check_eq (member "url" (required_pending_request session)) (member "url" prepare)
+
 let shared_pending_retry_preserves_upload_and_bounds_attempts () =
   let session, staged, cleaned = retry_asset_session ~encrypted:true () in
   let request = proxy_asset_upload session in
@@ -7133,6 +7164,9 @@ let cases =
     case "forced snapshot import is atomic with editing" forced_snapshot_import_is_atomic_with_editing;
     case "shared pending error summary preserves unicode" shared_pending_error_summary_preserves_unicode;
     case "asset upload falls back when prepare is unsupported" asset_upload_falls_back_when_prepare_method_is_unsupported;
+    case "denied asset pauses pending sync" denied_asset_pauses_pending_sync_until_token_changes;
+    case "denied title stops the batch" denied_title_stops_the_batch;
+    case "signed upload rejection preserves graph access" rejected_signed_upload_does_not_pause_graph_access;
     case "shared pending retry preserves uploads and bounds attempts" shared_pending_retry_preserves_upload_and_bounds_attempts;
     case "shared pending retry keeps semantic transaction identity" shared_pending_retry_keeps_semantic_transaction_identity;
     case "shared pending retry rejects raw upload conflicts" shared_pending_retry_rejects_raw_upload_conflicts;
