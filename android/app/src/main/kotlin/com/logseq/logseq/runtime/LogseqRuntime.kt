@@ -504,9 +504,9 @@ internal class LogseqRuntime(
         finishAppliedCoreResponse(response)
     }
 
-    private suspend fun finishAppliedCoreResponse(response: String) {
+    private suspend fun finishAppliedCoreResponse(response: String, fromPendingSync: Boolean = false) {
         outlinerCommands.deliver(response)
-        trackSyncState(response)
+        trackSyncState(response, fromPendingSync)
         ensureGraphEventsSync()
         launchDrain()
     }
@@ -514,7 +514,7 @@ internal class LogseqRuntime(
     // The core reports the sync cursor and selected graph on every
     // snapshot; cache them so the WebSocket loop can pull entity changes
     // without holding client-side state of its own (iOS snapshot fields).
-    private fun trackSyncState(response: String) {
+    private fun trackSyncState(response: String, fromPendingSync: Boolean = false) {
         graphSyncEligibility.update(response)
         if (!graphSyncEligibility.canSync(hasAuthenticatedSession, hasOpenGraph)) {
             pendingSyncRequested = false
@@ -532,9 +532,8 @@ internal class LogseqRuntime(
             if (result.has("selectedGraphId") && !result.isNull("selectedGraphId")) {
                 selectedGraphId = result.getString("selectedGraphId")
             }
-            if (selectedGraphId != oldGraph) pendingSyncWakeup.cancel()
             if (graphSyncEligibility.canSync(hasAuthenticatedSession, hasOpenGraph)) {
-                pendingSyncWakeup.update(result)
+                pendingSyncWakeup.trackSnapshot(result, selectedGraphId != oldGraph, fromPendingSync)
             }
             if (appliedServerT != oldCursor || selectedGraphId != oldGraph) requestTaskReminderRefresh()
         }
@@ -725,7 +724,7 @@ internal class LogseqRuntime(
             if (restoreCoreAccessToken().isNullOrBlank()) return
             AndroidPendingSyncPump(
                 callCore = bridge::callCoreAndApplySnapshot,
-                applyResponse = ::finishAppliedCoreResponse,
+                applyResponse = { finishAppliedCoreResponse(it, fromPendingSync = job.isActive) },
                 isCancelled = { !job.isActive },
                 log = { level, message -> logRuntime(level, "core", message) },
                 sendWebSocket = { graphEventsSync?.sendPending(it) },

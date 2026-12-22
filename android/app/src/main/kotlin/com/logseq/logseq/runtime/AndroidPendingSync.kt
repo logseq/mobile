@@ -175,7 +175,10 @@ internal class AndroidPendingSyncWakeup(private val scope: CoroutineScope, priva
         return true
     }
 
-    fun update(result: JSONObject) {
+    fun trackSnapshot(result: JSONObject, graphChanged: Boolean, fromPendingSync: Boolean = false) {
+        if (graphChanged) cancel()
+        // A journal refresh can deliver an older snapshot after a denied upload.
+        if (!fromPendingSync) return
         if (!result.has("pendingSyncResumeDelayMs")) return
         cancel()
         if (result.isNull("pendingSyncResumeDelayMs")) return
