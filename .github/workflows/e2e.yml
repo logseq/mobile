@@ -61,6 +61,14 @@ jobs:
       - name: Select Xcode
         run: sudo xcode-select --switch /Applications/Xcode_26.3.app
 
+      - name: Boot an iOS simulator
+        # Let first-boot services settle during the build. The smoke runner still waits for bootstatus.
+        run: |
+          runtime_id=$(xcrun simctl list -j runtimes | python3 -c 'import json,sys; rs=[r for r in json.load(sys.stdin)["runtimes"] if r.get("isAvailable") and ".iOS-" in r["identifier"]]; print(max(rs, key=lambda r: tuple(map(int, r["version"].split("."))))["identifier"])')
+          udid=$(xcrun simctl create "CI iPhone" com.apple.CoreSimulator.SimDeviceType.iPhone-16 "$runtime_id")
+          xcrun simctl boot "$udid"
+          echo "LOGSEQ_IOS_SIMULATOR=$udid" >> "$GITHUB_ENV"
+
       - name: Restore OCaml tools
         id: ios-ocaml-tools
         uses: actions/cache/restore@v4
@@ -141,15 +149,6 @@ jobs:
       - name: Bound the iOS Simulator Dune cache
         if: github.ref == 'refs/heads/main' && steps.ios-dune.outputs.cache-hit != 'true'
         run: opam exec -- dune cache trim --size=512MiB
-
-      - name: Select an iOS simulator
-        run: |
-          runtime_id=$(xcrun simctl list -j runtimes | python3 -c 'import json,sys; rs=[r for r in json.load(sys.stdin)["runtimes"] if r.get("isAvailable") and ".iOS-" in r["identifier"]]; print(max(rs, key=lambda r: tuple(map(int, r["version"].split("."))))["identifier"])')
-          udid=$(xcrun simctl list -j devices | python3 -c 'import json,sys; devices=json.load(sys.stdin)["devices"].get(sys.argv[1], []); print(next((d["udid"] for d in devices if d.get("isAvailable") and d["name"] == "iPhone 16"), ""))' "$runtime_id")
-          if [[ -z $udid ]]; then
-            udid=$(xcrun simctl create "CI iPhone" com.apple.CoreSimulator.SimDeviceType.iPhone-16 "$runtime_id")
-          fi
-          echo "LOGSEQ_IOS_SIMULATOR=$udid" >> "$GITHUB_ENV"
 
       - name: Run iOS simulator smoke test
         env:
