@@ -10,13 +10,14 @@ import org.junit.Test
 
 class AndroidPendingSyncPumpTest {
     @Test
-    fun `paused pump wakes once without another edit and cancels obsolete timers`() = runBlocking {
+    fun `late journal snapshot does not cancel a paused pump wakeup`() = runBlocking {
         var starts = 0
         val resumed = kotlinx.coroutines.CompletableDeferred<Unit>()
         lateinit var pump: AndroidPendingSyncPump
         val wakeup = AndroidPendingSyncWakeup(this) {
             launch { pump.run() }
         }
+        val journal = JSONObject().put("appliedServerT", 1).put("pendingSyncResumeDelayMs", JSONObject.NULL)
         pump = AndroidPendingSyncPump(callCore = { input ->
             val action = JSONObject(input).getJSONObject("params").getString("action")
             assertTrue(action == "beginPendingSync")
@@ -25,13 +26,16 @@ class AndroidPendingSyncPumpTest {
                 .put("pendingSyncResumeDelayMs", if (starts == 1) 30 else JSONObject.NULL)
             if (starts > 1) resumed.complete(Unit)
             JSONObject().put("ok", true).put("result", result).toString()
-        }, applyResponse = { wakeup.update(JSONObject(it).getJSONObject("result")) }, isCancelled = { false })
-        wakeup.update(JSONObject().put("pendingSyncResumeDelayMs", 10))
+        }, applyResponse = {
+            wakeup.trackSnapshot(JSONObject(it).getJSONObject("result"), graphChanged = false, fromPendingSync = true)
+        }, isCancelled = { false })
         pump.run()
+        wakeup.trackSnapshot(journal, graphChanged = false)
         assertTrue(starts == 1)
         kotlinx.coroutines.withTimeout(2_000) { resumed.await() }
-        wakeup.update(JSONObject().put("pendingSyncResumeDelayMs", 10))
-        assertTrue(wakeup.cancel())
+        val paused = JSONObject().put("pendingSyncResumeDelayMs", 10)
+        wakeup.trackSnapshot(paused, graphChanged = false, fromPendingSync = true)
+        wakeup.trackSnapshot(paused, graphChanged = true)
         assertTrue(!wakeup.cancel())
         kotlinx.coroutines.delay(60)
         assertTrue(starts == 2)
