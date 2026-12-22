@@ -3,7 +3,11 @@ package com.logseq.logseq.runtime
 import com.logseq.logseq.NETWORK_UNAVAILABLE
 import com.logseq.logseq.isNetworkUnavailable
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeout
@@ -158,6 +162,30 @@ internal object AndroidPendingSyncTransport {
         return stream.use { it.readBytes().toString(Charsets.UTF_8) }
     }
 
+}
+
+// A paused pump is idle. Do not keep background flushes waiting for its timer.
+internal class AndroidPendingSyncWakeup(private val scope: CoroutineScope, private val resume: () -> Unit) {
+    private var job: Job? = null
+
+    fun cancel(): Boolean {
+        val scheduled = job ?: return false
+        scheduled.cancel()
+        job = null
+        return true
+    }
+
+    fun update(result: JSONObject) {
+        if (!result.has("pendingSyncResumeDelayMs")) return
+        cancel()
+        if (result.isNull("pendingSyncResumeDelayMs")) return
+        val delayMs = result.getLong("pendingSyncResumeDelayMs")
+        job = scope.launch {
+            delay(delayMs)
+            job = null
+            resume()
+        }
+    }
 }
 
 // Drives the pump loop: beginPendingSync -> request -> transport ->

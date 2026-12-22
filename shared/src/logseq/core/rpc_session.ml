@@ -56,6 +56,11 @@ let aggregate_return_context = So.aggregate_return_context
 let refresh_reference_metadata = So.refresh_reference_metadata
 let event_patch_plan = So.event_patch_plan
 let pending_request_json = Pump.pending_request_json
+
+let pending_resume_delay session =
+  match (state session).pending_denied_until with
+  | None -> `Null
+  | Some deadline -> `Int (max 1 (deadline - Types.now_ms ()))
 let pending_block_unchanged = Pump.pending_block_unchanged
 let mark_pending_failed = Pump.mark_pending_failed
 let set_pending_active = Pump.set_pending_active
@@ -614,6 +619,7 @@ let snapshot_with_agenda ?(graph_snapshot_recovery = false) ?(include_agenda = t
                    | None -> Model.all_statuses s.model)) )
          ; ("pendingSyncError", match Pump.pending_sync_error session with Some message -> `String message | None -> `Null)
          ; ("pendingSyncRequest", pending_request_json session)
+         ; ("pendingSyncResumeDelayMs", pending_resume_delay session)
          ; ("outlinerState", Rpc.outliner_state_json ~is_task:(outliner_is_task session) current)
          ; ( "outlinerAutocompleteCandidates"
            , Rpc.outliner_candidates_json context current )
@@ -782,6 +788,7 @@ let pending_sync_fields session =
            | None -> `Null )
        ; ("pendingSyncError", match Pump.pending_sync_error session with Some message -> `String message | None -> `Null)
        ; ("pendingSyncRequest", pending_request_json session)
+       ; ("pendingSyncResumeDelayMs", pending_resume_delay session)
        ; ( "hasPendingSemanticOperations"
          , `Bool (has_pending_operations session) )
        ; ("isPendingSyncPatch", `Bool true)

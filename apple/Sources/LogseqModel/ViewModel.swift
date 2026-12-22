@@ -483,6 +483,7 @@ private struct CreateSyncGraphPayload: Encodable {
     private var bootstrapPlan: LogseqBootstrapPlan?
     private var debugDatabaseRoute = "unopened"
     private var pendingSyncTask: Task<Void, Never>?
+    private var pendingSyncWakeup: Task<Void, Never>?
     private var pendingSyncRequested = false
 
     public convenience init(call: @escaping @Sendable (String) -> String) {
@@ -1096,6 +1097,20 @@ private struct CreateSyncGraphPayload: Encodable {
         return true
     }
 
+    // Keep the cooldown separate from the pump so a background flush can return.
+    private func schedulePendingSync(after delayMs: Int?) {
+        pendingSyncWakeup?.cancel()
+        pendingSyncWakeup = nil
+        guard let delayMs else { return }
+        let graph = snapshot.selectedGraphId
+        pendingSyncWakeup = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(delayMs)) } catch { return }
+            guard let self, !Task.isCancelled, self.snapshot.selectedGraphId == graph else { return }
+            self.pendingSyncWakeup = nil
+            self.syncPending()
+        }
+    }
+
     public func syncPending() {
         pendingSyncRequested = true
         guard pendingSyncTask == nil else { return }
@@ -1286,8 +1301,9 @@ private struct CreateSyncGraphPayload: Encodable {
                 syncTransport = try JSONDecoder().decode(LogseqSyncTransportEnvelope.self, from: responseData).result?.syncTransport
             }
             if actionName == "beginPendingSync" || actionName == "completePendingSync" {
-                let pendingError = try JSONDecoder().decode(LogseqSyncTransportEnvelope.self, from: responseData).result?.pendingSyncError
-                if let pendingError {
+                let pending = try JSONDecoder().decode(LogseqSyncTransportEnvelope.self, from: responseData).result
+                schedulePendingSync(after: pending?.pendingSyncResumeDelayMs)
+                if let pendingError = pending?.pendingSyncError {
                     syncError = LogseqCoreError(code: "pending_sync_failed", message: pendingError)
                 } else if syncError?.code == "pending_sync_failed" {
                     syncError = nil
@@ -1309,12 +1325,19 @@ private struct CreateSyncGraphPayload: Encodable {
                 logger.info(
                     "Core action applied: \(actionName), revision: \(result.revision), blocks: \(result.blocks.count), graph: \(result.graphName ?? "none")"
                 )
+                if pendingSyncWakeup != nil && !result.isPendingSyncPatch && snapshot.selectedGraphId != result.selectedGraphId {
+                    schedulePendingSync(after: nil)
+                }
                 if result.isPendingSyncPatch {
                     snapshot.applyPendingSyncPatch(result)
                 } else {
                     snapshot = result
                 }
                 lastError = nil
+                if pendingSyncWakeup != nil && (actionName == "setAccessToken" || actionName == "configure") {
+                    schedulePendingSync(after: nil)
+                    syncPending()
+                }
                 if actionName == "openGraph" {
                     debugDatabaseRoute = "graph:\(result.selectedGraphId ?? "unknown")"
                     syncError = nil

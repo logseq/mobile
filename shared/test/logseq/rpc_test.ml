@@ -1431,10 +1431,18 @@ let denied_asset_pauses_pending_sync_until_token_changes () =
   let denied = pending_completion session request (`Int 403) (`String "denied") `Null in
   check_eq ~msg:"stop before next asset" (member "pendingSyncRequest" denied) `Null;
   check_eq (member "pendingSyncError" denied) (`String "Sync server returned HTTP 403: denied");
-  check_eq ~msg:"same session stays paused" (pending_request (dispatch_json session "beginPendingSync" "")) None;
+  let check_wakeup result = match member "pendingSyncResumeDelayMs" result with
+    | `Int ms when ms > 0 && ms <= 60_000 -> ms
+    | _ -> failwith "expected a bounded wake-up for the paused pump" in
+  let delay = check_wakeup denied in
+  let idle = dispatch_json session "beginPendingSync" "" in
+  check_eq ~msg:"same session stays paused" (pending_request idle) None;
+  check_eq (check_wakeup (response_result idle) <= delay) true;
   ignore (dispatch_json session "configure"
     {|{"baseUrl":"http://127.0.0.1:8787","graphId":"plain-1","token":"renewed"}|});
-  check_eq (member "token" (required_pending_request session)) (`String "renewed")
+  let renewed = response_result (dispatch_json session "beginPendingSync" "") in
+  check_eq (member "pendingSyncResumeDelayMs" renewed) `Null;
+  check_eq (member "token" (required_pending renewed)) (`String "renewed")
 
 let denied_title_stops_the_batch () =
   let title asset_uuid = { Types.asset_uuid; restore = (fun _ -> failwith "cannot restore a denied title") } in
@@ -1443,7 +1451,11 @@ let denied_title_stops_the_batch () =
   let request = required_pending_request session in
   let denied = pending_completion session request (`Int 401) (`String "expired") `Null in
   check_eq (member "pendingSyncRequest" denied) `Null;
-  check_eq (pending_request (dispatch_json session "beginPendingSync" "")) None
+  check_eq (pending_request (dispatch_json session "beginPendingSync" "")) None;
+  session.Types.state := { !(session.Types.state) with pending_denied_until = Some (Types.now_ms () - 1) };
+  let resumed = response_result (dispatch_json session "beginPendingSync" "") in
+  check_eq (member "pendingSyncResumeDelayMs" resumed) `Null;
+  check_eq (member "url" (required_pending resumed)) (member "url" request)
 
 let rejected_signed_upload_does_not_pause_graph_access () =
   let session, _, _ = retry_asset_session () in
