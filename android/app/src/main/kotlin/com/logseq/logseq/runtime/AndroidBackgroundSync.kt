@@ -220,6 +220,9 @@ internal object AndroidBackgroundSync {
             return BackgroundSyncResult.Skipped
         }
         var lastResponse = JSONObject(restored.graphResponse)
+        if (lastResponse.optJSONObject("result")?.optBoolean("isGraphLocalOnly") == true) {
+            return BackgroundSyncResult.Skipped
+        }
         val cursorBefore = lastResponse.optJSONObject("result")?.opt("appliedServerT") as? Number
         val job = currentCoroutineContext().job
         lateinit var pull: AndroidGraphEventsSync

@@ -289,6 +289,10 @@ let default_options =
   }
 
 let state session = !(session.state)
+
+let graph_local_only session id =
+  List.exists (fun (graph : Api.api_graph) -> graph.local_only && graph.id = id)
+    (state session).available_graphs
 let host session = session.host
 let now_ms () = int_of_float (Unix.gettimeofday () *. 1000.0)
 let debug message = prerr_endline ("Logseq core " ^ message)
@@ -339,7 +343,7 @@ let create_session ?(journal_tasks = Journal_task_dates.create_cache ()) options
   let graphs =
     match catalog with
     | Some body ->
-      (try Api.graphs_from_graphs_body body with _ -> [])
+      (try Api.cached_graphs body with _ -> [])
     | None -> []
   in
   {

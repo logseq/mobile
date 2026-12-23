@@ -47,6 +47,7 @@ internal class CoreGraphSyncEligibility {
 
             val graphBootstrap = result.optJSONObject("graphBootstrap")
             when {
+                result.optBoolean("isGraphLocalOnly") -> syncAllowed = false
                 graphBootstrap?.has("syncAllowed") == true -> syncAllowed = graphBootstrap.getBoolean("syncAllowed")
                 result.has("isGraphUnlocked") && !result.isNull("isGraphUnlocked") ->
                     syncAllowed = result.getBoolean("isGraphUnlocked")

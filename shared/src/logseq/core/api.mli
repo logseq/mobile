@@ -31,6 +31,7 @@ type api_graph =
   ; name : string
   ; schema_version : string option
   ; role : string option
+  ; local_only : bool
   ; e2ee : bool
   ; ready : bool
   }
@@ -108,6 +109,8 @@ val bool_member : bool -> string -> Yojson.Basic.t -> bool
 val nonempty_string_member : string -> Yojson.Basic.t -> string option
 val graph_of_json : Yojson.Basic.t -> api_graph option
 val graphs_from_graphs_body : string -> api_graph list
+val cached_graphs : string -> api_graph list
+val graph_catalog_body : api_graph list -> string
 val graph_from_graphs_body : string -> (string * string option) option
 val user_keys_from_body : string -> api_user_keys
 val graph_key_from_body : string -> string

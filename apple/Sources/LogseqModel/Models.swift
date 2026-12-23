@@ -318,6 +318,7 @@ public struct LogseqOutlinerRowSplice: Codable {
 public struct LogseqGraph: Codable, Hashable, Identifiable, Sendable {
     public let id: String
     public let name: String
+    public let role: String?
     public let schemaVersion: String?
     public let isEncrypted: Bool
     public let isReady: Bool

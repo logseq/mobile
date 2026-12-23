@@ -6634,6 +6634,7 @@ let graph_json_keeps_null_schema_and_readiness_flags () =
       name = "Graph";
       schema_version = None;
       role = None;
+      local_only = false;
       e2ee = false;
       ready = true;
     }

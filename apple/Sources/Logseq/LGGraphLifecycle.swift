@@ -226,6 +226,7 @@ final class LGGraphLifecycle {
                 selectedGraphID: nil
             )
         }
+        await store.forgetLocalGraph(graphID)
         publishLocalGraphIDs()
         return resolution(succeeded: true)
     }
