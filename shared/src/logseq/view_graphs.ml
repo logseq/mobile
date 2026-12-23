@@ -14,6 +14,13 @@ let graph_delete_menu ?icon model_source graph_source send =
     [ item View_base.graph_row_local_ "Delete local graph" (fun id -> Model.RequestDeleteGraph id);
       item Model.can_delete_remote_graph "Delete remote graph" (fun id -> Model.RequestDeleteRemoteGraph id) ]
 
+let remote_deletion_error model_source (graph : Model.graph) =
+  if_ ~test:(Signal.map (fun (current : Model.logseq_model) ->
+    current.effect_error = Some ("remote_graph_deletion_failed:" ^ graph.id)) model_source)
+    (text ~style_class:"caption" ~foreground:"error-foreground"
+       ~accessibility_identifier:"error.graph-delete"
+       ~value:(View_base.tr (Signal.sample model_source) "Could not delete the remote graph. Please try again.") [])
+
 let graph_row (_context : Lui_ui.ui_context) model_source graph_source
     _local send : t =
   let graph = (Signal.sample graph_source : Model.graph) in
@@ -34,6 +41,7 @@ let graph_row (_context : Lui_ui.ui_context) model_source graph_source
           text ~style_class:"semibold" ~white_space:`nowrap ~text_overflow:`ellipsis
             ~value:(reactive View_base.graph_title graph_source)
             [];
+          remote_deletion_error model_source graph;
           if_
             ~test:(Signal.map View_base.graph_status_visible_ graph_source)
             (text
@@ -84,6 +92,7 @@ let graph_list_row (context : Lui_ui.ui_context) model_source graph_source
                ~value:
                  (reactive View_base.graph_title graph_source)
                [];
+             remote_deletion_error model_source graph;
              if_ ~test:(reactive View_base.graph_delete_active_ model_source graph_source)
                (row ~gap:8 ~cross:`center
                  [ spinner ~accessibility_identifier:"graph-delete.loading" [];

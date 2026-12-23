@@ -57,6 +57,7 @@ let update current action =
       (match Model.effect_with_id current.in_flight_effects id with
        | Some (Model.SignInEffect _) | Some (Model.ReportErrorEffect _)
        | Some (Model.PushPreferenceEffect _) | None -> diagnostic_errors updated
+       | Some (Model.DeleteRemoteGraphEffect _) -> [message]
        | Some (Model.CreateGraphEffect _) when updated.new_graph_password_required -> diagnostic_errors updated
        | Some _ -> message :: diagnostic_errors updated)
     | _ -> diagnostic_errors updated in
