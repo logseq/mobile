@@ -12,8 +12,12 @@ actor GraphSyncCoordinator {
 
     func startForeground(
         graphID: String,
+        preservingExisting: Bool = false,
         operation: @escaping ForegroundOperation
     ) async {
+        if preservingExisting, let desiredForeground, desiredForeground.graphID == graphID {
+            return
+        }
         desiredForeground = (graphID, operation)
         guard networkAvailable else {
             await cancelForegroundTask()
@@ -57,6 +61,11 @@ actor GraphSyncCoordinator {
     func stopForeground() async {
         desiredForeground = nil
         await cancelForegroundTask()
+    }
+
+    func stopForeground(graphID: String) async {
+        guard desiredForeground?.graphID == graphID else { return }
+        await stopForeground()
     }
 
     func kickForeground() async {

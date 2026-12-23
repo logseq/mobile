@@ -48,6 +48,22 @@ private enum LGGraphSnapshotEncodingError: Error {
     case invalidUTF8
 }
 
+private struct LGCatalogPatchEnvelope: Decodable {
+    struct Result: Decodable {
+        struct Graph: Decodable {
+            let id: String
+            let role: String?
+        }
+        let selectedGraphId: String?
+        let isGraphCatalogPatch: Bool?
+        let isGraphLocalOnly: Bool?
+        let isGraphUnlocked: Bool?
+        let graphs: [Graph]?
+    }
+    let ok: Bool
+    let result: Result?
+}
+
 @MainActor
 final class LGGraphLifecycle {
     var localGraphIDsChanged: (([String]) -> Void)?
@@ -57,6 +73,7 @@ final class LGGraphLifecycle {
     private let syncCoordinator: GraphSyncCoordinator
     private let databasePath: String
     private let openCreatedGraph: (@MainActor (String) async -> LGEffectResolution)?
+    private var openedGraphID: String?
 
     init(
         store: LogseqStore,
@@ -108,6 +125,7 @@ final class LGGraphLifecycle {
     func reconfigureAPI() async throws {
         let token = authentication.state == .signedIn
             ? try await authentication.apiToken() : ""
+        openedGraphID = nil
         await syncCoordinator.cancelBackground()
         await syncCoordinator.stopForeground()
         let defaults = UserDefaults.standard
@@ -134,14 +152,30 @@ final class LGGraphLifecycle {
         )
         guard store.lastError == nil else { return false }
         guard let graphID else { return true }
+        return await finishOpening(graphID: graphID, baseURL: baseURL, accessToken: accessToken)
+    }
 
+    private func finishOpening(
+        graphID: String,
+        baseURL: String,
+        accessToken: String
+    ) async -> Bool {
         guard await store.bootstrapSelectedGraph(
             graphID: graphID,
             baseURL: baseURL,
             accessToken: accessToken,
             allowSnapshotDownload: !accessToken.isEmpty
         ) else { return false }
-        if store.graphSyncAllowed { startSync(graphID: graphID, baseURL: baseURL) }
+        let previousGraphID = openedGraphID
+        openedGraphID = graphID
+        if store.graphSyncAllowed {
+            await startSync(graphID: graphID, baseURL: baseURL)
+        } else {
+            if let previousGraphID, previousGraphID != graphID {
+                await syncCoordinator.stopForeground(graphID: previousGraphID)
+            }
+            await syncCoordinator.stopForeground(graphID: graphID)
+        }
         return true
     }
 
@@ -155,19 +189,13 @@ final class LGGraphLifecycle {
 
         let baseURL = LogseqSettingsPolicy.storedBaseURL()
         let accessToken = (try? await authentication.apiToken()) ?? ""
-        let opened = await store.bootstrapSelectedGraph(
-            graphID: graphID,
-            baseURL: baseURL,
-            accessToken: accessToken,
-            allowSnapshotDownload: !accessToken.isEmpty
-        )
-        guard opened else { return resolution(succeeded: false) }
-
+        guard await finishOpening(graphID: graphID, baseURL: baseURL, accessToken: accessToken) else {
+            return resolution(succeeded: false)
+        }
         if persistSelection {
             UserDefaults.standard.set(graphID, forKey: "logseq.selectedGraphId")
         }
         publishLocalGraphIDs()
-        if store.graphSyncAllowed { startSync(graphID: graphID, baseURL: baseURL) }
         return resolution(succeeded: true)
     }
 
@@ -192,11 +220,9 @@ final class LGGraphLifecycle {
         }
         let baseURL = LogseqSettingsPolicy.storedBaseURL()
         let accessToken = (try? await authentication.apiToken()) ?? ""
-        guard await store.bootstrapSelectedGraph(
-            graphID: graphID, baseURL: baseURL, accessToken: accessToken,
-            allowSnapshotDownload: !accessToken.isEmpty
-        ) else { return resolution(succeeded: false) }
-        if store.graphSyncAllowed { startSync(graphID: graphID, baseURL: baseURL) }
+        guard await finishOpening(graphID: graphID, baseURL: baseURL, accessToken: accessToken) else {
+            return resolution(succeeded: false)
+        }
         return resolution(succeeded: true)
     }
 
@@ -205,6 +231,7 @@ final class LGGraphLifecycle {
         let deletingSelected = defaults.string(forKey: "logseq.selectedGraphId") == graphID
             || store.snapshot.selectedGraphId == graphID
         if deletingSelected {
+            openedGraphID = nil
             await syncCoordinator.stopForeground()
             await store.resetToCatalog(applyResponse: false)
         }
@@ -249,28 +276,89 @@ final class LGGraphLifecycle {
         )
     }
 
-    private func startSync(graphID: String, baseURL: String) {
-        Task {
-            await syncCoordinator.startForeground(graphID: graphID) { [weak self] graphID in
-                guard let self else { return }
-                while !Task.isCancelled && authentication.state == .signedIn {
-                    guard let accessToken = try? await authentication.apiToken() else { return }
-                    let snapshotRequired = await store.runGraphEventsOnce(
-                        graphID: graphID, baseURL: baseURL, accessToken: accessToken
+    func observeGraphCatalog(_ effect: LGEffect, response: String) async {
+        guard effect.kind == "refresh-graphs" || effect.kind == "delete-remote-graph" else { return }
+        if effect.kind == "delete-remote-graph" {
+            let target = effect.text
+            if store.snapshot.selectedGraphId == target || openedGraphID == target {
+                openedGraphID = nil
+                await syncCoordinator.stopForeground(graphID: target)
+                await syncCoordinator.cancelBackground()
+            }
+        }
+        guard let data = response.data(using: .utf8),
+              let envelope = try? JSONDecoder().decode(LGCatalogPatchEnvelope.self, from: data),
+              envelope.ok,
+              let patch = envelope.result,
+              patch.isGraphCatalogPatch == true,
+              let selected = patch.selectedGraphId,
+              !selected.isEmpty,
+              selected == openedGraphID
+        else { return }
+
+        if patch.isGraphLocalOnly == true {
+            await syncCoordinator.stopForeground(graphID: selected)
+            await syncCoordinator.cancelBackground()
+            return
+        }
+        guard patch.isGraphLocalOnly == false else { return }
+        let isRemoteMember = patch.graphs?.contains { $0.id == selected && $0.role != nil } == true
+        guard isRemoteMember, patch.isGraphUnlocked == true else {
+            await syncCoordinator.stopForeground(graphID: selected)
+            return
+        }
+        guard store.snapshot.selectedGraphId == selected,
+              openedGraphID == selected,
+              authentication.state == .signedIn
+        else { return }
+        await startSync(
+            graphID: selected,
+            baseURL: LogseqSettingsPolicy.storedBaseURL(),
+            preservingExisting: true
+        )
+    }
+
+    private func startSync(
+        graphID: String,
+        baseURL: String,
+        preservingExisting: Bool = false
+    ) async {
+        guard store.snapshot.selectedGraphId == graphID,
+              openedGraphID == graphID,
+              authentication.state == .signedIn
+        else { return }
+        await syncCoordinator.startForeground(
+            graphID: graphID,
+            preservingExisting: preservingExisting
+        ) { [weak self] graphID in
+            guard let self else { return }
+            while !Task.isCancelled && authentication.state == .signedIn {
+                guard store.snapshot.selectedGraphId == graphID,
+                      let accessToken = try? await authentication.apiToken(),
+                      !accessToken.isEmpty,
+                      !Task.isCancelled,
+                      store.snapshot.selectedGraphId == graphID
+                else { return }
+                let snapshotRequired = await store.runGraphEventsOnce(
+                    graphID: graphID, baseURL: baseURL, accessToken: accessToken
+                )
+                if snapshotRequired {
+                    guard store.snapshot.selectedGraphId == graphID,
+                          let refreshedToken = try? await authentication.apiToken(),
+                          !refreshedToken.isEmpty,
+                          !Task.isCancelled,
+                          store.snapshot.selectedGraphId == graphID
+                    else { return }
+                    let succeeded = await store.bootstrapSelectedGraph(
+                        graphID: graphID, baseURL: baseURL, accessToken: refreshedToken,
+                        forceSnapshot: true
                     )
-                    if snapshotRequired {
-                        guard let refreshedToken = try? await authentication.apiToken() else { return }
-                        let succeeded = await store.bootstrapSelectedGraph(
-                            graphID: graphID, baseURL: baseURL, accessToken: refreshedToken,
-                            forceSnapshot: true
-                        )
-                        await store.completeSyncSnapshot(succeeded: succeeded)
-                    }
-                    guard !Task.isCancelled else { return }
-                    let delay = store.graphEventsRetryDelayMilliseconds
-                    if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
-                    else if !snapshotRequired { return }
+                    await store.completeSyncSnapshot(succeeded: succeeded)
                 }
+                guard !Task.isCancelled else { return }
+                let delay = store.graphEventsRetryDelayMilliseconds
+                if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
+                else if !snapshotRequired { return }
             }
         }
     }
