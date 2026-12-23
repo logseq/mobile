@@ -493,6 +493,7 @@ type logseq_model =
   ; new_graph_password_required : bool
   ; new_graph_encrypted : bool
   ; pending_graph_deletion : graph_deletion option
+  ; failed_remote_deletion : string option
   ; pending_node_deletion : node_deletion option
   ; pending_sign_out : bool
   ; connection_menu_open : bool
@@ -937,6 +938,7 @@ let initial () =
     new_graph_password_required = false;
     new_graph_encrypted = true;
     pending_graph_deletion = None;
+    failed_remote_deletion = None;
     pending_node_deletion = None;
     pending_sign_out = false;
     connection_menu_open = false;
@@ -1955,6 +1957,8 @@ let composer_for_graph (current : logseq_model) graph_id =
 
 let resolve_failed_effect (current : logseq_model) eff message =
   match eff with
+  | DeleteRemoteGraphEffect (_, graph_id) ->
+    { current with failed_remote_deletion = Some graph_id }
   | SignInEffect _ ->
     {current with authentication_state = "signedOut";
       authentication_form = {current.authentication_form with pending = None;
@@ -2072,6 +2076,7 @@ let resolve_successful_effect (current : logseq_model) eff message =
       current with
       authentication_state = "signedOut";
       authentication_error = None;
+      failed_remote_deletion = None;
       settings_open = false;
       runtime_log_open = false;
       graphs =
@@ -3183,7 +3188,9 @@ let rec update (current : logseq_model) action =
                :: List.filter (fun (view, _, _) -> view <> uuid) current.result_view_feedback
            | _ -> resolved_current.result_view_feedback);
          effect_error =
-           (if succeeded || (match eff with
+           (match eff with
+            | DeleteRemoteGraphEffect _ -> current.effect_error
+            | _ -> if succeeded || (match eff with
              | SignInEffect _ | PushPreferenceEffect _ | LoadResultRowsEffect _ | LoadPropertyValuesEffect _
              | ResultViewEffect _ | NodePropertyEffect _ -> true
              | CollaborationEffect (_, payload) ->
@@ -3191,9 +3198,7 @@ let rec update (current : logseq_model) action =
              | _ -> false) || (match eff with
               | CreateGraphEffect _ -> String.ends_with ~suffix:E2ee_keyring.password_required_message message
               | _ -> false)
-            then None else match eff with
-              | DeleteRemoteGraphEffect (_, graph_id) -> Some ("remote_graph_deletion_failed:" ^ graph_id)
-              | _ -> Some message);
+            then None else Some message);
          last_core_response =
            (if (match eff with SignInEffect _ -> true | _ -> false) then current.last_core_response
             else if succeeded then Some message else current.last_core_response);
@@ -3674,7 +3679,8 @@ let rec update (current : logseq_model) action =
        when can_delete_remote_graph current graph && not current.graph_loading
             && graph_by_id current.graphs graph.id = Some graph
             && not (graph_delete_active_ current graph.id) ->
-       enqueue_effect updated (DeleteRemoteGraphEffect (id, graph.id))
+       enqueue_effect { updated with failed_remote_deletion = None }
+         (DeleteRemoteGraphEffect (id, graph.id))
      | Some (LocalCopy graph) when graph_local_ current graph.id ->
        enqueue_effect updated (DeleteLocalGraphEffect (id, graph.id))
      | _ -> updated)

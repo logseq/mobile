@@ -478,6 +478,7 @@ type logseq_model =
   ; new_graph_password_required : bool
   ; new_graph_encrypted : bool
   ; pending_graph_deletion : graph_deletion option
+  ; failed_remote_deletion : string option
   ; pending_node_deletion : node_deletion option
   ; pending_sign_out : bool
   ; connection_menu_open : bool
