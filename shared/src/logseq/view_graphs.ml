@@ -1,9 +1,13 @@
 open Lui_protocol
 open Lui_elements
 
+let graph_delete_actions =
+  [ View_base.graph_row_local_, "Delete local graph", (fun id -> Model.RequestDeleteGraph id);
+    Model.can_delete_remote_graph, "Delete remote graph", (fun id -> Model.RequestDeleteRemoteGraph id) ]
+
 let graph_delete_menu ?icon model_source graph_source send =
   let graph = (Signal.sample graph_source : Model.graph) in
-  let item visible label action =
+  let item (visible, label, action) =
     if_context_menu_item ~test:(Signal.map2 visible model_source graph_source)
       (context_menu_item ~variant:`destructive ?icon
          ~disabled_signal:(Signal.map2 View_base.graph_delete_active_ model_source graph_source)
@@ -11,8 +15,26 @@ let graph_delete_menu ?icon model_source graph_source send =
          ~on_press:(fun _ -> ignore (send (action graph.id))) ())
   in
   context_menu ~accessibility_identifier:(View_base.graph_delete_identifier graph)
-    [ item View_base.graph_row_local_ "Delete local graph" (fun id -> Model.RequestDeleteGraph id);
-      item Model.can_delete_remote_graph "Delete remote graph" (fun id -> Model.RequestDeleteRemoteGraph id) ]
+    (List.map item graph_delete_actions)
+
+let graph_picker_content context model_source graph_source send content =
+  if Lui_ui.host context <> KotlinHost then content else
+  let graph = (Signal.sample graph_source : Model.graph) in
+  let tr = View_base.tr (Signal.sample model_source) in
+  let available current graph =
+    List.exists (fun (visible, _, _) -> visible current graph) graph_delete_actions in
+  let item (visible, label, action) =
+    if_dropdown_menu_item ~test:(Signal.map2 visible model_source graph_source)
+      (dropdown_menu_item ~variant:`destructive ~icon:(`app "trash") ~text:(tr label)
+         ~disabled_signal:(Signal.map2 View_base.graph_row_disabled_ model_source graph_source)
+         ~on_press:(fun _ -> ignore (send (action graph.id))) []) in
+  row ~cross:`center [
+    content;
+    if_ ~test:(Signal.map2 available model_source graph_source)
+      (menu ~icon:(`app "more-horiz") ~foreground:"foreground" ~label:(tr "More")
+         ~accessibility_identifier:("button.graph.more." ^ graph.id)
+         (List.map item graph_delete_actions));
+  ]
 
 let remote_deletion_error model_source (graph : Model.graph) =
   if_ ~test:(Signal.map (fun (current : Model.logseq_model) ->
@@ -21,7 +43,7 @@ let remote_deletion_error model_source (graph : Model.graph) =
        ~accessibility_identifier:"error.graph-delete"
        ~value:(View_base.tr (Signal.sample model_source) "Could not delete the remote graph. Please try again.") [])
 
-let graph_row (_context : Lui_ui.ui_context) model_source graph_source
+let graph_row (context : Lui_ui.ui_context) model_source graph_source
     _local send : t =
   let graph = (Signal.sample graph_source : Model.graph) in
   list_item
@@ -36,7 +58,8 @@ let graph_row (_context : Lui_ui.ui_context) model_source graph_source
            (Model.RequestOpenGraph
               graph.id)))
     [
-      column ~gap:4 ~grow:1.0
+      graph_picker_content context model_source graph_source send
+      (column ~gap:4 ~grow:1.0
         [
           text ~style_class:"semibold" ~white_space:`nowrap ~text_overflow:`ellipsis
             ~value:(reactive View_base.graph_title graph_source)
@@ -53,7 +76,7 @@ let graph_row (_context : Lui_ui.ui_context) model_source graph_source
                ~accessibility_identifier:
                  (View_base.graph_status_identifier graph)
                []);
-        ];
+        ]);
       graph_delete_menu ~icon:(`app "trash") model_source graph_source send;
     ]
 
