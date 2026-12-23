@@ -226,6 +226,52 @@ import Testing
         #expect(await events.snapshot() == ["foreground-start"])
     }
 
+    @Test func cancelSyncCancelsQueuedForegroundAndBackgroundTogether() async {
+        let coordinator = GraphSyncCoordinator()
+        let events = SyncEventRecorder()
+
+        let background = Task {
+            await coordinator.runBackground {
+                await events.append("background-start")
+                do {
+                    try await Task.sleep(for: .seconds(1))
+                    await events.append("background-finished")
+                } catch {
+                    await events.append("background-cancelled")
+                }
+                await events.append("background-stop")
+                return false
+            }
+        }
+        await waitForEvent("background-start", in: events)
+        await coordinator.startForeground(graphID: "graph-1") { _ in
+            await events.append("foreground-start")
+        }
+        await coordinator.cancelSync(graphID: "graph-1")
+        _ = await background.value
+
+        #expect(await events.snapshot() == [
+            "background-start", "background-cancelled", "background-stop",
+        ])
+    }
+
+    @Test func cancelSyncPreservesDifferentForegroundGraph() async {
+        let coordinator = GraphSyncCoordinator()
+        let events = SyncEventRecorder()
+
+        await coordinator.startForeground(graphID: "other") { _ in
+            await events.append("other-start")
+            do { try await Task.sleep(for: .seconds(60)) } catch {}
+            await events.append("other-stop")
+        }
+        await waitForEvent("other-start", in: events)
+        await coordinator.cancelSync(graphID: "target")
+        #expect(await events.snapshot() == ["other-start"])
+
+        await coordinator.stopForeground(graphID: "other")
+        #expect(await events.snapshot() == ["other-start", "other-stop"])
+    }
+
     @Test @MainActor func backgroundTaskCompletionOnlyFinishesOnce() {
         let completion = BackgroundTaskCompletion()
         var results: [Bool] = []

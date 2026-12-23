@@ -153,12 +153,24 @@ import LogseqModel
         let localOpen = await neverLifecycle.execute(LGEffect(id: 4, kind: "open-graph", text: field))
         guard localOpen.succeeded, neverCore.begins == 0 else { throw failure("local-only open registered sync") }
         await neverLifecycle.observeGraphCatalog(
-            refresh, response: catalogPatch(selected: field, localOnly: false, unlocked: false, role: "manager")
+            refresh, response: catalogPatch(selected: field, localOnly: false, unlocked: false, role: nil)
         )
         guard neverCore.begins == 0 else { throw failure("locked regrant started sync") }
-        await neverLifecycle.observeGraphCatalog(refresh, response: remote)
+        await neverLifecycle.observeGraphCatalog(
+            refresh, response: catalogPatch(selected: field, localOnly: false, unlocked: true, role: nil, member: false)
+        )
+        try await Task.sleep(for: .milliseconds(20))
+        guard neverCore.begins == 0 else { throw failure("missing membership id registered sync") }
+        let roleless = catalogPatch(selected: field, localOnly: false, unlocked: true, role: nil)
+        await neverLifecycle.observeGraphCatalog(refresh, response: roleless)
         for _ in 0..<100 where neverCore.begins < 1 { try? await Task.sleep(for: .milliseconds(10)) }
-        guard neverCore.begins == 1 else { throw failure("regrant of never-registered local graph did not register") }
+        guard neverCore.begins == 1 else { throw failure("role-less regrant of never-registered local graph did not register") }
+        await neverLifecycle.observeGraphCatalog(refresh, response: roleless)
+        try await Task.sleep(for: .milliseconds(20))
+        guard neverCore.begins == 1 else { throw failure("role-less refresh restarted healthy registration") }
+        await neverCoordinator.kickForeground()
+        for _ in 0..<100 where neverCore.begins < 2 { try? await Task.sleep(for: .milliseconds(10)) }
+        guard neverCore.begins == 2 else { throw failure("role-less refresh lost registration") }
         await neverCoordinator.stopForeground()
 
         // Signed-out auth never registers foreground sync, even if a catalog patch says the graph is eligible.
@@ -184,17 +196,22 @@ import LogseqModel
         print("PASS: catalog omission cancels, local-only stays stopped, regrant registers once, locked stops, delete clears, signed-out does not register")
     }
 
-    static func catalogPatch(selected: String, localOnly: Bool, unlocked: Bool, role: String?) -> String {
+    static func catalogPatch(
+        selected: String, localOnly: Bool, unlocked: Bool, role: String?, member: Bool = true
+    ) -> String {
         let graph: [String: Any] = {
             var value: [String: Any] = ["id": selected, "name": "Field", "isEncrypted": false, "isReady": true]
             if let role { value["role"] = role }
             return value
         }()
+        let graphs: [[String: Any]] = member ? [graph] : [
+            ["id": "33333333-3333-4333-8333-333333333333", "name": "Other", "isEncrypted": false, "isReady": true]
+        ]
         return json([
             "apiVersion": 1, "ok": true,
             "result": [
                 "graphName": "Field", "journalTitleFormat": NSNull(),
-                "selectedGraphId": selected, "graphs": [graph],
+                "selectedGraphId": selected, "graphs": graphs,
                 "isGraphCatalogPatch": true, "isGraphLocalOnly": localOnly,
                 "isGraphUnlocked": unlocked, "isGraphEncrypted": false
             ]
