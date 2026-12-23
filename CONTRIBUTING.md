@@ -151,7 +151,9 @@ To check the vendored normalization and replay code, run `python3 scripts/vendor
 
 ## Send a pull request
 
-Branch from `main` and keep the patch focused on one change. In your pull request, explain what changed and why, link the relevant issue, and list the checks you ran. For visible changes, include a screenshot or short recording and the platform you tested.
+Branch from `main` and keep the patch focused on one change. In your pull request, explain what changed and why, link the relevant issue, and list the checks you ran.
+
+For UI or UX changes, name the platform you tested and attach a before-and-after video to the PR description. Follow the [video upload instructions](AGENTS.md#uiux-pull-requests), then check that the video plays inline. Keep the video out of Git.
 
 ## Publish a tester build
 
