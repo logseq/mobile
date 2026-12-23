@@ -791,6 +791,16 @@ internal class LogseqRuntime(
                 succeeded = false,
                 message = "The native core effect executor is unavailable",
             )
+        if (effect.kind == "delete-remote-graph") {
+            val authenticated = try {
+                withContext(Dispatchers.Main) { !restoreCoreAccessToken().isNullOrBlank() }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                false
+            }
+            if (!authenticated) return NativeEffectResolution.Failure("Graph authentication unavailable")
+        }
         if (effect.kind == "node-property") {
             val property = JSONObject(effect.text)
             if (property.optString("action") == "setTaskReminder" && !property.isNull("timestampMs")) {
