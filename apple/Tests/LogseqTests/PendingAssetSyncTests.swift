@@ -16,8 +16,7 @@ import Testing
         await store.configureAndSelectGraph(
             baseURL: "https://api-staging.logseq.io",
             token: "access-token",
-            selectedGraphID: "graph-1",
-            refreshGraphCatalog: true
+            selectedGraphID: "graph-1"
         )
 
         try await waitUntil {
@@ -30,39 +29,9 @@ import Testing
         let pendingIndex = try #require(
             requests.firstIndex { $0.contains("\"action\":\"beginPendingSync\"") }
         )
-        let catalogIndex = try #require(
-            requests.firstIndex { $0.contains("\"action\":\"refreshGraphCatalog\"") }
-        )
-        #expect(configureIndex < catalogIndex)
-        #expect(catalogIndex < pendingIndex)
-    }
-
-    @Test @MainActor func inaccessibleCachedGraphDoesNotStartPendingSync() async throws {
-        let recorder = PendingSyncRequestRecorder()
-        let store = LogseqStore { request in
-            recorder.append(request)
-            if request.contains("\"action\":\"refreshGraphCatalog\"") {
-                return Self.snapshot(
-                    selectedGraphID: "graph-1",
-                    graphIDs: ["graph-2"]
-                )
-            }
-            return Self.snapshot(
-                selectedGraphID: "graph-1",
-                graphIDs: ["graph-1"]
-            )
-        }
-
-        await store.configureAndSelectGraph(
-            baseURL: "https://api-staging.logseq.io",
-            token: "access-token",
-            selectedGraphID: "graph-1",
-            refreshGraphCatalog: true
-        )
-        try await Task.sleep(for: .milliseconds(50))
-
-        #expect(recorder.all.contains { $0.contains("\"action\":\"refreshGraphCatalog\"") })
-        #expect(!recorder.all.contains { $0.contains("\"action\":\"beginPendingSync\"") })
+        #expect(configureIndex < pendingIndex)
+        #expect(!requests.contains { $0.contains("\"action\":\"refreshGraphCatalog\"") })
+        #expect(!requests.contains { $0.contains("\"action\":\"refresh\"") })
     }
 
     private static func snapshot(selectedGraphID: String, graphIDs: [String]) -> String {

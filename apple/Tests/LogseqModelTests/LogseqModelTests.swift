@@ -342,34 +342,6 @@ private let testEmptySnapshotJSON = """
         #expect(store.snapshot.graphs?.first?.name == "Sync 2")
     }
 
-    @Test @MainActor func selectedGraphRefreshesThePersistedCatalogWhenOnline() async throws {
-        let recorder = RequestRecorder()
-        let store = LogseqStore { request in
-            recorder.append(request)
-            if request.contains("\"action\":\"configure\"") {
-                return #"{"apiVersion":1,"ok":true,"result":{"revision":1,"query":"","blocks":[],"selectedBlock":null,"lastRefreshAt":null,"graphName":"Sync 2","selectedGraphId":"plain-1","graphs":[{"id":"plain-1","name":"Sync 2","isEncrypted":false,"isReady":true}],"isSearching":false},"error":null}"#
-            }
-            if request.contains("\"action\":\"refreshGraphCatalog\"") {
-                return #"{"apiVersion":1,"ok":true,"result":{"revision":2,"query":"","blocks":[],"selectedBlock":null,"lastRefreshAt":null,"graphName":"Sync 2","selectedGraphId":"plain-1","graphs":[{"id":"plain-1","name":"Sync 2","isEncrypted":false,"isReady":true}],"isSearching":false},"error":null}"#
-            }
-            return #"{"apiVersion":1,"ok":false,"result":null,"error":{"code":"offline","message":"Network unavailable"}}"#
-        }
-
-        await store.configureAndSelectGraph(
-            baseURL: "http://192.168.10.116:8787",
-            token: "cached-token",
-            selectedGraphID: "plain-1",
-            refreshGraphCatalog: true
-        )
-
-        #expect(recorder.all.count == 2)
-        #expect(recorder.all[0].contains("\\\"graphId\\\":\\\"plain-1\\\""))
-        #expect(recorder.all[1].contains("\"action\":\"refreshGraphCatalog\""))
-        #expect(store.snapshot.selectedGraphId == "plain-1")
-        #expect(store.snapshot.graphName == "Sync 2")
-        #expect(store.lastError == nil)
-    }
-
     @Test @MainActor func selectedGraphColdStartDoesNotBlockCoreOnCatalogRefresh() async throws {
         let recorder = RequestRecorder()
         let store = LogseqStore { request in
@@ -989,8 +961,7 @@ private let testEmptySnapshotJSON = """
         await store.configureAndSelectGraph(
             baseURL: "http://127.0.0.1:8787",
             token: "access-token",
-            selectedGraphID: "graph-1",
-            refreshGraphCatalog: false
+            selectedGraphID: "graph-1"
         )
 
         #expect(recorder.all.contains { $0.contains("\"action\":\"configure\"") })

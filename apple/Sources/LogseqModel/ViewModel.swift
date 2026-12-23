@@ -621,8 +621,7 @@ private struct CreateSyncGraphPayload: Encodable {
     }
 
     public func configureAndSelectGraph(
-        baseURL: String, token: String, selectedGraphID: String?,
-        refreshGraphCatalog: Bool = false
+        baseURL: String, token: String, selectedGraphID: String?
     ) async {
         let baseURL = Self.normalizedBaseURL(baseURL)
         let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -641,19 +640,7 @@ private struct CreateSyncGraphPayload: Encodable {
             )
         )
         guard lastError == nil else { return }
-        if let selectedGraphID {
-            if refreshGraphCatalog && !token.isEmpty {
-                await performAsyncAndWait(
-                    LogseqRPCRequest(
-                        method: "dispatch",
-                        params: LogseqRPCParams(action: "refreshGraphCatalog")
-                    )
-                )
-                guard
-                    lastError == nil,
-                    snapshot.graphs?.contains(where: { $0.id == selectedGraphID }) == true
-                else { return }
-            }
+        if selectedGraphID != nil {
             if !token.isEmpty {
                 syncPending()
             }
