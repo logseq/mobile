@@ -3191,7 +3191,9 @@ let rec update (current : logseq_model) action =
              | _ -> false) || (match eff with
               | CreateGraphEffect _ -> String.ends_with ~suffix:E2ee_keyring.password_required_message message
               | _ -> false)
-            then None else Some message);
+            then None else match eff with
+              | DeleteRemoteGraphEffect (_, graph_id) -> Some ("remote_graph_deletion_failed:" ^ graph_id)
+              | _ -> Some message);
          last_core_response =
            (if (match eff with SignInEffect _ -> true | _ -> false) then current.last_core_response
             else if succeeded then Some message else current.last_core_response);
