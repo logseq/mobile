@@ -15,8 +15,13 @@ internal class GraphCatalogClient(
     private val callCore: suspend (String) -> String,
     private val send: (AndroidPendingSyncRequest) -> AndroidPendingSyncResult = AndroidPendingSyncTransport::send,
 ) {
-    suspend fun refresh(retryTransient: Boolean = false): String {
-        val prepared = JSONObject(call("prepareGraphCatalog", JSONObject()))
+    suspend fun refresh(retryTransient: Boolean = false) = update(null, retryTransient)
+
+    suspend fun delete(graphId: String) = update(graphId, retryTransient = false)
+
+    private suspend fun update(graphId: String?, retryTransient: Boolean): String {
+        val action = if (graphId == null) "prepareGraphCatalog" else "prepareGraphDeletion"
+        val prepared = JSONObject(call(action, JSONObject().put("graphId", graphId)))
         if (!prepared.optBoolean("ok")) return prepared.toString()
         val result = prepared.getJSONObject("result")
         val request = result.optJSONObject("request") ?: return prepared.toString()
@@ -26,6 +31,7 @@ internal class GraphCatalogClient(
             if (retryTransient && (first.status == null || first.status in 500..599)) send(pending) else first
         }
         return call("completeGraphCatalog", JSONObject()
+            .put("deletedGraphId", graphId)
             .put("baseUrl", result.getString("baseUrl")).put("token", result.getString("token"))
             .put("status", response.status ?: 0).put("body", response.body ?: "")
             .put("error", response.error ?: ""))

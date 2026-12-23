@@ -1273,7 +1273,9 @@ let graph_deletion_pending_ (current : Model.logseq_model) =
 
 let graph_deletion_message (current : Model.logseq_model) =
   match current.pending_graph_deletion with
-  | Some graph ->
+  | Some (Model.RemoteGraph graph) ->
+    tr_named current "Delete the remote graph \"{1}\"?" graph.name
+  | Some (Model.LocalCopy graph) ->
     tr_named current "Delete the local copy of \"{1}\" from this device?" graph.name
   | None -> ""
 

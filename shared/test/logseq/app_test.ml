@@ -1072,7 +1072,7 @@ let graph_effect_success_owns_selection_and_selected_deletion_cleanup () =
   check_eq ~msg:"deleting a local graph removes it from local storage state"
     deleted.local_graph_ids [ "other" ];
   check_eq ~msg:"completing a deletion preserves another graph's confirmation"
-    deleted.pending_graph_deletion (Some other);
+    deleted.pending_graph_deletion (Some (Model.LocalCopy other));
   let confirmed = Model.update deleted Model.ConfirmDeleteGraph in
   check_eq ~msg:"the retained confirmation deletes the second graph only"
     confirmed.pending_effects [ Model.DeleteLocalGraphEffect (3, "other") ]
@@ -4032,7 +4032,7 @@ let graph_catalog_and_lifecycle_state_are_owned_by_lg () =
     submitted.pending_effects
     [ Model.CreateGraphEffect (1, "New graph", false, "") ];
   check_eq ~msg:"deletion confirmation retains the selected graph"
-    delete_requested.pending_graph_deletion (Some local);
+    delete_requested.pending_graph_deletion (Some (Model.LocalCopy local));
   check_eq ~msg:"remote-only graphs cannot enter local deletion"
     remote_delete.pending_graph_deletion None;
   check_eq ~msg:"confirming deletion publishes a platform effect"
@@ -4546,6 +4546,45 @@ let empty_graph_picker_replaces_refresh_with_progress_while_loading () =
   check_eq ~msg:"the empty picker hides refresh while it is running"
     (child_with_identifier renderer picker "button.graphs.refresh")
     (-1)
+
+let remote_graph_deletion_requires_manager_confirmation () =
+  List.iter (fun backend ->
+    let app = App.create backend in
+    let owned = { (graph "owned" "Trip" false true) with role = Some "manager" } in
+    let shared = { owned with id = "shared"; role = Some "member" } in
+    start app;
+    send app (Model.ApplyAuthentication ("signedIn", None));
+    send app (Model.ApplyCoreSnapshot { (empty_core_projection ()) with graphs = [owned; shared] });
+    send app Model.ShowGraphs;
+    flush app;
+    let runtime = Lui_app.runtime app in
+    let find id = descendant_with_identifier runtime (Lui_app.root_node app) id in
+    let action id = descendant_with_node_kind runtime (find ("graph." ^ id)) Lui_protocol.MenuItem in
+    check_eq (action "shared") (-1);
+    let request () =
+      let item = action "owned" in
+      check ~msg:"manager can request deletion from the graph menu" (item <> -1);
+      dispatch app (Lui_protocol.Press item);
+      flush app;
+      let gate = find "graph-delete.presentation-gate" in
+      if gate <> -1 then (dispatch app (Lui_protocol.Appear gate); flush app);
+      check_eq (property_string runtime (find "text.graph-delete-warning") Lui_protocol.TextValue)
+        "Delete the remote graph \"Trip\"?"
+    in
+    request ();
+    dispatch app (Lui_protocol.Press (find "button.graph-delete.cancel"));
+    flush app;
+    check_eq (App.model app).pending_effects [];
+    request ();
+    dispatch app (Lui_protocol.Press (find "button.graph-delete.confirm"));
+    flush app;
+    match (App.model app).pending_effects with
+    | [eff] ->
+      let json = Yojson.Basic.from_string (Native_bridge.encode_effect eff) in
+      check_eq (Yojson.Basic.Util.member "kind" json) (`String "delete-remote-graph");
+      check_eq (Yojson.Basic.Util.member "text" json) (`String "owned")
+    | _ -> failwith "Expected only the confirmed remote deletion"
+  ) [ios_backend (); kotlin_backend ()]
 
 let graph_deletion_confirmation_names_the_local_graph () =
   let application = App.create (ios_backend ()) in
@@ -12049,6 +12088,7 @@ let cases =
     case "graph-lifecycle-operations-show-loading" graph_lifecycle_operations_show_loading;
     case "graph-lifecycle-effects-disable-duplicate-actions" graph_lifecycle_effects_disable_duplicate_actions;
     case "empty-graph-picker-replaces-refresh-with-progress-while-loading" empty_graph_picker_replaces_refresh_with_progress_while_loading;
+    case "remote graph deletion requires manager confirmation" remote_graph_deletion_requires_manager_confirmation;
     case "graph-deletion-confirmation-names-the-local-graph" graph_deletion_confirmation_names_the_local_graph;
     case "kotlin-language-keeps-sidebar-children-live" kotlin_language_changes_keep_the_sidebar_children_live;
     case "kotlin-graph-deletion-uses-a-material-destructive-dialog" kotlin_graph_deletion_uses_a_material_destructive_dialog;

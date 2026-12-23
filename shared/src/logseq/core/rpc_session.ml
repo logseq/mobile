@@ -2784,6 +2784,17 @@ let rec dispatch session action payload =
              "Unlock the encrypted graph first"
        else snapshot_visible session
      | None -> snapshot_visible session)
+  | "prepareGraphDeletion" -> object_action (fun _ fields ->
+    match s.config, Rpc.required_string fields "graphId" with
+    | Some config, Ok id
+      when not (String_kit.is_blank config.token) && id <> config.graph_id
+           && List.exists (fun (graph : Api.api_graph) ->
+                graph.id = id && graph.role = Some "manager") s.available_graphs ->
+      let request = Api.request config "DELETE" ("/graphs/" ^ Api.url_encode id) None in
+      success session (Rpc.json_object [
+        "baseUrl", `String config.base_url; "token", `String config.token;
+        "request", Rpc.request_json 0 request None "application/json" []])
+    | _ -> Rpc.failure "graph_deletion_unavailable" "Cannot delete this remote graph")
   | "prepareGraphCatalog" ->
     (match s.config with
      | None -> graph_catalog_snapshot session
@@ -2797,7 +2808,12 @@ let rec dispatch session action payload =
       let status = match List.assoc_opt "status" fields with Some (`Int value) -> value | _ -> 0 in
       if status < 200 || status >= 300 then Rpc.failure "graph_discovery_failed"
         (if string "error" <> "" then string "error" else "Logseq graphs API returned HTTP " ^ string_of_int status)
-      else (try
+      else if string "deletedGraphId" <> "" then begin
+        let id = string "deletedGraphId" in
+        let graphs = List.filter (fun (graph : Api.api_graph) -> graph.id <> id) s.available_graphs in
+        session.Types.state := { s with available_graphs = graphs };
+        graph_catalog_snapshot session
+      end else (try
         let body = string "body" in
         let graphs = Api.graphs_from_graphs_body body in
         let name = List.find_opt (fun (graph : Api.api_graph) -> graph.id = config.graph_id) graphs

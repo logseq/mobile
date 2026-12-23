@@ -91,6 +91,8 @@ type graph =
   ; role : string option
   }
 
+type graph_deletion = LocalCopy of graph | RemoteGraph of graph
+
 type task_status =
   { uuid : string
   ; ident : string option
@@ -401,6 +403,7 @@ type logseq_effect =
   | OpenGraphEffect of int * string
   | UnlockGraphEffect of int * string
   | CreateGraphEffect of int * string * bool * string
+  | DeleteRemoteGraphEffect of int * string
   | DeleteLocalGraphEffect of int * string
   | SaveSettingsEffect of int * settings_projection
   | ExportGraphDatabaseEffect of int
@@ -474,7 +477,7 @@ type logseq_model =
   ; new_graph_password_confirmation : string
   ; new_graph_password_required : bool
   ; new_graph_encrypted : bool
-  ; pending_graph_deletion : graph option
+  ; pending_graph_deletion : graph_deletion option
   ; pending_node_deletion : node_deletion option
   ; pending_sign_out : bool
   ; connection_menu_open : bool
@@ -713,6 +716,7 @@ type logseq_action =
   | ChangeNewGraphPassword of string
   | ChangeNewGraphPasswordConfirmation of string
   | SubmitCreateGraph
+  | RequestDeleteRemoteGraph of string
   | RequestDeleteGraph of string
   | CancelDeleteGraph
   | ConfirmDeleteGraph
@@ -843,6 +847,7 @@ val graph_by_id : graph list -> string -> graph option
 val task_status_by_id : task_status list -> string -> task_status option
 val available_task_statuses : task_status list -> task_status list
 val string_vector_contains_ : string list -> string -> bool
+val can_delete_remote_graph : logseq_model -> graph -> bool
 val graph_local_ : logseq_model -> string -> bool
 val remove_string : string list -> string -> string list
 val journal_task_disclosed_groups : logseq_model -> string list

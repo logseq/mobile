@@ -1351,6 +1351,9 @@ let dictionaries = [
     ("Date picker", "Date picker");
     ("Deadline", "Deadline");
     ("Delete", "Delete");
+    ("Delete remote graph", "Delete remote graph");
+    ("Delete the remote graph \"{1}\"?", "Delete the remote graph \"{1}\"?");
+    ("This permanently deletes the graph from the server for everyone. Local copies are not deleted.", "This permanently deletes the graph from the server for everyone. Local copies are not deleted.");
     ("Delete local graph", "Delete local graph");
     ("Delete local copy", "Delete local copy");
     ("Delete the local copy of \"{1}\" from this device?", "Delete the local copy of \"{1}\" from this device?");
@@ -5619,6 +5622,9 @@ let dictionaries = [
     ("Date picker", "日期选择器");
     ("Deadline", "截止日期");
     ("Delete", "删除");
+    ("Delete remote graph", "删除远端图谱");
+    ("Delete the remote graph \"{1}\"?", "删除远端图谱“{1}”？");
+    ("This permanently deletes the graph from the server for everyone. Local copies are not deleted.", "此操作将永久删除服务器上的图谱，所有人都将失去访问权限。不会删除本地副本。");
     ("Delete local graph", "删除本地图谱");
     ("Delete local copy", "删除本地副本");
     ("Delete the local copy of \"{1}\" from this device?", "要从此设备删除“{1}”的本地副本吗？");
@@ -6055,6 +6061,9 @@ let dictionaries = [
     ("Date picker", "日期選擇器");
     ("Deadline", "截止日期");
     ("Delete", "刪除");
+    ("Delete remote graph", "刪除遠端圖譜");
+    ("Delete the remote graph \"{1}\"?", "刪除遠端圖譜「{1}」？");
+    ("This permanently deletes the graph from the server for everyone. Local copies are not deleted.", "此操作將永久刪除伺服器上的圖譜，所有人都將失去存取權限。不會刪除本機副本。");
     ("Delete local graph", "刪除本機圖譜");
     ("Descending", "降序");
     ("Done", "已完成");

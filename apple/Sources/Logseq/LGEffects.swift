@@ -477,8 +477,9 @@ public final class LGCoreEffectExecutor: LGEffectExecuting {
             break
         }
         do {
-            if effect.kind == "refresh-graphs" {
-                return await Self.resolution(from: try await refreshGraphCatalog())
+            if effect.kind == "refresh-graphs" || effect.kind == "delete-remote-graph" {
+                let target = effect.kind == "delete-remote-graph" ? effect.text : nil
+                return await Self.resolution(from: try await updateGraphCatalog(deleting: target))
             }
             let reminder: ReminderChange? = if effect.kind == "node-property",
                let change = try? JSONDecoder().decode(ReminderChange.self, from: Data(effect.text.utf8)),
@@ -516,12 +517,15 @@ public final class LGCoreEffectExecutor: LGEffectExecuting {
         }
     }
 
-    private func refreshGraphCatalog() async throws -> String {
+    private func updateGraphCatalog(deleting graphID: String?) async throws -> String {
         func call(_ action: String, _ payload: [String: Any]) async throws -> String {
             let encoded = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
             return await callCore(LogseqRPCRequest(method: "dispatch", params: LogseqRPCParams(action: action, payload: encoded)))
         }
-        let prepared = try await call("prepareGraphCatalog", [:])
+        let prepared = try await call(
+            graphID == nil ? "prepareGraphCatalog" : "prepareGraphDeletion",
+            graphID.map { ["graphId": $0] } ?? [:]
+        )
         guard let envelope = try JSONSerialization.jsonObject(with: Data(prepared.utf8)) as? [String: Any],
               envelope["ok"] as? Bool == true,
               let result = envelope["result"] as? [String: Any],
@@ -530,7 +534,7 @@ public final class LGCoreEffectExecutor: LGEffectExecuting {
         var completion: [String: Any] = ["baseUrl": result["baseUrl"] ?? "", "token": result["token"] ?? ""]
         do {
             var pending = URLRequest(url: url)
-            pending.httpMethod = "GET"
+            pending.httpMethod = request["method"] as? String
             pending.timeoutInterval = 30
             pending.setValue("Bearer " + (request["token"] as? String ?? ""), forHTTPHeaderField: "Authorization")
             let (body, response) = try await URLSession.shared.data(for: pending)
@@ -538,6 +542,7 @@ public final class LGCoreEffectExecutor: LGEffectExecuting {
             completion["body"] = String(decoding: body, as: UTF8.self)
         } catch is CancellationError { throw CancellationError() }
         catch { completion["error"] = error.localizedDescription }
+        completion["deletedGraphId"] = graphID
         return try await call("completeGraphCatalog", completion)
     }
 
