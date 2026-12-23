@@ -815,11 +815,69 @@ let store_catalog session graphs =
   session.Types.state := { (state session) with available_graphs = graphs };
   Option.iter (fun save -> save (Api.graph_catalog_body graphs)) (host session).save_graph_catalog
 
+let invalidate_local_only_transition session graph_id =
+  let current = state session in
+  let selected =
+    match current.config with
+    | Some (config : Api.api_config) -> config.graph_id = graph_id
+    | None -> false in
+  let active = current.active_graph_id = Some graph_id in
+  if selected then begin
+    cancel_pending_sync session;
+    session.state :=
+      { (state session) with
+        sync_connected = false;
+        sync_transport = Sync_driver.invalidate (state session).sync_transport }
+  end;
+  if selected || active then
+    session.state :=
+      { (state session) with
+        bootstrap_generation = (state session).bootstrap_generation + 1 }
+
+let parse_graph_response body =
+  match Json.from_string body with
+  | `Assoc _ as input ->
+    (match Api.member "graphs" input with
+     | `List entries ->
+       let ids = Hashtbl.create (List.length entries) in
+       let graphs =
+         List.map
+           (fun entry ->
+             match Api.graph_of_json entry with
+             | Some graph when not (String_kit.is_blank graph.id) ->
+               if Hashtbl.mem ids graph.id then
+                 failwith "graph catalog contains duplicate graph ids";
+               Hashtbl.replace ids graph.id ();
+               graph
+             | _ -> failwith "graph catalog entry requires a graph-id")
+           entries in
+       (graphs, ids)
+     | _ -> failwith "graph catalog is missing a graphs list")
+  | _ -> failwith "graph catalog must be an object"
+
 let refresh_catalog session body =
-  let remote = Api.graphs_from_graphs_body body in
-  let local = List.filter (fun (graph : Api.api_graph) -> graph.local_only
-    && not (List.exists (fun (other : Api.api_graph) -> other.id = graph.id) remote))
-    (state session).available_graphs in
+  let remote, remote_ids = parse_graph_response body in
+  let previous = (state session).available_graphs in
+  let downloaded_ids = lazy
+    (let ids = Hashtbl.create 16 in
+     (match (host session).downloaded_graph_ids with
+      | Some read -> List.iter (fun id -> Hashtbl.replace ids id ()) (read ())
+      | None -> ());
+     ids) in
+  let retained = ref [] in
+  let local =
+    List.filter_map
+      (fun (graph : Api.api_graph) ->
+        if Hashtbl.mem remote_ids graph.id then None
+        else if graph.local_only then Some graph
+        else if Hashtbl.mem (Lazy.force downloaded_ids) graph.id then begin
+          retained := graph.id :: !retained;
+          Some { graph with role = None; local_only = true }
+        end else None)
+      previous in
+  List.iter
+    (fun graph_id -> invalidate_local_only_transition session graph_id)
+    (List.rev !retained);
   store_catalog session (remote @ local)
 
 let discover_graphs_with_retry ?(retry_transient = false) session
@@ -2824,11 +2882,7 @@ let rec dispatch session action payload =
           if graph.id <> id then Some graph
           else if keep then Some { graph with role = None; local_only = true }
           else None) s.available_graphs in
-        if config.graph_id = id then begin
-          cancel_pending_sync session;
-          session.state := { (state session) with sync_connected = false;
-            sync_transport = Sync_driver.invalidate s.sync_transport }
-        end;
+        invalidate_local_only_transition session id;
         store_catalog session graphs;
         graph_catalog_snapshot session
       end else (try
@@ -3270,6 +3324,9 @@ let rec dispatch session action payload =
     let stale_generation = match generation with `Int value -> value <> s.bootstrap_generation | _ -> false in
     if graph_changed || stale_generation then
       Rpc.failure "graph_changed" "The graph operation changed during snapshot download"
+    else if selected_graph_local_only session then
+      Rpc.failure "snapshot_unavailable"
+        "The graph is stored locally and cannot import a remote snapshot"
     else if forced && sync_transport_editing session then
       Rpc.failure "snapshot_deferred" "Snapshot import waits for editing to finish"
     else
@@ -3314,9 +3371,17 @@ let rec dispatch session action payload =
     session.Types.state := { !(session.state) with sync_connected = true };
     snapshot_visible session
   | "applySyncEvent" ->
-    Rpc.apply_sync_event payload h.Types.apply_sync_event (fun () ->
-        reconcile_authoritative_blocks session;
-        snapshot_visible session)
+    let local_only =
+      selected_graph_local_only session
+      || Option.exists
+           (fun graph_id -> Types.graph_local_only session graph_id)
+           (state session).active_graph_id in
+    if local_only then
+      Rpc.failure "graph_local_only" "Sync is unavailable for a local-only graph"
+    else
+      Rpc.apply_sync_event payload h.Types.apply_sync_event (fun () ->
+          reconcile_authoritative_blocks session;
+          snapshot_visible session)
   | "stopWebSocket" ->
     session.Types.state := { !(session.state) with sync_connected = false };
     snapshot_visible session

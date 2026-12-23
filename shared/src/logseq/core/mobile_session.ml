@@ -38,6 +38,48 @@ let save_page_uuids prefix catalog graph_id uuids =
   Sqlite.store_string catalog (prefix ^ graph_id)
     (Yojson.Basic.to_string (`List (List.map (fun uuid -> `String uuid) uuids)))
 
+let lstat_kind path =
+  try Some (Unix.lstat path).Unix.st_kind
+  with
+  | Unix.Unix_error (Unix.ENOENT, _, _) | Unix.Unix_error (Unix.ENOTDIR, _, _) -> None
+  | Unix.Unix_error (error, _, _) ->
+    failwith ("Could not inspect local graph storage: " ^ Unix.error_message error)
+
+let downloaded_graph_ids_from_catalog catalog_path =
+  let graphs_root = Filename.concat (Filename.dirname catalog_path) "graphs" in
+  if lstat_kind graphs_root <> Some Unix.S_DIR then []
+  else
+    let entries =
+      try Sys.readdir graphs_root
+      with Sys_error message ->
+        failwith ("Could not read local graph storage: " ^ message) in
+    let seen = Hashtbl.create 8 in
+    let ids = ref [] in
+    Array.iter
+      (fun name ->
+        if name <> "." && name <> ".." then begin
+          let directory = Filename.concat graphs_root name in
+          if lstat_kind directory = Some Unix.S_DIR then begin
+            let active = Filename.concat directory "graph.sqlite" in
+            let checkpoint = Filename.concat directory "sync.checkpoint" in
+            if lstat_kind active = Some Unix.S_REG
+               && lstat_kind checkpoint = Some Unix.S_REG then
+              match Sync_checkpoint.load_checkpoint checkpoint with
+              | Ok (Some saved)
+                when not (String_kit.is_blank saved.Sync_checkpoint.graph_id) ->
+                if not (Hashtbl.mem seen saved.graph_id) then begin
+                  Hashtbl.replace seen saved.graph_id ();
+                  ids := saved.graph_id :: !ids
+                end
+              | Error message
+                when String_kit.starts_with ~prefix:"read checkpoint " message ->
+                failwith ("Could not read local graph checkpoint: " ^ message)
+              | _ -> ()
+          end
+        end)
+      entries;
+    List.rev !ids
+
 let host_options ?journal_tasks ?show_journal_tasks (database : Database.mobile_database) ring catalog =
   let graph = database.graph in
   let visible_agenda () =
@@ -53,6 +95,10 @@ let host_options ?journal_tasks ?show_journal_tasks (database : Database.mobile_
          Some
            (fun () -> Sqlite.restore_string catalog graph_catalog_address)
        | None -> None);
+    Types.downloaded_graph_ids =
+      (match catalog, !(database.catalog_path) with
+       | Some _, Some path -> Some (fun () -> downloaded_graph_ids_from_catalog path)
+       | _ -> None);
     load_collapsed_nodes = Option.map (load_page_uuids "logseq/collapsed-nodes/v1/") catalog;
     save_collapsed_nodes = Option.map (save_page_uuids "logseq/collapsed-nodes/v1/") catalog;
     load_recent_pages = Option.map (load_page_uuids "logseq/recent-pages/v1/") catalog;

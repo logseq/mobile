@@ -158,6 +158,7 @@ type host_options =
   ; load_sync_error : (unit -> string option) option
   ; record_sync_failure : (semantic:bool -> string -> string option -> unit) option
   ; load_graph_catalog : (unit -> string option) option
+  ; downloaded_graph_ids : (unit -> string list) option
   ; load_collapsed_nodes : (string -> string list) option
   ; save_collapsed_nodes : (string -> string list -> unit) option
   ; load_recent_pages : (string -> string list) option
@@ -281,6 +282,7 @@ let default_options =
     load_sync_error = None;
     record_sync_failure = None;
     load_graph_catalog = None;
+    downloaded_graph_ids = None;
     save_graph_catalog = None;
     load_collapsed_nodes = None;
     save_collapsed_nodes = None;

@@ -5,11 +5,12 @@ module Model = Cache_model
 type mobile_database =
   { graph : Graph.mobile_graph
   ; catalog : Sqlite.session option ref
+  ; catalog_path : string option ref
   ; projection : Sqlite.session option ref
   }
 
 let create (graph : Graph.mobile_graph) =
-  { graph; catalog = ref None; projection = ref None }
+  { graph; catalog = ref None; catalog_path = ref None; projection = ref None }
 
 let close_projection database =
   (match !(database.projection) with
@@ -30,6 +31,7 @@ let close database =
    | Some catalog -> Sqlite.close catalog
    | None -> ());
   database.catalog := None;
+  database.catalog_path := None;
   close_projection database;
   database.graph.current := None
 
@@ -37,6 +39,7 @@ let open_catalog database path =
   close database;
   let catalog = Sqlite.open_session path in
   database.catalog := Some catalog;
+  database.catalog_path := Some path;
   catalog
 
 let model_for_graph database graph_id =
