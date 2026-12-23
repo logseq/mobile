@@ -16,7 +16,7 @@ let graph_delete_menu ?icon model_source graph_source send =
 
 let remote_deletion_error model_source (graph : Model.graph) =
   if_ ~test:(Signal.map (fun (current : Model.logseq_model) ->
-    current.effect_error = Some ("remote_graph_deletion_failed:" ^ graph.id)) model_source)
+    current.failed_remote_deletion = Some graph.id) model_source)
     (text ~style_class:"caption" ~foreground:"error-foreground"
        ~accessibility_identifier:"error.graph-delete"
        ~value:(View_base.tr (Signal.sample model_source) "Could not delete the remote graph. Please try again.") [])
