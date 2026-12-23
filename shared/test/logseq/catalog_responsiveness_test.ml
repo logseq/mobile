@@ -59,8 +59,22 @@ let initial_catalog_refresh_retries_once_only_for_transient_failures () =
   check_eq !unauthorized_attempts 1;
   check_eq (member "ok" unauthorized) (`Bool false)
 
+let remote_deletion_only_targets_a_managed_graph () =
+  let session = Rpc_session.create_session { Rpc_session.default_options with
+    load_graph_catalog = Some (fun () -> Some
+      {|{"graphs":[{"graph-id":"owned","role":"manager"},{"graph-id":"shared","role":"member"}]}|}) } in
+  ignore (result (Rpc_test.dispatch_json session "configure"
+    {|{"baseUrl":"https://example.com/api","token":"test-token","graphId":""}|}));
+  let prepare id = Rpc_test.dispatch_json session "prepareGraphDeletion"
+    (J.to_string (`Assoc ["graphId", `String id])) in
+  check_eq (member "ok" (prepare "shared")) (`Bool false);
+  let request = member "request" (result (prepare "owned")) in
+  check_eq (member "method" request) (`String "DELETE");
+  check_eq (member "url" request) (`String "https://example.com/graphs/owned")
+
 let cases =
   [
+    case "remote deletion only targets a managed graph" remote_deletion_only_targets_a_managed_graph;
     case "catalog responsiveness" graph_catalog_network_is_prepared_without_sending;
     case "initial catalog refresh retries once only for transient failures"
       initial_catalog_refresh_retries_once_only_for_transient_failures;

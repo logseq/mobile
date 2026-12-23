@@ -1,10 +1,22 @@
 open Lui_protocol
 open Lui_elements
 
+let graph_delete_menu ?icon model_source graph_source send =
+  let graph = (Signal.sample graph_source : Model.graph) in
+  let item visible label action =
+    if_context_menu_item ~test:(Signal.map2 visible model_source graph_source)
+      (context_menu_item ~variant:`destructive ?icon
+         ~disabled_signal:(Signal.map2 View_base.graph_delete_active_ model_source graph_source)
+         ~text:(View_base.tr (Signal.sample model_source) label)
+         ~on_press:(fun _ -> ignore (send (action graph.id))) ())
+  in
+  context_menu ~accessibility_identifier:(View_base.graph_delete_identifier graph)
+    [ item View_base.graph_row_local_ "Delete local graph" (fun id -> Model.RequestDeleteGraph id);
+      item Model.can_delete_remote_graph "Delete remote graph" (fun id -> Model.RequestDeleteRemoteGraph id) ]
+
 let graph_row (_context : Lui_ui.ui_context) model_source graph_source
     _local send : t =
   let graph = (Signal.sample graph_source : Model.graph) in
-  let graph_id = graph.id in
   list_item
     ~accessibility_identifier:(View_base.graph_identifier graph)
     ~padding_horizontal:12 ~padding_vertical:10 ~min_height:44
@@ -34,28 +46,12 @@ let graph_row (_context : Lui_ui.ui_context) model_source graph_source
                  (View_base.graph_status_identifier graph)
                []);
         ];
-      context_menu
-        ~accessibility_identifier:(View_base.graph_delete_identifier graph)
-        [
-          if_context_menu_item
-            ~test:
-              (Signal.map2 View_base.graph_row_local_ model_source
-                 graph_source)
-            (context_menu_item ~variant:`destructive ~icon:(`app "trash")
-               ~disabled_signal:
-                 (Signal.map2 View_base.graph_delete_active_ model_source
-                    graph_source)
-               ~text:(View_base.tr (Signal.sample model_source) "Delete local graph")
-               ~on_press:(fun _ ->
-                 ignore (send (Model.RequestDeleteGraph graph_id)))
-               ());
-        ];
+      graph_delete_menu ~icon:(`app "trash") model_source graph_source send;
     ]
 
 let graph_list_row (context : Lui_ui.ui_context) model_source graph_source
     local send : t =
   let graph = (Signal.sample graph_source : Model.graph) in
-  let graph_id = graph.id in
   View_base.with_string_prop_signal InlineIconName
     (Signal.map
        (fun (current_graph : Model.graph) ->
@@ -110,23 +106,7 @@ let graph_list_row (context : Lui_ui.ui_context) model_source graph_source
                (text ~style_class:"caption"
                   ~foreground:"muted-foreground" ~value:(View_base.tr (Signal.sample model_source) "Encrypted") []);
            ];
-         context_menu
-           ~accessibility_identifier:
-             (View_base.graph_delete_identifier graph)
-           [
-             if_context_menu_item
-               ~test:
-                 (Signal.map2 View_base.graph_row_local_ model_source
-                    graph_source)
-               (context_menu_item ~variant:`destructive
-                  ~disabled_signal:
-                    (Signal.map2 View_base.graph_delete_active_
-                       model_source graph_source)
-                  ~text:(View_base.tr (Signal.sample model_source) "Delete local graph")
-                  ~on_press:(fun _ ->
-                    ignore (send (Model.RequestDeleteGraph graph_id)))
-                  ());
-           ];
+         graph_delete_menu model_source graph_source send;
        ])
 
 let graph_encryption_setup_fields model_source send =
@@ -292,16 +272,21 @@ let graph_create_sheet (context : Lui_ui.ui_context) model_source send : t =
           ];
       ]
 
-let graph_delete_dialog (context : Lui_ui.ui_context) model_source send : t =
+let graph_delete_confirmation (context : Lui_ui.ui_context) model_source send : t =
   let model = Signal.sample model_source in
-  let title = View_base.tr model "Delete local graph" in
+  let remote = match model.Model.pending_graph_deletion with
+    | Some (Model.RemoteGraph _) -> true
+    | _ -> false in
+  let title = View_base.tr model (if remote then "Delete remote graph" else "Delete local graph") in
+  let confirm = if remote then title else View_base.tr model "Delete local copy" in
   let message =
     text ~value:(reactive (Signal.map View_base.graph_deletion_message model_source))
       ~accessibility_identifier:"text.graph-delete-warning" [] in
   let detail ?foreground () =
     text ?foreground
       ~value:(View_base.tr model
-        "Cloud copies are not deleted. Unsynced changes on this device will be lost.") [] in
+        (if remote then "This permanently deletes the graph from the server for everyone. Local copies are not deleted."
+         else "Cloud copies are not deleted. Unsynced changes on this device will be lost.")) [] in
   if Lui_ui.platform context = IOS && Lui_ui.host context = SwiftUIHost then
     let confirmation = View_base.sheet ~model_source ~title ~detents:"medium,large"
       ~style_class:"navigation-content navigation-inline-title"
@@ -317,7 +302,7 @@ let graph_delete_dialog (context : Lui_ui.ui_context) model_source send : t =
             toolbar_button ~variant:`destructive ~style_class:"confirmation-action"
               ~foreground:"destructive" ~accessibility_identifier:"button.graph-delete.confirm"
               ~on_press:(press send Model.ConfirmDeleteGraph)
-              ~text:(View_base.tr model "Delete local copy") [] ] ] in
+              ~text:confirm [] ] ] in
     custom (fun context parent ->
       let ready = Signal.state context.Lui_ui.ui_scheduler false in
       let present () =
@@ -358,8 +343,12 @@ let graph_delete_dialog (context : Lui_ui.ui_context) model_source send : t =
         button ~variant:`destructive
           ~accessibility_identifier:"button.graph-delete.confirm"
           ~on_press:(press send Model.ConfirmDeleteGraph)
-          ~text:(View_base.tr (Signal.sample model_source) "Delete local copy") [];
+          ~text:confirm [];
       ])
+
+let graph_delete_dialog context model_source send : t =
+  custom (fun ctx parent ->
+    mount ctx ?parent (graph_delete_confirmation context model_source send))
 
 let graph_picker_overflow_menu model_source send : t =
  custom (fun context parent ->

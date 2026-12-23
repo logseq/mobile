@@ -24,6 +24,7 @@ internal class CoreEffectExecutor(
         }
         return try {
             if (effect.kind == "refresh-graphs") return resolution(GraphCatalogClient(callCore).refresh())
+            if (effect.kind == "delete-remote-graph") return resolution(GraphCatalogClient(callCore).delete(effect.text))
             val request = request(effect)
             val response = callCore(request.toString())
             val resolved = resolution(response)

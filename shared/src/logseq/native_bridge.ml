@@ -561,6 +561,10 @@ let encode_effect ?(model : Model.logseq_model option) (eff : Model.logseq_effec
     ^ Lui_wire.quoted name ^ ",\"value\":"
     ^ (if is_encrypted then "1" else "0")
     ^ ",\"metadata\":" ^ Lui_wire.quoted password ^ "}"
+  | DeleteRemoteGraphEffect (id, graph_id) ->
+    "{\"id\":" ^ string_of_int id
+    ^ ",\"kind\":\"delete-remote-graph\",\"text\":"
+    ^ Lui_wire.quoted graph_id ^ "}"
   | DeleteLocalGraphEffect (id, graph_id) ->
     "{\"id\":" ^ string_of_int id
     ^ ",\"kind\":\"delete-local-graph\",\"text\":"

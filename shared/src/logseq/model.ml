@@ -106,6 +106,8 @@ type graph =
   ; role : string option
   }
 
+type graph_deletion = LocalCopy of graph | RemoteGraph of graph
+
 type task_status =
   { uuid : string
   ; ident : string option
@@ -416,6 +418,7 @@ type logseq_effect =
   | OpenGraphEffect of int * string
   | UnlockGraphEffect of int * string
   | CreateGraphEffect of int * string * bool * string
+  | DeleteRemoteGraphEffect of int * string
   | DeleteLocalGraphEffect of int * string
   | SaveSettingsEffect of int * settings_projection
   | ExportGraphDatabaseEffect of int
@@ -489,7 +492,7 @@ type logseq_model =
   ; new_graph_password_confirmation : string
   ; new_graph_password_required : bool
   ; new_graph_encrypted : bool
-  ; pending_graph_deletion : graph option
+  ; pending_graph_deletion : graph_deletion option
   ; pending_node_deletion : node_deletion option
   ; pending_sign_out : bool
   ; connection_menu_open : bool
@@ -728,6 +731,7 @@ type logseq_action =
   | ChangeNewGraphPassword of string
   | ChangeNewGraphPasswordConfirmation of string
   | SubmitCreateGraph
+  | RequestDeleteRemoteGraph of string
   | RequestDeleteGraph of string
   | CancelDeleteGraph
   | ConfirmDeleteGraph
@@ -1120,7 +1124,7 @@ let effect_id eff =
   | OpenGraphEffect (id, _) -> id
   | UnlockGraphEffect (id, _) -> id
   | CreateGraphEffect (id, _, _, _) -> id
-  | DeleteLocalGraphEffect (id, _) -> id
+  | DeleteRemoteGraphEffect (id, _) | DeleteLocalGraphEffect (id, _) -> id
   | SaveSettingsEffect (id, _) -> id
   | ExportGraphDatabaseEffect id -> id
   | OpenExternalURLEffect (id, _) -> id
@@ -1177,6 +1181,7 @@ let graph_effect_key eff =
   | RefreshGraphsEffect _ -> "refresh"
   | CreateGraphEffect _ -> "create"
   | UnlockGraphEffect _ -> "unlock"
+  | DeleteRemoteGraphEffect (_, graph_id)
   | DeleteLocalGraphEffect (_, graph_id) -> "delete:" ^ graph_id
   | _ -> ""
 
@@ -1575,6 +1580,10 @@ let string_vector_contains_ values target = List.mem target values
 
 let graph_local_ (current : logseq_model) graph_id =
   string_vector_contains_ current.local_graph_ids graph_id
+
+let can_delete_remote_graph current (graph : graph) =
+  current.authentication_state = "signedIn" && graph.role = Some "manager"
+  && not (graph_local_ current graph.id) && current.selected_graph_id <> Some graph.id
 
 let remove_string values target =
   List.filter (fun value -> value <> target) values
@@ -2040,6 +2049,8 @@ let resolve_successful_effect (current : logseq_model) eff message =
       new_graph_password_confirmation = "";
       new_graph_password_required = false;
     }
+  | DeleteRemoteGraphEffect _ ->
+    enqueue_effect current (RefreshGraphsEffect current.next_effect_id)
   | DeleteLocalGraphEffect (_, graph_id) ->
     let deleting_selected =
       match current.selected_graph_id with
@@ -3573,6 +3584,7 @@ let rec update (current : logseq_model) action =
       let id = current.next_effect_id in
       enqueue_effect current (RefreshGraphsEffect id)
     end
+  | RequestOpenGraph graph_id when graph_delete_active_ current graph_id -> current
   | RequestOpenGraph graph_id ->
     (match graph_by_id current.graphs graph_id with
      | Some graph ->
@@ -3634,6 +3646,12 @@ let rec update (current : logseq_model) action =
         (CreateGraphEffect (id, name, current.new_graph_encrypted,
           if current.new_graph_encrypted then current.new_graph_password else ""))
     end
+  | RequestDeleteRemoteGraph graph_id ->
+    (match graph_by_id current.graphs graph_id with
+     | Some graph when can_delete_remote_graph current graph
+                       && not (graph_delete_active_ current graph_id) ->
+       { current with pending_graph_deletion = Some (RemoteGraph graph) }
+     | _ -> current)
   | RequestDeleteGraph graph_id ->
     if
       graph_local_ current graph_id
@@ -3641,17 +3659,23 @@ let rec update (current : logseq_model) action =
     then
       {
         current with
-        pending_graph_deletion = graph_by_id current.graphs graph_id;
+        pending_graph_deletion = Option.map (fun graph -> LocalCopy graph)
+          (graph_by_id current.graphs graph_id);
       }
     else current
   | CancelDeleteGraph -> { current with pending_graph_deletion = None }
   | ConfirmDeleteGraph ->
+    let updated = { current with pending_graph_deletion = None } in
+    let id = updated.next_effect_id in
     (match current.pending_graph_deletion with
-     | Some graph ->
-       let updated = { current with pending_graph_deletion = None } in
-       let id = updated.next_effect_id in
+     | Some (RemoteGraph graph)
+       when can_delete_remote_graph current graph && not current.graph_loading
+            && graph_by_id current.graphs graph.id = Some graph
+            && not (graph_delete_active_ current graph.id) ->
+       enqueue_effect updated (DeleteRemoteGraphEffect (id, graph.id))
+     | Some (LocalCopy graph) when graph_local_ current graph.id ->
        enqueue_effect updated (DeleteLocalGraphEffect (id, graph.id))
-     | None -> current)
+     | _ -> updated)
   | ApplyAuthentication (state, error) ->
     if valid_authentication_state_ state then
       if state = "signedOut" && sign_in_active_ current then current
