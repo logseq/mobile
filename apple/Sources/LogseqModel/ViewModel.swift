@@ -576,6 +576,10 @@ private struct CreateSyncGraphPayload: Encodable {
         )
     }
 
+    public func forgetLocalGraph(_ graphID: String) async {
+        await dispatchEncodedAndWait("forgetLocalGraph", ["graphId": graphID])
+    }
+
     public func resetToCatalog(applyResponse: Bool = true) async {
         guard let openedDatabasePath else {
             lastError = LogseqCoreError(

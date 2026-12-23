@@ -364,7 +364,8 @@ let access_paused session =
   Option.exists (fun until -> Types.now_ms () < until) (Types.state session).pending_denied_until
 
 let begin_pending_sync (session : Types.session) (config : Api.api_config) =
-  if not (String_kit.is_blank config.token) && not (access_paused session) then begin
+  if not (String_kit.is_blank config.token) && not (access_paused session)
+     && not (Types.graph_local_only session config.graph_id) then begin
     session.state := { !(session.state) with pending_denied_until = None };
     restore_semantic_queue session;
     let pending = Model.pending_blocks (Types.state session).model in

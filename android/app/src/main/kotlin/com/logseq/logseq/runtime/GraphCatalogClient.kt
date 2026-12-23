@@ -17,9 +17,11 @@ internal class GraphCatalogClient(
 ) {
     suspend fun refresh(retryTransient: Boolean = false) = update(null, retryTransient)
 
-    suspend fun delete(graphId: String) = update(graphId, retryTransient = false)
+    suspend fun delete(graphId: String, keepLocal: Boolean) = update(graphId, retryTransient = false, keepLocal = keepLocal)
 
-    private suspend fun update(graphId: String?, retryTransient: Boolean): String {
+    suspend fun forgetLocal(graphId: String) = call("forgetLocalGraph", JSONObject().put("graphId", graphId))
+
+    private suspend fun update(graphId: String?, retryTransient: Boolean, keepLocal: Boolean = false): String {
         val action = if (graphId == null) "prepareGraphCatalog" else "prepareGraphDeletion"
         val prepared = JSONObject(call(action, JSONObject().put("graphId", graphId)))
         if (!prepared.optBoolean("ok")) return prepared.toString()
@@ -32,6 +34,7 @@ internal class GraphCatalogClient(
         }
         return call("completeGraphCatalog", JSONObject()
             .put("deletedGraphId", graphId)
+            .put("keepLocal", keepLocal)
             .put("baseUrl", result.getString("baseUrl")).put("token", result.getString("token"))
             .put("status", response.status ?: 0).put("body", response.body ?: "")
             .put("error", response.error ?: ""))

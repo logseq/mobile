@@ -72,8 +72,31 @@ let remote_deletion_only_targets_a_managed_graph () =
   check_eq (member "method" request) (`String "DELETE");
   check_eq (member "url" request) (`String "https://example.com/graphs/owned")
 
+let deleting_selected_remote_preserves_download () =
+  let saved = ref {|{"graphs":[{"graph-id":"owned","graph-name":"Trip","graph-ready-for-use?":true,"graph-e2ee?":false,"role":"manager"}]}|} in
+  let restore () =
+    let session = Rpc_session.create_session { Rpc_session.default_options with
+      load_graph_catalog = Some (fun () -> Some !saved);
+      save_graph_catalog = Some (fun body -> saved := body) } in
+    let call = Rpc_test.dispatch_json session in
+    let snapshot = result (call "configure"
+      {|{"baseUrl":"https://example.com","token":"test","graphId":"owned"}|}) in
+    call, snapshot in
+  let call, _ = restore () in
+  let prepare = {|{"graphId":"owned"}|} in
+  ignore (result (call "prepareGraphDeletion" prepare));
+  ignore (result (call "completeGraphCatalog"
+    {|{"baseUrl":"https://example.com","token":"test","deletedGraphId":"owned","keepLocal":true,"status":204}|}));
+  ignore (result (call "completeGraphCatalog"
+    {|{"baseUrl":"https://example.com","token":"test","status":200,"body":"{\"graphs\":[]}"}|}));
+  let call, snapshot = restore () in
+  check_eq (List.map (member "name") (Q.items "graphs" snapshot)) [`String "Trip"];
+  check_eq (member "ok" (call "prepareGraphDeletion" prepare)) (`Bool false);
+  check_eq (member "ok" (call "beginSyncTransport" "{}")) (`Bool false)
+
 let cases =
   [
+    case "remote deletion keeps the selected local graph offline" deleting_selected_remote_preserves_download;
     case "remote deletion only targets a managed graph" remote_deletion_only_targets_a_managed_graph;
     case "catalog responsiveness" graph_catalog_network_is_prepared_without_sending;
     case "initial catalog refresh retries once only for transient failures"

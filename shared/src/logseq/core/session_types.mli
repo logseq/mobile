@@ -214,6 +214,7 @@ type session =
 
 val default_options : host_options
 val state : session -> session_state
+val graph_local_only : session -> string -> bool
 val host : session -> host_options
 val now_ms : unit -> int
 val debug : string -> unit

@@ -32,6 +32,7 @@ type api_graph =
   ; name : string
   ; schema_version : string option
   ; role : string option
+  ; local_only : bool
   ; e2ee : bool
   ; ready : bool
   }
@@ -381,12 +382,28 @@ let graph_of_json input =
            | None -> id);
         schema_version = nonempty_string_member "schema-version" input;
         role = nonempty_string_member "role" input;
+        local_only = false;
         e2ee = bool_member true "graph-e2ee?" input;
         ready = bool_member false "graph-ready-for-use?" input;
       }
 
 let graphs_from_graphs_body body =
   List.filter_map graph_of_json (list_member "graphs" (Json.from_string body))
+
+let cached_graphs body =
+  list_member "graphs" (Json.from_string body) |> List.filter_map (fun input ->
+    Option.map (fun graph ->
+      if bool_member false "local-only?" input then { graph with role = None; local_only = true }
+      else graph) (graph_of_json input))
+
+let graph_catalog_body graphs =
+  let encode (graph : api_graph) =
+    let optional = function Some value -> `String value | None -> `Null in
+    `Assoc ["graph-id", `String graph.id; "graph-name", `String graph.name;
+      "graph-e2ee?", `Bool graph.e2ee; "graph-ready-for-use?", `Bool graph.ready;
+      "schema-version", optional graph.schema_version; "role", optional graph.role;
+      "local-only?", `Bool graph.local_only] in
+  Json.to_string (`Assoc ["graphs", `List (List.map encode graphs)])
 
 let graph_from_graphs_body body =
   match graphs_from_graphs_body body with

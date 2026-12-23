@@ -418,7 +418,7 @@ type logseq_effect =
   | OpenGraphEffect of int * string
   | UnlockGraphEffect of int * string
   | CreateGraphEffect of int * string * bool * string
-  | DeleteRemoteGraphEffect of int * string
+  | DeleteRemoteGraphEffect of int * string * bool
   | DeleteLocalGraphEffect of int * string
   | SaveSettingsEffect of int * settings_projection
   | ExportGraphDatabaseEffect of int
@@ -1126,7 +1126,7 @@ let effect_id eff =
   | OpenGraphEffect (id, _) -> id
   | UnlockGraphEffect (id, _) -> id
   | CreateGraphEffect (id, _, _, _) -> id
-  | DeleteRemoteGraphEffect (id, _) | DeleteLocalGraphEffect (id, _) -> id
+  | DeleteRemoteGraphEffect (id, _, _) | DeleteLocalGraphEffect (id, _) -> id
   | SaveSettingsEffect (id, _) -> id
   | ExportGraphDatabaseEffect id -> id
   | OpenExternalURLEffect (id, _) -> id
@@ -1183,7 +1183,7 @@ let graph_effect_key eff =
   | RefreshGraphsEffect _ -> "refresh"
   | CreateGraphEffect _ -> "create"
   | UnlockGraphEffect _ -> "unlock"
-  | DeleteRemoteGraphEffect (_, graph_id)
+  | DeleteRemoteGraphEffect (_, graph_id, _)
   | DeleteLocalGraphEffect (_, graph_id) -> "delete:" ^ graph_id
   | _ -> ""
 
@@ -1585,7 +1585,6 @@ let graph_local_ (current : logseq_model) graph_id =
 
 let can_delete_remote_graph current (graph : graph) =
   current.authentication_state = "signedIn" && graph.role = Some "manager"
-  && not (graph_local_ current graph.id) && current.selected_graph_id <> Some graph.id
 
 let remove_string values target =
   List.filter (fun value -> value <> target) values
@@ -1957,7 +1956,7 @@ let composer_for_graph (current : logseq_model) graph_id =
 
 let resolve_failed_effect (current : logseq_model) eff message =
   match eff with
-  | DeleteRemoteGraphEffect (_, graph_id) ->
+  | DeleteRemoteGraphEffect (_, graph_id, _) ->
     { current with failed_remote_deletion = Some graph_id }
   | SignInEffect _ ->
     {current with authentication_state = "signedOut";
@@ -3680,7 +3679,7 @@ let rec update (current : logseq_model) action =
             && graph_by_id current.graphs graph.id = Some graph
             && not (graph_delete_active_ current graph.id) ->
        enqueue_effect { updated with failed_remote_deletion = None }
-         (DeleteRemoteGraphEffect (id, graph.id))
+         (DeleteRemoteGraphEffect (id, graph.id, graph_local_ current graph.id))
      | Some (LocalCopy graph) when graph_local_ current graph.id ->
        enqueue_effect updated (DeleteLocalGraphEffect (id, graph.id))
      | _ -> updated)

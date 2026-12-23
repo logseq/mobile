@@ -40,6 +40,9 @@ let outliner_context = So.outliner_context
 let project_outliner_operations = So.project_outliner_operations
 let selected_graph = So.selected_graph
 let selected_graph_is_encrypted = So.selected_graph_is_encrypted
+let selected_graph_local_only session =
+  Option.exists (fun (config : Api.api_config) -> Types.graph_local_only session config.graph_id)
+    (Types.state session).config
 let selected_graph_is_unlocked = So.selected_graph_is_unlocked
 let selected_page_is_tag = So.selected_page_is_tag
 let selected_page_is_property = So.selected_page_is_property
@@ -601,6 +604,7 @@ let snapshot_with_agenda ?(graph_snapshot_recovery = false) ?(include_agenda = t
            , match projection_server_t session with
              | Some value -> `Int value
              | None -> `Null )
+         ; ("isGraphLocalOnly", `Bool (selected_graph_local_only session))
          ; ("syncConnected", `Bool s.sync_connected)
          ; ("isGraphSnapshotRecovery", `Bool graph_snapshot_recovery)
          ; ("syncTransport", Sync_driver.to_yojson s.sync_transport)
@@ -775,6 +779,7 @@ let graph_catalog_snapshot session =
        ; ("isGraphEncrypted", `Bool (selected_graph_is_encrypted session))
        ; ("isGraphUnlocked", `Bool (selected_graph_is_unlocked session))
        ; ("isGraphCatalogPatch", `Bool true)
+       ; ("isGraphLocalOnly", `Bool (selected_graph_local_only session))
        ])
 
 let pending_sync_fields session =
@@ -806,6 +811,17 @@ let reconcile_authoritative_blocks session =
        Rpc.reconcile_authoritative_blocks (state session).model blocks
      | None -> ())
 
+let store_catalog session graphs =
+  session.Types.state := { (state session) with available_graphs = graphs };
+  Option.iter (fun save -> save (Api.graph_catalog_body graphs)) (host session).save_graph_catalog
+
+let refresh_catalog session body =
+  let remote = Api.graphs_from_graphs_body body in
+  let local = List.filter (fun (graph : Api.api_graph) -> graph.local_only
+    && not (List.exists (fun (other : Api.api_graph) -> other.id = graph.id) remote))
+    (state session).available_graphs in
+  store_catalog session (remote @ local)
+
 let discover_graphs_with_retry ?(retry_transient = false) session
     (config : Api.api_config) =
   debug "graph discovery started";
@@ -829,15 +845,7 @@ let discover_graphs_with_retry ?(retry_transient = false) session
     end
     else
       (try
-         session.Types.state :=
-           {
-             !(session.state) with
-             available_graphs =
-               Api.graphs_from_graphs_body response.body;
-           };
-         (match (host session).save_graph_catalog with
-          | Some save -> save response.body
-          | None -> ());
+         refresh_catalog session response.body;
          Ok ()
        with error ->
          Error
@@ -2218,7 +2226,7 @@ let publish_sync_transport ?(projection_changed = true) session transport =
 
 let begin_sync_transport session _input _fields =
   match (state session).config with
-  | Some config when config.Api.graph_id <> "" ->
+  | Some config when config.Api.graph_id <> "" && not (selected_graph_local_only session) ->
     (match Sync_driver.begin_connection config
        ~cursor:(projection_server_t session) ~editing:(sync_transport_editing session)
        (state session).sync_transport with
@@ -2652,12 +2660,13 @@ let rec dispatch session action payload =
     match requested, s.config with
     | Ok graph_id, Some config when graph_id = config.Api.graph_id ->
       let forced = Yojson.Basic.Util.member "forceSnapshot" input = `Bool true in
-      let allowed = Yojson.Basic.Util.member "allowSnapshotDownload" input <> `Bool false in
+      let remote = not (selected_graph_local_only session) in
+      let allowed = remote && Yojson.Basic.Util.member "allowSnapshotDownload" input <> `Bool false in
       let respond kind =
         if kind = "download" then session.state := { !(session.state) with bootstrap_generation = (state session).bootstrap_generation + 1 };
         let has_token = match Yojson.Basic.Util.member "hasAccessToken" input with
           | `Bool value -> value | _ -> String.trim config.Api.token <> "" in
-        let sync_allowed = has_token && selected_graph_is_unlocked session && kind <> "locked" in
+        let sync_allowed = remote && has_token && selected_graph_is_unlocked session && kind <> "locked" in
         (* Interactive graph activation must finish the deferred sidebar load.
            Cold launch still uses openGraph and loads its sidebar afterward. *)
         let response = if kind = "ready" then sidebar_snapshot session else snapshot_visible session in
@@ -2787,7 +2796,7 @@ let rec dispatch session action payload =
   | "prepareGraphDeletion" -> object_action (fun _ fields ->
     match s.config, Rpc.required_string fields "graphId" with
     | Some config, Ok id
-      when not (String_kit.is_blank config.token) && id <> config.graph_id
+      when not (String_kit.is_blank config.token) && not (String_kit.is_blank id)
            && List.exists (fun (graph : Api.api_graph) ->
                 graph.id = id && graph.role = Some "manager") s.available_graphs ->
       let request = Api.request config "DELETE" ("/graphs/" ^ Api.url_encode id) None in
@@ -2810,20 +2819,34 @@ let rec dispatch session action payload =
         (if string "error" <> "" then string "error" else "Logseq graphs API returned HTTP " ^ string_of_int status)
       else if string "deletedGraphId" <> "" then begin
         let id = string "deletedGraphId" in
-        let graphs = List.filter (fun (graph : Api.api_graph) -> graph.id <> id) s.available_graphs in
-        session.Types.state := { s with available_graphs = graphs };
+        let keep = List.assoc_opt "keepLocal" fields = Some (`Bool true) || s.active_graph_id = Some id in
+        let graphs = List.filter_map (fun (graph : Api.api_graph) ->
+          if graph.id <> id then Some graph
+          else if keep then Some { graph with role = None; local_only = true }
+          else None) s.available_graphs in
+        if config.graph_id = id then begin
+          cancel_pending_sync session;
+          session.state := { (state session) with sync_connected = false;
+            sync_transport = Sync_driver.invalidate s.sync_transport }
+        end;
+        store_catalog session graphs;
         graph_catalog_snapshot session
       end else (try
-        let body = string "body" in
-        let graphs = Api.graphs_from_graphs_body body in
-        let name = List.find_opt (fun (graph : Api.api_graph) -> graph.id = config.graph_id) graphs
+        refresh_catalog session (string "body");
+        let name = List.find_opt (fun (graph : Api.api_graph) -> graph.id = config.graph_id) (state session).available_graphs
           |> Option.map (fun (graph : Api.api_graph) -> graph.name) in
-        session.Types.state := { !(session.state) with available_graphs = graphs;
+        session.Types.state := { !(session.state) with
           config = Some {config with Api.graph_name = name} };
-        Option.iter (fun save -> save body) (host session).save_graph_catalog;
         graph_catalog_snapshot session
       with error -> Rpc.failure "graph_discovery_failed" (Printexc.to_string error))
     | _ -> Rpc.failure "stale_graph_catalog" "Graph catalog belongs to a previous account or server")
+  | "forgetLocalGraph" -> object_action (fun _ fields ->
+    match Rpc.required_string fields "graphId" with
+    | Ok id ->
+      if Types.graph_local_only session id then
+        store_catalog session (List.filter (fun (graph : Api.api_graph) -> graph.id <> id) s.available_graphs);
+      snapshot_visible session
+    | Error message -> Rpc.failure "invalid_params" message)
   | "refreshGraphCatalog" ->
     (match s.config with
      | Some config ->

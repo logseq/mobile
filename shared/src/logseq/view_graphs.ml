@@ -28,7 +28,7 @@ let graph_picker_content context model_source graph_source send content =
       (dropdown_menu_item ~variant:`destructive ~icon:(`app "trash") ~text:(tr label)
          ~disabled_signal:(Signal.map2 View_base.graph_row_disabled_ model_source graph_source)
          ~on_press:(fun _ -> ignore (send (action graph.id))) []) in
-  row ~cross:`center [
+  row ~cross:`center ~min_height:48 [
     content;
     if_ ~test:(Signal.map2 available model_source graph_source)
       (menu ~icon:(`app "more-horiz") ~foreground:"foreground" ~label:(tr "More")

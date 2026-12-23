@@ -435,6 +435,7 @@ public final class LGCoreEffectExecutor: LGEffectExecuting {
 
     private let callCore: @MainActor (LogseqRPCRequest) async -> String
     private let deleteLocalGraph: (@MainActor (String) async -> String)?
+    private let remoteGraphDeleted: (@MainActor (String) async -> Void)?
     private let platformEffect: (@MainActor (LGEffect) async -> LGEffectResolution)?
     private let authorizeReminder: (@MainActor () async throws -> Void)?
     private let refreshReminder: (@MainActor (String) async -> Void)?
@@ -444,11 +445,13 @@ public final class LGCoreEffectExecutor: LGEffectExecuting {
             await LogseqCore.callAsync(request)
         },
         deleteLocalGraph: (@MainActor (String) async -> String)? = nil,
+        remoteGraphDeleted: (@MainActor (String) async -> Void)? = nil,
         platformEffect: (@MainActor (LGEffect) async -> LGEffectResolution)? = nil,
         authorizeReminder: (@MainActor () async throws -> Void)? = nil,
         refreshReminder: (@MainActor (String) async -> Void)? = nil
     ) {
         self.deleteLocalGraph = deleteLocalGraph
+        self.remoteGraphDeleted = remoteGraphDeleted
         self.platformEffect = platformEffect
         self.callCore = callCore
         self.authorizeReminder = authorizeReminder
@@ -479,7 +482,10 @@ public final class LGCoreEffectExecutor: LGEffectExecuting {
         do {
             if effect.kind == "refresh-graphs" || effect.kind == "delete-remote-graph" {
                 let target = effect.kind == "delete-remote-graph" ? effect.text : nil
-                return await Self.resolution(from: try await updateGraphCatalog(deleting: target))
+                let response = try await updateGraphCatalog(deleting: target, keepLocal: effect.value == 1)
+                let resolution = await Self.resolution(from: response)
+                if let target, resolution.succeeded { await remoteGraphDeleted?(target) }
+                return resolution
             }
             let reminder: ReminderChange? = if effect.kind == "node-property",
                let change = try? JSONDecoder().decode(ReminderChange.self, from: Data(effect.text.utf8)),
@@ -517,7 +523,7 @@ public final class LGCoreEffectExecutor: LGEffectExecuting {
         }
     }
 
-    private func updateGraphCatalog(deleting graphID: String?) async throws -> String {
+    private func updateGraphCatalog(deleting graphID: String?, keepLocal: Bool) async throws -> String {
         func call(_ action: String, _ payload: [String: Any]) async throws -> String {
             let encoded = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
             return await callCore(LogseqRPCRequest(method: "dispatch", params: LogseqRPCParams(action: action, payload: encoded)))
@@ -543,6 +549,7 @@ public final class LGCoreEffectExecutor: LGEffectExecuting {
         } catch is CancellationError { throw CancellationError() }
         catch { completion["error"] = error.localizedDescription }
         completion["deletedGraphId"] = graphID
+        completion["keepLocal"] = keepLocal
         return try await call("completeGraphCatalog", completion)
     }
 

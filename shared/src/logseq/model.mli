@@ -403,7 +403,7 @@ type logseq_effect =
   | OpenGraphEffect of int * string
   | UnlockGraphEffect of int * string
   | CreateGraphEffect of int * string * bool * string
-  | DeleteRemoteGraphEffect of int * string
+  | DeleteRemoteGraphEffect of int * string * bool
   | DeleteLocalGraphEffect of int * string
   | SaveSettingsEffect of int * settings_projection
   | ExportGraphDatabaseEffect of int

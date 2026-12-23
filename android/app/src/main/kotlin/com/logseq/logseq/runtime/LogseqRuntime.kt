@@ -881,6 +881,7 @@ internal class LogseqRuntime(
         if (effect.kind == "save-outliner-editing" && resolution.succeeded) scheduleStoppedWidgetRefresh()
         if (effect.kind == "delete-local-graph" && resolution.succeeded) {
             TaskReminderAlarms.clear(activity, effect.text)
+            applyCoreResponse(GraphCatalogClient(bridge::callCore).forgetLocal(effect.text))
         }
         if (deletingOpenGraph) {
             if (resolution.succeeded) {
