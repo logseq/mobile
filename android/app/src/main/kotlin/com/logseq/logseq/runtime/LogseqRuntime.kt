@@ -341,6 +341,8 @@ internal class LogseqRuntime(
                 }
                 launchDrain()
                 restoreCore(hasStoredSession, storage)
+                if (appIsForeground) publishTaskNotificationPermission()
+                scheduleStoppedWidgetRefresh()
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Throwable) {
@@ -385,7 +387,7 @@ internal class LogseqRuntime(
         appIsForeground = resumed
         updateCatalogPolling()
         ensureGraphEventsSync()
-        if (resumed) scope.launch { publishTaskNotificationPermission() }
+        if (resumed && rootNodeId != null) scope.launch { publishTaskNotificationPermission() }
         if (resumed && hasOpenGraph) {
             requestTaskReminderRefresh()
             appEntries.markReady()
@@ -576,7 +578,7 @@ internal class LogseqRuntime(
     }
 
     private fun scheduleStoppedWidgetRefresh() {
-        if (!activityStopped || !ownsCore) return
+        if (!activityStopped || rootNodeId == null) return
         widgetRefreshPending = true
         if (widgetRefreshJob?.isActive == true) return
         widgetRefreshJob = scope.launch {

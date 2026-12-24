@@ -160,6 +160,10 @@ internal fun LogseqApp(runtime: LogseqRuntime) {
                         runtime.backend.Content(rootId)
                         DeleteConfirmationDialog()
                     }
+                } else if (runtime.startupError is LinkageError) {
+                    Box(host.padding(padding).padding(24.dp), contentAlignment = Alignment.Center) {
+                        Text(stringResource(R.string.native_core_load_failed))
+                    }
                 }
             }
             val error = LogseqDialogs.errorMessage
