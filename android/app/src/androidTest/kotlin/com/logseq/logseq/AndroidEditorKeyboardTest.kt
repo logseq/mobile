@@ -261,6 +261,37 @@ class AndroidEditorKeyboardTest {
         ui.runOnIdle { assertEquals(1, events.filterIsInstance<LuiEvent.Extension>().count { it.name == "return" }) }
     }
 
+    @Test fun selectionOnPreviousBlockDoesNotReplaceShorterCandidateDuringSplit() {
+        val editor = render("Hello")
+        editor.performImeAction()
+        val connection = inputConnection()
+        ui.runOnIdle {
+            assertTrue(connection.setComposingText("ni", 1))
+            assertTrue(connection.beginBatchEdit())
+            assertTrue(connection.commitText("你", 1))
+            assertTrue(connection.setSelection(5, 5))
+            connection.endBatchEdit()
+            assertTrue(connection.commitText("!", 1))
+        }
+        editor.assertTextEquals("Hello")
+        acknowledge("next-block", "", 0)
+        ui.onNodeWithTag("field.outliner.block.next-block").assertIsFocused().assertTextEquals("你!")
+    }
+
+    @Test fun batchedSelectionUsesCurrentOffsetsWhenThePreviousBlockIsHidden() {
+        val (next, connection) = beginNextBlockComposition()
+        ui.runOnIdle {
+            assertTrue(connection.beginBatchEdit())
+            assertTrue(connection.beginBatchEdit())
+            assertTrue(connection.deleteSurroundingText(2, 0))
+            assertTrue(connection.setSelection(0, 0))
+            assertTrue(connection.endBatchEdit())
+            assertFalse(connection.endBatchEdit())
+        }
+        next.assertIsFocused().assertTextEquals("ni")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.TextSelectionRange, TextRange(0)))
+    }
+
     @Test fun softwareKeyboardNextHandsOffWhileTheNextWordIsComposing() {
         assertNextBlockKeepsComposition(reopenInBatch = false)
     }
