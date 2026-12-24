@@ -104,6 +104,12 @@ android {
         }
     }
 
+    // Each bundle targets a single ABI. Keep both required libraries in the
+    // base APK so an install missing configuration splits can still start.
+    bundle {
+        abi { enableSplit = false }
+    }
+
     buildTypes {
         release {
             proguardFiles("proguard-rules.pro")

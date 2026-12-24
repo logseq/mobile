@@ -26,6 +26,8 @@ internal class LogseqNativeBridge(
 
     val scheduler: NativeRuntimeScheduler get() = runtimeScheduler
 
+    private var uiInitialized = false
+
     private fun decode(bytes: ByteArray?): String = bytes?.toString(Charsets.UTF_8).orEmpty()
 
     private fun encode(text: String): ByteArray = text.toByteArray(Charsets.UTF_8)
@@ -42,11 +44,17 @@ internal class LogseqNativeBridge(
         hostCode: Int = 4,
         authenticationCode: Int = 1,
     ): Long {
-        apply(decode(traced("core.luiInitialize") { NativeCore.luiInitialize(platformCode, hostCode, authenticationCode) }))
+        val patch = traced("core.luiInitialize") { NativeCore.luiInitialize(platformCode, hostCode, authenticationCode) }
+        uiInitialized = true
+        apply(decode(patch))
         return NativeCore.luiRootNode()
     }
 
-    fun close() = runtimeScheduler.runUi { apply(decode(traced("core.luiDispose") { NativeCore.luiDispose() })) }
+    fun close() = runtimeScheduler.runUi {
+        if (!uiInitialized) return@runUi
+        uiInitialized = false
+        apply(decode(traced("core.luiDispose") { NativeCore.luiDispose() }))
+    }
 
     fun resync(onSnapshot: (String) -> Unit) = runtimeScheduler.runUi {
         onSnapshot(decode(traced("core.luiResync") { NativeCore.luiResync() }))
@@ -155,17 +163,22 @@ internal class LogseqNativeBridge(
 
     // Core RPC ({apiVersion:1, method:open|dispatch, params:{...}}) —
     // blocking JNI call on a background thread, serialized on the core lane.
+    private fun rpc(request: String): String = try {
+        decode(traced("core.logseqCall:" + rpcMethod(request)) { NativeCore.logseqCall(encode(request)) })
+    } catch (error: LinkageError) {
+        // A cold background job can be the first caller, without a UI session.
+        throw IllegalStateException("Cannot load the Logseq native core", error)
+    }
+
     suspend fun callCore(request: String): String =
         withContext(NativeCoreThread.dispatcher) {
-            runtimeScheduler.runCore {
-                decode(traced("core.logseqCall:" + rpcMethod(request)) { NativeCore.logseqCall(encode(request)) })
-            }
+            runtimeScheduler.runCore { rpc(request) }
         }
 
     suspend fun callCoreAndApplySnapshot(request: String): String =
         withContext(NativeCoreThread.dispatcher) {
             runtimeScheduler.runCore {
-                val response = decode(traced("core.logseqCall:" + rpcMethod(request)) { NativeCore.logseqCall(encode(request)) })
+                val response = rpc(request)
                 apply(snapshotPatch(response))
                 response
             }
