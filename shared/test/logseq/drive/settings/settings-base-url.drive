@@ -1,5 +1,5 @@
-# Editing the sync server base URL persists through SaveSettingsEffect
-# (resolved by the host stub) and the sheet stays open.
+# Editing the sync server base URL changes only the draft. Saving Spell check
+# keeps the committed URL, and Cancel restores it after a graph refresh.
 expect prop:accessibility-identifier=button.graph-add
 press prop:accessibility-identifier=button.graph-add
 type prop:accessibility-identifier=field.graph-name "Drive Graph"
@@ -8,6 +8,19 @@ wait prop:accessibility-identifier=application.shell
 press kind:menu-item&text:"Settings"
 wait prop:accessibility-identifier=sheet.settings
 expect prop:accessibility-identifier=field.base-url
+expect-prop prop:accessibility-identifier=field.base-url text "https://api.logseq.io"
 type prop:accessibility-identifier=field.base-url "http://127.0.0.1:8787"
 expect-prop prop:accessibility-identifier=field.base-url text "http://127.0.0.1:8787"
 expect prop:accessibility-identifier=sheet.settings
+expect-prop prop:accessibility-identifier=switch.settings.spell-check checked true
+toggle prop:accessibility-identifier=switch.settings.spell-check false
+expect-prop prop:accessibility-identifier=switch.settings.spell-check checked false
+press prop:accessibility-identifier=button.connection.cancel
+expect-absent prop:accessibility-identifier=sheet.settings
+press prop:accessibility-identifier=link.sidebar.graphs
+wait prop:accessibility-identifier=screen.graphs
+press prop:accessibility-identifier=button.graphs.refresh
+press prop:accessibility-identifier=button.sidebar.settings
+wait prop:accessibility-identifier=sheet.settings
+expect-prop prop:accessibility-identifier=switch.settings.spell-check checked false
+expect-prop prop:accessibility-identifier=field.base-url text "https://api.logseq.io"
