@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the real Gradle configuration used to build and package native ABIs."""
+"""Check the Gradle configuration used to package Android releases."""
 
 import os
 from pathlib import Path
@@ -38,6 +38,7 @@ gradle.projectsEvaluated {
 class NativePackagingTests(unittest.TestCase):
     def verify_configuration(self, expected, environment_abi=None, property_abi=None):
         env = os.environ.copy()
+        env.pop("SENTRY_DSN_ANDROID", None)
         env.pop("LOGSEQ_ANDROID_ABI", None)
         env.pop("ORG_GRADLE_PROJECT_logseqAndroidAbi", None)
         env["LOGSEQ_TEST_EXPECTED_ABI"] = expected
@@ -67,6 +68,23 @@ class NativePackagingTests(unittest.TestCase):
 
     def test_gradle_property_selects_x86_core_and_apk(self):
         self.verify_configuration("x86_64", property_abi="x86_64")
+
+    def assert_invalid_dsn(self, dsn):
+        result = subprocess.run(
+            [str(ROOT / "android/gradlew"), "--quiet", "-PlogseqRequireNativeCore=false",
+             ":app:generateReleaseBuildConfig"],
+            cwd=ROOT / "android", env=dict(os.environ, SENTRY_DSN_ANDROID=dsn),
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("SENTRY_DSN_ANDROID", result.stdout)
+        self.assertNotIn(dsn, result.stdout)
+
+    def test_release_rejects_sentry_project_page_instead_of_dsn(self):
+        self.assert_invalid_dsn("https://sentry.io/organizations/example/projects/mobile/")
+
+    def test_release_rejects_empty_sentry_port(self):
+        self.assert_invalid_dsn("https://key@example.com:/42")
 
 
 if __name__ == "__main__":

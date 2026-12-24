@@ -1,3 +1,4 @@
+import java.net.URI
 import java.net.URLClassLoader
 import java.util.Properties
 
@@ -55,6 +56,14 @@ val nativeCoreRequired =
     providers.gradleProperty("logseqRequireNativeCore").map(String::toBoolean).orElse(true)
 val sentryDebug = providers.gradleProperty("logseqSentryDebug").map(String::toBoolean).orElse(false)
 val sentryDsn = providers.environmentVariable("SENTRY_DSN_ANDROID").orNull.orEmpty().trim()
+if (sentryDsn.isNotEmpty()) {
+    val uri = runCatching { URI(sentryDsn) }.getOrNull()
+    require(uri?.scheme == "https" && uri.host != null &&
+        !uri.rawAuthority.endsWith(':') && (uri.port == -1 || uri.port in 1..65535) &&
+        !uri.userInfo.isNullOrBlank() && ':' !in uri.userInfo &&
+        uri.path.trimEnd('/').substringAfterLast('/').toULongOrNull() != null
+    ) { "SENTRY_DSN_ANDROID must be an HTTPS DSN with a public key, host and numeric project ID" }
+}
 val sentryUpload = providers.environmentVariable("SENTRY_AUTH_TOKEN")
     .map { it.isNotBlank() && sentryDsn.isNotEmpty() }.orElse(false)
 
