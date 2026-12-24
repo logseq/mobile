@@ -24,22 +24,32 @@ opam install --switch=5.5.2 dune.3.24.2 opam-monorepo.0.3.6
 opam exec --switch=5.5.2 -- opam-monorepo pull
 ```
 
-Fetch the additional Git pins from [`logseq.opam`](logseq.opam) after pulling the lockfile sources. The [CI vendoring action](.github/actions/ocaml-vendor/action.yml) uses the same pins. You can rerun this step after an interrupted fetch. Git must be able to authenticate for any private dependencies.
+Fetch the additional Git pins from [`logseq.opam`](logseq.opam) after pulling the lockfile sources. The [CI vendoring action](.github/actions/ocaml-vendor/action.yml) uses the same pins. You can rerun this step after an interrupted fetch. An existing checkout at a different fixed revision fails the step without changing that checkout. Preserve local edits and commits, move the checkout aside, and rerun the step. Symbolic pins such as `main` are not treated as fixed revisions. Git must be able to authenticate for any private dependencies.
 
 ```sh
-grep -oE 'logseq/[A-Za-z0-9_-]+\.git#[A-Za-z0-9._/-]+' logseq.opam | sort -u |
-  while IFS= read -r pin; do
-    repository=${pin%%#*}
-    revision=${pin##*#}
-    checkout="duniverse/$(basename "$repository" .git)"
-    if [ -d "$checkout" ] && { [ ! -e "$checkout/.git" ] ||
-      git -C "$checkout" rev-parse --verify --quiet HEAD >/dev/null; }; then
-      continue
-    fi
-    git init --quiet "$checkout" &&
-      git -C "$checkout" fetch --quiet --depth=1 "https://github.com/$repository" "$revision" &&
-      git -C "$checkout" checkout --quiet --detach FETCH_HEAD || exit 1
-  done
+(
+  grep -oE 'logseq/[A-Za-z0-9_-]+\.git#[A-Za-z0-9._/-]+' logseq.opam | sort -u |
+    while IFS= read -r pin; do
+      repository=${pin%%#*}
+      revision=${pin##*#}
+      checkout="duniverse/$(basename "$repository" .git)"
+      if [ -d "$checkout" ] && [ ! -e "$checkout/.git" ]; then
+        continue
+      fi
+      if [ -d "$checkout" ] && current=$(git -C "$checkout" rev-parse --verify --quiet HEAD); then
+        if printf '%s\n' "$revision" | grep -Eq '^[0-9a-fA-F]{40}$' &&
+          [ "$current" != "$(printf '%s\n' "$revision" | tr 'A-F' 'a-f')" ]; then
+          printf 'error: %s is at %s, but logseq.opam pins %s. Move this checkout aside and rerun the step.\n' \
+            "$checkout" "$current" "$revision" >&2
+          exit 1
+        fi
+        continue
+      fi
+      git init --quiet "$checkout" &&
+        git -C "$checkout" fetch --quiet --depth=1 "https://github.com/$repository" "$revision" &&
+        git -C "$checkout" checkout --quiet --detach FETCH_HEAD || exit 1
+    done
+)
 ```
 
 For the Linux core gate install the host libraries listed in the [CI workflow](.github/workflows/ci.yml). The [Cloud Agent setup script](scripts/cloud-agent-install.sh) automates dependency setup on the supported Ubuntu environment. On macOS, the [native tests workflow](.github/workflows/native-tests.yml) lists the Homebrew packages used by CI.
