@@ -1238,8 +1238,7 @@ public struct LogseqRootView : View {
         await store.configureAndSelectGraph(
             baseURL: baseURL,
             token: token,
-            selectedGraphID: graphID,
-            refreshGraphCatalog: false
+            selectedGraphID: graphID
         )
         guard store.lastError == nil else {
             logger.backgroundSync("Background sync failed stage=configure-graph")
