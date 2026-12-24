@@ -4,6 +4,7 @@
 type mobile_database =
   { graph : Mobile_graph.mobile_graph
   ; catalog : Sqlite.session option ref
+  ; catalog_path : string option ref
   ; projection : Sqlite.session option ref
   }
 

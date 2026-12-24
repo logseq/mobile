@@ -151,6 +151,7 @@ type host_options =
   ; load_sync_error : (unit -> string option) option
   ; record_sync_failure : (semantic:bool -> string -> string option -> unit) option
   ; load_graph_catalog : (unit -> string option) option
+  ; downloaded_graph_ids : (unit -> string list) option
   ; load_collapsed_nodes : (string -> string list) option
   ; save_collapsed_nodes : (string -> string list -> unit) option
   ; load_recent_pages : (string -> string list) option
