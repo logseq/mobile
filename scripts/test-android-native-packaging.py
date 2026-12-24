@@ -22,6 +22,9 @@ gradle.projectsEvaluated {
             if (android.defaultConfig.ndk.abiFilters != [abi] as Set) {
                 errors.add("APK ABIs ${android.defaultConfig.ndk.abiFilters} must match core ABI ${abi}")
             }
+            if (android.bundle.abi.enableSplit != false) {
+                errors.add("The base APK must include the native core and JNI shim for ${abi}")
+            }
             if (nativeBuild.outputs.files.files != [expectedLibrary] as Set) {
                 errors.add("Core output ${nativeBuild.outputs.files.files} must be ${expectedLibrary}")
             }
