@@ -52,7 +52,6 @@ private struct LGCatalogPatchEnvelope: Decodable {
     struct Result: Decodable {
         struct Graph: Decodable {
             let id: String
-            let role: String?
         }
         let selectedGraphId: String?
         let isGraphCatalogPatch: Bool?
@@ -282,8 +281,7 @@ final class LGGraphLifecycle {
             let target = effect.text
             if store.snapshot.selectedGraphId == target || openedGraphID == target {
                 openedGraphID = nil
-                await syncCoordinator.stopForeground(graphID: target)
-                await syncCoordinator.cancelBackground()
+                await syncCoordinator.cancelSync(graphID: target)
             }
         }
         guard let data = response.data(using: .utf8),
@@ -297,12 +295,11 @@ final class LGGraphLifecycle {
         else { return }
 
         if patch.isGraphLocalOnly == true {
-            await syncCoordinator.stopForeground(graphID: selected)
-            await syncCoordinator.cancelBackground()
+            await syncCoordinator.cancelSync(graphID: selected)
             return
         }
         guard patch.isGraphLocalOnly == false else { return }
-        let isRemoteMember = patch.graphs?.contains { $0.id == selected && $0.role != nil } == true
+        let isRemoteMember = patch.graphs?.contains { $0.id == selected } == true
         guard isRemoteMember, patch.isGraphUnlocked == true else {
             await syncCoordinator.stopForeground(graphID: selected)
             return

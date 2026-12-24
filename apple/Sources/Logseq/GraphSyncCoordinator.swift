@@ -76,6 +76,26 @@ actor GraphSyncCoordinator {
         )
     }
 
+    func cancelSync(graphID: String) async {
+        let targetedForeground: Task<Void, Never>?
+        if desiredForeground?.graphID == graphID {
+            desiredForeground = nil
+            targetedForeground = foregroundTask
+            foregroundTask = nil
+        } else {
+            targetedForeground = nil
+        }
+        let background = backgroundTask
+        targetedForeground?.cancel()
+        background?.cancel()
+        if let targetedForeground {
+            await targetedForeground.value
+        }
+        if let background {
+            _ = await background.value
+        }
+    }
+
     private func cancelForegroundTask() async {
         guard let foregroundTask else { return }
         self.foregroundTask = nil
