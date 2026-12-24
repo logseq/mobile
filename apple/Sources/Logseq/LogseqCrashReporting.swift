@@ -26,18 +26,21 @@ enum LogseqCrashReporting {
     enum PresentationSource: Hashable { case core, platform }
 
     #if LOGSEQ_ENABLE_SENTRY
-    nonisolated static func start(dsn: String = "https://97cf2c1b0b73bc127f78ad8802e6be9f@o416451.ingest.us.sentry.io/4512448516194305") {
+    nonisolated static func start(dsn: String? = nil) {
+        var endpoint = dsn ?? Bundle.main.object(forInfoDictionaryKey: "LogseqSentryDSN") as? String
         #if DEBUG
         guard ProcessInfo.processInfo.environment["LOGSEQ_SENTRY_DEBUG"] == "1" else { return }
+        endpoint = endpoint ?? ProcessInfo.processInfo.environment["SENTRY_DSN_IOS"]
         let environment = "development"
         #else
         let environment = "production"
         #endif
         #if targetEnvironment(simulator)
-        let dsn = ProcessInfo.processInfo.environment["LOGSEQ_SENTRY_STARTUP_CHECK"] == "1"
-            ? "https://public@127.0.0.1:9/0"
-            : dsn
+        if ProcessInfo.processInfo.environment["LOGSEQ_SENTRY_STARTUP_CHECK"] == "1" {
+            endpoint = "https://public@127.0.0.1:9/0"
+        }
         #endif
+        guard let dsn = endpoint?.trimmingCharacters(in: .whitespacesAndNewlines), !dsn.isEmpty else { return }
 
         SentrySDK.start { options in
             options.dsn = dsn

@@ -225,9 +225,15 @@ jobs:
           ln -s /usr/bin/rsync "$RUNNER_TEMP/apple-export-tools/rsync"
           export PATH="$RUNNER_TEMP/apple-export-tools:$PATH"
           df -h .
+          if [[ ! "$SENTRY_DSN_IOS" =~ ^https://[^[:space:]]+$ ]]; then
+            echo "::error::SENTRY_DSN_IOS must be an HTTPS DSN for release builds"
+            exit 1
+          fi
+          plutil -replace LogseqSentryDSN -string "$SENTRY_DSN_IOS" Info.plist
           bundle exec fastlane beta
         working-directory: ./apple/App
         env:
+          SENTRY_DSN_IOS: ${{ secrets.SENTRY_DSN_IOS }}
           APP_STORE_CONNECT_API_KEY_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_KEY_ID }}
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
           APP_STORE_CONNECT_API_KEY_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ISSUER_ID }}

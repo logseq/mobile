@@ -209,6 +209,10 @@ jobs:
           LOGSEQ_OPAM_SWITCH="$(opam switch show)"
           DUNE="$(command -v dune)"
           export LOGSEQ_OPAM_SWITCH DUNE
+          if [[ ! "$SENTRY_DSN_ANDROID" =~ ^https://[^[:space:]]+$ ]]; then
+            echo "::error::SENTRY_DSN_ANDROID must be an HTTPS DSN for release builds"
+            exit 1
+          fi
           if [[ -z "$SENTRY_AUTH_TOKEN" ]]; then
             echo "::warning::SENTRY_AUTH_TOKEN is missing. Android debug symbols will stay in the local build."
           fi
@@ -216,6 +220,7 @@ jobs:
             :app:assembleRelease :app:bundleRelease -PlogseqTestBuildType=release
         working-directory: android
         env:
+          SENTRY_DSN_ANDROID: ${{ secrets.SENTRY_DSN_ANDROID }}
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
 
       - name: Save Android OCaml toolchain
