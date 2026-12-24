@@ -435,7 +435,7 @@ public final class LGCoreEffectExecutor: LGEffectExecuting {
 
     private let callCore: @MainActor (LogseqRPCRequest) async -> String
     private let deleteLocalGraph: (@MainActor (String) async -> String)?
-    private let remoteGraphDeleted: (@MainActor (String) async -> Void)?
+    private let graphCatalogChanged: (@MainActor (LGEffect, String) async -> Void)?
     private let platformEffect: (@MainActor (LGEffect) async -> LGEffectResolution)?
     private let authorizeReminder: (@MainActor () async throws -> Void)?
     private let refreshReminder: (@MainActor (String) async -> Void)?
@@ -445,13 +445,13 @@ public final class LGCoreEffectExecutor: LGEffectExecuting {
             await LogseqCore.callAsync(request)
         },
         deleteLocalGraph: (@MainActor (String) async -> String)? = nil,
-        remoteGraphDeleted: (@MainActor (String) async -> Void)? = nil,
+        graphCatalogChanged: (@MainActor (LGEffect, String) async -> Void)? = nil,
         platformEffect: (@MainActor (LGEffect) async -> LGEffectResolution)? = nil,
         authorizeReminder: (@MainActor () async throws -> Void)? = nil,
         refreshReminder: (@MainActor (String) async -> Void)? = nil
     ) {
         self.deleteLocalGraph = deleteLocalGraph
-        self.remoteGraphDeleted = remoteGraphDeleted
+        self.graphCatalogChanged = graphCatalogChanged
         self.platformEffect = platformEffect
         self.callCore = callCore
         self.authorizeReminder = authorizeReminder
@@ -484,7 +484,9 @@ public final class LGCoreEffectExecutor: LGEffectExecuting {
                 let target = effect.kind == "delete-remote-graph" ? effect.text : nil
                 let response = try await updateGraphCatalog(deleting: target, keepLocal: effect.value == 1)
                 let resolution = await Self.resolution(from: response)
-                if let target, resolution.succeeded { await remoteGraphDeleted?(target) }
+                if resolution.succeeded {
+                    await graphCatalogChanged?(effect, resolution.message)
+                }
                 return resolution
             }
             let reminder: ReminderChange? = if effect.kind == "node-property",

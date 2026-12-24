@@ -499,6 +499,56 @@ struct LGRendererTests {
         #expect(resolution.message == "graph_discovery_failed\nConnection refused")
     }
 
+    @Test("successful catalog effects reach the lifecycle observer with their response")
+    func catalogEffectsReachLifecycleObserver() async {
+        var observed: [(kind: String, text: String, response: String)] = []
+        var capturedRequests: [LogseqRPCRequest] = []
+        let catalogResponse = #"{"apiVersion":1,"ok":true,"result":{"graphName":null,"journalTitleFormat":null,"selectedGraphId":null,"graphs":[],"isGraphEncrypted":false,"isGraphUnlocked":false,"isGraphCatalogPatch":true,"isGraphLocalOnly":false}}"#
+        let executor = LGCoreEffectExecutor(
+            callCore: { request in
+                capturedRequests.append(request)
+                if request.params.action == "prepareGraphCatalog" || request.params.action == "prepareGraphDeletion" {
+                    return catalogResponse
+                }
+                return #"{"apiVersion":1,"ok":true,"result":null}"#
+            },
+            graphCatalogChanged: { effect, response in
+                observed.append((effect.kind, effect.text, response))
+            }
+        )
+
+        let refresh = await executor.execute(LGEffect(id: 60, kind: "refresh-graphs", text: ""))
+        let deletion = await executor.execute(LGEffect(id: 61, kind: "delete-remote-graph", text: "graph-a"))
+
+        #expect(refresh.succeeded)
+        #expect(deletion.succeeded)
+        #expect(capturedRequests.map(\.method) == ["dispatch", "dispatch"])
+        #expect(capturedRequests.map { $0.params.action } == ["prepareGraphCatalog", "prepareGraphDeletion"])
+        #expect(capturedRequests[0].params.payload == "{}")
+        #expect(capturedRequests[1].params.payload?.contains("graph-a") == true)
+        #expect(observed.map(\.kind) == ["refresh-graphs", "delete-remote-graph"])
+        #expect(observed.map(\.text) == ["", "graph-a"])
+        #expect(observed.allSatisfy { $0.response == catalogResponse })
+    }
+
+    @Test("failed catalog effects do not notify the lifecycle observer")
+    func failedCatalogEffectsDoNotNotifyObserver() async {
+        var observed = 0
+        let executor = LGCoreEffectExecutor(
+            callCore: { _ in
+                #"{"apiVersion":1,"ok":false,"error":{"code":"stale_graph_catalog","message":"stale"}}"#
+            },
+            graphCatalogChanged: { _, _ in observed += 1 }
+        )
+
+        let refresh = await executor.execute(LGEffect(id: 62, kind: "refresh-graphs", text: ""))
+        let deletion = await executor.execute(LGEffect(id: 63, kind: "delete-remote-graph", text: "graph-a"))
+
+        #expect(!refresh.succeeded)
+        #expect(!deletion.succeeded)
+        #expect(observed == 0)
+    }
+
     @Test("settings and diagnostics effects stay on the platform boundary")
     func settingsEffectsUsePlatformBoundary() async {
         var platformKinds: [String] = []

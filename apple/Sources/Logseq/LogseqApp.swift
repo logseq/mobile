@@ -461,11 +461,8 @@ public struct LogseqRootView : View {
             }
         )
         let effectExecutor = LGCoreEffectExecutor(
-            remoteGraphDeleted: { graphID in
-                if store.snapshot.selectedGraphId == graphID {
-                    await syncCoordinator.cancelBackground()
-                    await syncCoordinator.stopForeground()
-                }
+            graphCatalogChanged: { effect, response in
+                await graphLifecycle.observeGraphCatalog(effect, response: response)
             },
             platformEffect: { effect in await platformHandler.execute(effect) },
             authorizeReminder: { try await taskReminders.requestPermission() },
