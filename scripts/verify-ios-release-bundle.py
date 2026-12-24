@@ -10,6 +10,7 @@ import plistlib
 import subprocess
 import sys
 import tempfile
+from urllib.parse import urlsplit
 
 
 EXTENSIONS = {
@@ -47,6 +48,21 @@ def read_intents(bundle, required):
     missing = required - metadata.get("actions", {}).keys()
     require(not missing, f"Missing App Intents in {bundle.name}: {sorted(missing)}")
     return metadata
+
+
+def verify_sentry_dsn(info):
+    dsn = info.get("LogseqSentryDSN", "").strip()
+    require(dsn and dsn == os.environ.get("SENTRY_DSN_IOS", dsn),
+            "Missing or mismatched TestFlight Sentry DSN")
+    try:
+        endpoint = urlsplit(dsn)
+        port = endpoint.port
+    except ValueError:
+        raise SystemExit("Invalid TestFlight Sentry DSN") from None
+    require(endpoint.scheme == "https" and endpoint.hostname and endpoint.username
+            and not endpoint.netloc.endswith(":") and (port is None or port > 0)
+            and endpoint.password is None and endpoint.path.rstrip("/").split("/")[-1].isdigit(),
+            "Expected an HTTPS Sentry DSN with a public key, host and numeric project ID")
 
 
 def verify_sentry_crash_reporting(binary):
@@ -125,9 +141,7 @@ def verify_app(app, args):
             require(TEAM in profile.get("TeamIdentifier", []), f"Wrong provisioning team: {bundle.name}")
             require(profile["Entitlements"]["application-identifier"].endswith("." + identifier), f"Wrong provisioning App ID: {bundle.name}")
             if bundle == app:
-                dsn = info.get("LogseqSentryDSN", "").strip()
-                require(dsn and dsn == os.environ.get("SENTRY_DSN_IOS", dsn),
-                        "Missing or mismatched TestFlight Sentry DSN")
+                verify_sentry_dsn(info)
                 verify_sentry_crash_reporting(binary)
                 require(profile["Entitlements"].get("aps-environment") == "production",
                         "App Store provisioning profile must grant production APNs")
