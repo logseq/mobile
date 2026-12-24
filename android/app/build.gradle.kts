@@ -54,7 +54,9 @@ val buildAndroidNativeCore = tasks.register("buildAndroidNativeCore") {
 val nativeCoreRequired =
     providers.gradleProperty("logseqRequireNativeCore").map(String::toBoolean).orElse(true)
 val sentryDebug = providers.gradleProperty("logseqSentryDebug").map(String::toBoolean).orElse(false)
-val sentryUpload = providers.environmentVariable("SENTRY_AUTH_TOKEN").map(String::isNotBlank).orElse(false)
+val sentryDsn = providers.environmentVariable("SENTRY_DSN_ANDROID").orNull.orEmpty().trim()
+val sentryUpload = providers.environmentVariable("SENTRY_AUTH_TOKEN")
+    .map { it.isNotBlank() && sentryDsn.isNotEmpty() }.orElse(false)
 
 sentry {
     org.set("logseq")
@@ -86,6 +88,7 @@ android {
         versionName = appVersion
         buildConfigField("String", "GIT_REVISION", "\"${buildRevision.get()}\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "SENTRY_DSN", groovy.json.JsonOutput.toJson(sentryDsn))
         buildConfigField("boolean", "SENTRY_DEBUG", sentryDebug.get().toString())
         val firebaseResources = mapOf(
             "google_app_id" to "LOGSEQ_ANDROID_FIREBASE_APP_ID",

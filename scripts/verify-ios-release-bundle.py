@@ -125,6 +125,9 @@ def verify_app(app, args):
             require(TEAM in profile.get("TeamIdentifier", []), f"Wrong provisioning team: {bundle.name}")
             require(profile["Entitlements"]["application-identifier"].endswith("." + identifier), f"Wrong provisioning App ID: {bundle.name}")
             if bundle == app:
+                dsn = info.get("LogseqSentryDSN", "").strip()
+                require(dsn and dsn == os.environ.get("SENTRY_DSN_IOS", dsn),
+                        "Missing or mismatched TestFlight Sentry DSN")
                 verify_sentry_crash_reporting(binary)
                 require(profile["Entitlements"].get("aps-environment") == "production",
                         "App Store provisioning profile must grant production APNs")

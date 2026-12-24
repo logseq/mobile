@@ -66,6 +66,8 @@ def main():
         run(["codesign", "--force", "--sign", "-", str(app)])
         run(["xcrun", "simctl", "install", simulator, str(app)])
         environment = os.environ.copy()
+        environment["SIMCTL_CHILD_SENTRY_DSN_IOS"] = ""
+        environment["SIMCTL_CHILD_LOGSEQ_SENTRY_STARTUP_CHECK"] = "0"
         environment["SIMCTL_CHILD_LOGSEQ_SENTRY_DEBUG"] = "1" if configuration == "debug" else "0"
         environment["SIMCTL_CHILD_NSUnbufferedIO"] = "YES"
         try:

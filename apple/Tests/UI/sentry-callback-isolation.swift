@@ -7,6 +7,8 @@ internal import _SentryPrivate
     var body: some Scene {
         WindowGroup {
             Text("Sentry callback check").task {
+                LogseqCrashReporting.start()
+                precondition(!SentrySDK.isEnabled, "Missing DSN must leave crash reporting disabled")
                 let dsn = "https://public@127.0.0.1:9/0"
                 LogseqCrashReporting.start(dsn: dsn)
                 precondition(SentrySDK.internal.options.dsn == dsn)

@@ -9,9 +9,9 @@ class LogseqApplication : Application() {
         super.onCreate()
         if (getProcessName() != packageName) return
         AndroidRuntimeLogs.initialize(filesDir)
-        if (!BuildConfig.DEBUG || BuildConfig.SENTRY_DEBUG) {
+        if (BuildConfig.SENTRY_DSN.isNotEmpty() && (!BuildConfig.DEBUG || BuildConfig.SENTRY_DEBUG)) {
             SentryAndroid.init(this) { options ->
-                options.dsn = "https://0f55ac2d59aece205141edb2d24ceb16@o416451.ingest.us.sentry.io/4512448513179648"
+                options.dsn = BuildConfig.SENTRY_DSN
                 options.environment = if (BuildConfig.DEBUG) "development" else "production"
                 options.isAnrEnabled = true
                 options.isAnrReportInDebug = BuildConfig.SENTRY_DEBUG
