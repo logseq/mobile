@@ -719,6 +719,7 @@ internal fun OutlinerEditor(
         multiline = multiline,
         prefixLength = { nativeValue.prefix.length },
         prefixHidden = { hideHandoffPrefix.value },
+        retainedTitle = { retainedReturn?.title },
         onEmptyBlockBackspace = {
             if (awaitingHandoff) {
                 false
@@ -838,12 +839,14 @@ private fun OutlinerTextInput(
     multiline: Boolean,
     prefixLength: () -> Int,
     prefixHidden: () -> Boolean,
+    retainedTitle: () -> String?,
     onEmptyBlockBackspace: () -> Boolean,
     content: @Composable () -> Unit,
 ) {
     val acceptsNewlines = rememberUpdatedState(multiline)
     val handoffPrefixLength = rememberUpdatedState(prefixLength)
     val hidesHandoffPrefix = rememberUpdatedState(prefixHidden)
+    val retainedBlockTitle = rememberUpdatedState(retainedTitle)
     val emptyBlockBackspace = rememberUpdatedState(onEmptyBlockBackspace)
     val interceptor = remember(state) {
         PlatformTextInputInterceptor { request, next ->
@@ -963,6 +966,19 @@ private fun OutlinerTextInput(
                     override fun setSelection(start: Int, end: Int): Boolean {
                         // The queued deletes have already moved the tracked caret.
                         if (start != end || start != batchedBackspace?.caret) batchedBackspace = null
+                        if (batchComposition == BatchComposition.Edited) {
+                            if (hidesHandoffPrefix.value()) {
+                                // Compose maps offsets against the pre-batch text. Apply pending
+                                // edits first so the hidden prefix cannot map past the new end.
+                                repeat(batchDepth) { super.endBatchEdit() }
+                                repeat(batchDepth) { super.beginBatchEdit() }
+                            } else {
+                                // The IME still sees the previous row. Its selection would span
+                                // the hidden candidate, overwriting it on the next keystroke.
+                                val title = retainedBlockTitle.value()
+                                if (title != null && !state.text.contentEquals(title)) return true
+                            }
+                        }
                         return super.setSelection(start, end)
                     }
 
