@@ -73,6 +73,8 @@ run_gate() {
   shift 3
   set +e
   env -u LOGSEQ_APPLE_TOOLCHAIN_ROOT -u LOGSEQ_IOS_TOOLCHAIN_PREFIX \
+    -u LOGSEQ_IOS_OCAML_VERSION -u LOGSEQ_IOS_DEPLOYMENT_TARGET \
+    -u LOGSEQ_IOS_BUNDLE_ID \
     LOGSEQ_IOS_CONFIG="$fixture/absent-device-config" \
     LOGSEQ_IOS_LINK_INPUTS_ONLY=1 \
     LOGSEQ_IOS_SWIFT_SCRATCH_PATH="$fixture/swift" "$@" \
@@ -106,3 +108,19 @@ for script in build-mobile-ios-simulator.sh build-mobile-ios-device.sh; do
   run_gate "$script" 72 "$script explicit prefix without stamp skips bootstrap" \
     LOGSEQ_IOS_TOOLCHAIN_PREFIX="$external"
 done
+
+cat >"$fixture/repo/scripts/bootstrap-ios-ocaml.sh" <<'EOF'
+#!/usr/bin/env bash
+[[ ${LOGSEQ_APPLE_TOOLCHAIN_ROOT-} == "$EXPECTED_TOOLCHAIN_ROOT" && ${LOGSEQ_IOS_OCAML_VERSION-} == 9.9.9 && ${LOGSEQ_IOS_DEPLOYMENT_TARGET-} == 18.2 && -z ${LOGSEQ_IOS_BUNDLE_ID-} ]] || exit 73
+exit 71
+EOF
+chmod +x "$fixture/repo/scripts/bootstrap-ios-ocaml.sh"
+cat >"$fixture/plain-device.env" <<EOF
+LOGSEQ_APPLE_TOOLCHAIN_ROOT='$fixture/custom-toolchains'
+LOGSEQ_IOS_OCAML_VERSION='9.9.9'
+LOGSEQ_IOS_DEPLOYMENT_TARGET='18.2'
+LOGSEQ_IOS_BUNDLE_ID='synthetic.unrelated.marker'
+EOF
+run_gate build-mobile-ios-device.sh 71 "device plain config propagates bootstrap selectors" \
+  LOGSEQ_IOS_CONFIG="$fixture/plain-device.env" \
+  EXPECTED_TOOLCHAIN_ROOT="$fixture/custom-toolchains"
