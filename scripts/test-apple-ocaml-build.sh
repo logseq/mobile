@@ -58,3 +58,51 @@ device_settings=$(LOGSEQ_IOS_PRINT_BUILD_SETTINGS=1 \
 assert_contains "device uses OCaml 5.5" "$device_settings" "ocaml-version=5.5.2"
 assert_contains "device toolchain is workspace-local" "$device_settings" \
   "toolchain-root=$expected_root"
+
+fixture=$(mktemp -d "${TMPDIR:-/tmp}/logseq-apple-gate.XXXXXX")
+trap 'rm -rf -- "$fixture"' EXIT
+mkdir -p "$fixture/repo/scripts"
+cp "$repo_root/scripts/build-mobile-ios-simulator.sh" \
+  "$repo_root/scripts/build-mobile-ios-device.sh" "$fixture/repo/scripts/"
+printf '#!/usr/bin/env bash\nexit 71\n' >"$fixture/repo/scripts/bootstrap-ios-ocaml.sh"
+printf '#!/usr/bin/env bash\nexit 72\n' >"$fixture/repo/scripts/build-mobile-libffi.sh"
+chmod +x "$fixture/repo/scripts/"*.sh
+
+run_gate() {
+  local script=$1 expected=$2 label=$3 status
+  shift 3
+  set +e
+  env -u LOGSEQ_APPLE_TOOLCHAIN_ROOT -u LOGSEQ_IOS_TOOLCHAIN_PREFIX \
+    LOGSEQ_IOS_CONFIG="$fixture/absent-device-config" \
+    LOGSEQ_IOS_LINK_INPUTS_ONLY=1 \
+    LOGSEQ_IOS_SWIFT_SCRATCH_PATH="$fixture/swift" "$@" \
+    "$fixture/repo/scripts/$script" >/dev/null 2>&1
+  status=$?
+  set -e
+  if [[ $status != "$expected" ]]; then
+    echo "not ok - $label: expected exit $expected, got $status" >&2
+    exit 1
+  fi
+  echo "ok - $label"
+}
+
+for script in build-mobile-ios-simulator.sh build-mobile-ios-device.sh; do
+  if [[ $script == *simulator* ]]; then
+    target=arm64-apple-ios17.0-simulator-5.5.2
+  else
+    target=arm64-apple-ios17.0-5.5.2
+  fi
+  managed="$fixture/repo/_build/apple-toolchains/ios/$target"
+  mkdir -p "$managed/bin"
+  printf '#!/bin/sh\n' >"$managed/bin/ocamlopt.opt"
+  chmod +x "$managed/bin/ocamlopt.opt"
+  run_gate "$script" 71 "$script managed missing stamp invokes bootstrap"
+  : >"$managed/.logseq-toolchain-complete"
+  run_gate "$script" 72 "$script warm stamped target skips bootstrap"
+  external="$fixture/external/$target"
+  mkdir -p "$external/bin"
+  printf '#!/bin/sh\n' >"$external/bin/ocamlopt.opt"
+  chmod +x "$external/bin/ocamlopt.opt"
+  run_gate "$script" 72 "$script explicit prefix without stamp skips bootstrap" \
+    LOGSEQ_IOS_TOOLCHAIN_PREFIX="$external"
+done
