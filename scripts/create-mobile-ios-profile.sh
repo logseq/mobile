@@ -31,7 +31,8 @@ if [[ $dry_run == "1" ]]; then
 fi
 
 mkdir -p "$output_path"
-api_json=$(mktemp /tmp/logseq-asc-api.XXXXXX)
+api_json=$(mktemp "${TMPDIR:-/tmp}/logseq-asc-api.XXXXXX")
+trap 'rm -f -- "$api_json" || true' EXIT
 profile_path="$output_path/$profile_filename"
 
 python3 - <<'PY' "$api_json" "$api_key_id" "$api_issuer_id" "$api_key_path"

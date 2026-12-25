@@ -3,9 +3,11 @@
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+fixture_dir=$(mktemp -d "${TMPDIR:-/tmp}/logseq-ios-device-scripts.XXXXXX")
+trap 'rm -rf -- "$fixture_dir" || true' EXIT
 
 # Keep developer signing defaults out of checks that intentionally omit them.
-export LOGSEQ_IOS_CONFIG=/tmp/logseq-device-script-check-no-config
+export LOGSEQ_IOS_CONFIG="$fixture_dir/device-script-check-no-config"
 export LOGSEQ_IOS_BUNDLE_ID=com.logseq.logseq.script-check
 unset LOGSEQ_IOS_ALLOW_PRODUCTION_REPLACE LOGSEQ_IOS_PROFILE LOGSEQ_IOS_BUILD_CONFIGURATION
 
@@ -220,10 +222,10 @@ check_rejects \
   "device build requires a provisioning profile" \
   "set LOGSEQ_IOS_PROFILE to a development provisioning profile for com.logseq.logseq" \
   env -u LOGSEQ_IOS_PROFILE \
-    LOGSEQ_IOS_CONFIG=/tmp/logseq-missing-device-config \
+    LOGSEQ_IOS_CONFIG="$fixture_dir/missing-device-config" \
     "$repo_root/scripts/build-mobile-ios-device.sh"
 
-fake_device_config=$(mktemp /tmp/logseq-ios-device-config.XXXXXX)
+fake_device_config="$fixture_dir/device-config"
 cat >"$fake_device_config" <<'CONFIG'
 LOGSEQ_IOS_PROFILE=/tmp/logseq-development.mobileprovision
 LOGSEQ_IOS_SIGNING_IDENTITY="Apple Development: Tiansheng Qin (T6PA4U4765)"
@@ -263,11 +265,13 @@ check_rejects \
   "device install requires a provisioning profile" \
   "set LOGSEQ_IOS_PROFILE to a development provisioning profile for com.logseq.logseq" \
   env -u LOGSEQ_IOS_PROFILE \
-    LOGSEQ_IOS_CONFIG=/tmp/logseq-missing-device-config \
+    LOGSEQ_IOS_CONFIG="$fixture_dir/missing-device-config" \
     "$repo_root/scripts/install-mobile-ios-device.sh"
 
-fake_profile=$(mktemp /tmp/logseq-fake-mobileprovision.XXXXXX)
-fake_bin=$(mktemp -d /tmp/logseq-fake-bin.XXXXXX)
+fake_profile="$fixture_dir/fake-mobileprovision"
+: >"$fake_profile"
+fake_bin="$fixture_dir/fake-bin"
+mkdir -m 700 "$fake_bin"
 cat >"$fake_bin/xcrun" <<'SH'
 #!/usr/bin/env bash
 if [[ "$*" == "devicectl list devices" ]]; then
@@ -333,12 +337,12 @@ check_rejects \
 check_rejects \
   "profile creation requires API private key file" \
   "App Store Connect API key file was not found" \
-  env APP_STORE_CONNECT_API_KEY_PATH=/tmp/logseq-missing-auth-key.p8 \
+  env APP_STORE_CONNECT_API_KEY_PATH="$fixture_dir/missing-auth-key.p8" \
     APP_STORE_CONNECT_API_KEY_ID=fake-key-id \
     APP_STORE_CONNECT_ISSUER_ID=fake-issuer-id \
     "$repo_root/scripts/create-mobile-ios-profile.sh"
 
-fake_key=$(mktemp /tmp/logseq-fake-auth-key.XXXXXX)
+fake_key="$fixture_dir/fake-auth-key"
 cat >"$fake_key" <<'KEY'
 -----BEGIN PRIVATE KEY-----
 fake
