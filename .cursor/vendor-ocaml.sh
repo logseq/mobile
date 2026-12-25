@@ -42,10 +42,8 @@ fi
 
 if [ "$pulled" -ne 1 ]; then
   PYTHONUNBUFFERED=1 python3 "$repo_root/.cursor/vendor-duniverse.py"
-fi
-
-# Pins that the lockfile did not materialize as directories (private git).
-if [ -f logseq.opam ]; then
+# Python already handles the extra logseq.opam pins.
+elif [ -f logseq.opam ]; then
   grep -oE 'logseq/[A-Za-z0-9_-]+\.git#[A-Za-z0-9._/-]+' logseq.opam | sort -u |
     while IFS= read -r pin; do
       repository=${pin%%#*}
@@ -53,8 +51,10 @@ if [ -f logseq.opam ]; then
       checkout="duniverse/$(basename "$repository" .git)"
       if [ -d "$checkout/.git" ]; then
         current=$(git -c core.fsmonitor=false -c core.untrackedCache=false \
-          -C "$checkout" rev-parse HEAD 2>/dev/null || true)
-        if [ "$current" = "$revision" ]; then
+          -C "$checkout" rev-parse --verify --quiet HEAD 2>/dev/null || true)
+        if [ "$current" = "$revision" ] ||
+          { [ -n "$current" ] &&
+            ! printf '%s\n' "$revision" | grep -Eq '^[0-9a-fA-F]{40}$'; }; then
           continue
         fi
         git -c core.fsmonitor=false -c core.untrackedCache=false \
