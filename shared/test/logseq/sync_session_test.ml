@@ -127,7 +127,13 @@ let saved_cursor path =
   | Some checkpoint -> Some checkpoint.Checkpoint.applied_server_t
   | None -> None
 
-let snapshot_import_failure_is_atomic_and_events_persist_cursor () =
+let restored_title path =
+  let db = expect_ok (Store.restore_db path) in
+  List.map
+    (fun (datom : Ds.datom) -> datom.v)
+    (Ds.Db.datoms db Ds.Aevt ~a:"block/title" () |> List.of_seq)
+
+let snapshot_import_rejects_truncated_frames_and_keeps_active_graph () =
   let body =
     "{\"ok\":true,\"key\":\"stream/graph-1.snapshot\",\"url\":\"https://sync.example/sync/graph-1/snapshot/stream\",\"content-encoding\":\"gzip\",\"t\":48192,\"schema-version\":\"65.33\",\"row-count\":5}"
   in
@@ -144,7 +150,8 @@ let snapshot_import_failure_is_atomic_and_events_persist_cursor () =
     in
     let original = expect_ok (Store.read_row active 0) in
     check_eq completed.Snapshot.applied_server_t 48192;
-    ignore (expect_ok (Store.restore_db active));
+    check_eq ~msg:"initial snapshot restores its title" (restored_title active)
+      [ Ds.String "Local title" ];
     check_eq (saved_cursor saved) (Some 48192);
     write_file download "\x00\x00\x00\nbroken";
     check_error
@@ -153,6 +160,38 @@ let snapshot_import_failure_is_atomic_and_events_persist_cursor () =
     check_eq (expect_ok (Store.read_row active 0)) original;
     check_eq (saved_cursor saved) (Some 48192);
     check_eq (Sys.file_exists (Store.staging_path active)) false;
+    let changed_metadata =
+      expect_ok
+        (Session.decode_snapshot_metadata
+           "{\"ok\":true,\"url\":\"https://sync.example/snapshot\",\"t\":48204,\"schema-version\":\"65.33\",\"row-count\":5}")
+    in
+    write_file download
+      (fixture_wire "Replacement title" ^ "\x00\x00\x00\x40truncated");
+    check_error
+      ~msg:"late truncated frame is rejected"
+      (Session.import_snapshot_file None "graph-1" active saved changed_metadata
+         download);
+    check_eq ~msg:"late truncated frame keeps the restored old title"
+      (restored_title active) [ Ds.String "Local title" ];
+    check_eq ~msg:"late truncated frame keeps the durable old cursor"
+      (saved_cursor saved) (Some 48192);
+    check_eq ~msg:"late truncated frame removes staging"
+      (Sys.file_exists (Store.staging_path active)) false;
+    write_file download (fixture_wire "Replacement title");
+    let replaced =
+      expect_ok
+        ~msg:"replacement snapshot imports"
+        (Session.import_snapshot_file None "graph-1" active saved changed_metadata
+           download)
+    in
+    check_eq ~msg:"replacement reports the new cursor"
+      replaced.Snapshot.applied_server_t 48204;
+    check_eq ~msg:"replacement restores the new title" (restored_title active)
+      [ Ds.String "Replacement title" ];
+    check_eq ~msg:"replacement persists the new cursor" (saved_cursor saved)
+      (Some 48204);
+    check_eq ~msg:"replacement removes staging"
+      (Sys.file_exists (Store.staging_path active)) false;
     ignore (expect_ok (Store.restore_conn active)))
 
 let decrypt value =
@@ -236,8 +275,8 @@ let cases =
   [
     case "metadata rejects invalid fields" metadata_rejects_invalid_fields;
     case "metadata encoding is optional" metadata_encoding_is_optional;
-    case "snapshot import failure is atomic and events persist cursor"
-      snapshot_import_failure_is_atomic_and_events_persist_cursor;
+    case "snapshot import rejects truncated frames and keeps active graph"
+      snapshot_import_rejects_truncated_frames_and_keeps_active_graph;
     case "encrypted snapshot persists only plaintext"
       encrypted_snapshot_persists_only_plaintext;
     case "encrypted legacy built-in titles are also decrypted"
