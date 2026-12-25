@@ -94,6 +94,8 @@ printf 'invoked\n' > "$EXPECTED_MARKER"
 EOF
 chmod 700 "$fixture/prefix/bin/ocamlc" "$fixture/fake-dune"
 expected_workspace="$fixture/_build/dune-workspace.mobile"
+special_switch='fixture switch & pipe | quote " back \ %{brace}'
+expected_literal='fixture switch & pipe | quote \" back \\ \%{brace}'
 wrapper_output=$(
   env \
     EXPECTED_ROOT="$fixture" \
@@ -104,7 +106,7 @@ wrapper_output=$(
     EXPECTED_MARKER="$fixture/dune-invoked" \
     DUNE="$fixture/fake-dune" \
     DUNE_PROFILE=release \
-    LOGSEQ_OPAM_SWITCH=fixture-switch \
+    LOGSEQ_OPAM_SWITCH="$special_switch" \
     OPAM_SWITCH_PREFIX=/should/not/reach/dune \
     OCAMLPATH=/should/not/reach/dune \
     bash "$fixture/scripts/build-mobile-ocaml.sh" "$fixture/prefix" ios_simulator
@@ -117,7 +119,10 @@ wrapper_output=$(
   echo "error: mobile Dune workspace was not generated" >&2
   exit 1
 }
-grep -Fq '(switch fixture-switch)' "$expected_workspace"
+grep -Fq "(switch \"$expected_literal\")" "$expected_workspace" || {
+  echo "error: switch path was not serialized as one Dune string literal" >&2
+  exit 1
+}
 [[ $wrapper_output == "$fixture/_build/ios_simulator/shared/native/logseq_mobile_entry.exe.o" ]] || {
   echo "error: mobile OCaml builder returned unexpected output: $wrapper_output" >&2
   exit 1

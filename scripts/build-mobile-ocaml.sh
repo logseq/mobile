@@ -35,8 +35,18 @@ workspace="$repo_root/dune-workspace.mobile"
 if [[ -n $switch ]]; then
   workspace="$repo_root/_build/dune-workspace.mobile"
   mkdir -p "$(dirname "$workspace")"
-  sed "s|(switch [^)]*)|(switch $switch)|" \
-    "$repo_root/dune-workspace.mobile" > "$workspace"
+  escaped=${switch//\\/\\\\}
+  escaped=${escaped//\"/\\\"}
+  escaped=${escaped//%/\\%}
+  escaped=${escaped//$'\t'/\\t}
+  escaped=${escaped//$'\n'/\\n}
+  escaped=${escaped//$'\r'/\\r}
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line == *'(switch '* ]]; then
+      line="${line%%'(switch '*}(switch \"$escaped\")${line#*')'}"
+    fi
+    printf '%s\n' "$line"
+  done < "$repo_root/dune-workspace.mobile" > "$workspace"
 fi
 
 echo "build-mobile-ocaml: dune=$dune workspace=$workspace" >&2
