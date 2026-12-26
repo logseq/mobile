@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[3]
 CONFIGURATION = os.environ.get("LOGSEQ_IOS_CONFIGURATION", "debug")
 if CONFIGURATION not in ("debug", "release"):
     raise SystemExit("LOGSEQ_IOS_CONFIGURATION must be debug or release")
-SWIFT_SCRATCH = Path(os.environ.get("LOGSEQ_IOS_SWIFT_SCRATCH_PATH", ROOT / "apple/.build"))
+SWIFT_SCRATCH = Path(os.environ.get("LOGSEQ_IOS_SWIFT_SCRATCH_PATH") or (ROOT / "apple/.build"))
 BUILD = SWIFT_SCRATCH / "arm64-apple-ios-simulator" / CONFIGURATION
 SIMULATOR = os.environ.get("LOGSEQ_IOS_SIMULATOR", "booted")
 BUNDLE = "com.logseq.logseq.RuntimeCheck"
@@ -152,10 +152,15 @@ import SwiftUI
             "application-identifier": identifier,
             "keychain-access-groups": [f"{team}.*" if legacy_keychain else identifier],
         }))
-        runtime = Path((core / "native-link-inputs.txt").read_text().split(":", 1)[0])
+        manifest = core / "native-link-inputs.txt"
+        if not manifest.is_file():
+            raise SystemExit("The app build's native link manifest is missing; rebuild the simulator app")
+        link_inputs = manifest.read_text().rstrip("\r\n").split(":")
+        if len(link_inputs) != 5:
+            raise SystemExit("The app build's native link manifest is invalid; rebuild the simulator app")
+        runtime = Path(link_inputs[0])
         if not runtime.is_file():
             raise SystemExit("The app build's native core object is missing; rebuild the simulator app")
-        toolchain = ROOT / "_build/apple-toolchains/ios"
         optimization = ["-O"] if CONFIGURATION == "release" else []
         runtime_exports = ["-Xlinker", "-export_dynamic"]
         for symbol in ("_logseq_https_send", "_logseq_https_upload_file", "_logseq_crypto_call", "_logseq_metric_log", "_logseq_graph_import_progress"):
@@ -176,10 +181,7 @@ import SwiftUI
              "-target", "arm64-apple-ios17.0-simulator", "-I", str(BUILD / "Modules"),
              "-I", str(BUILD / "LogseqCoreABI.build"),
              *sentry_args,
-             str(source), *objects, *testing_args, str(runtime),
-             str(core / "logseq_https_darwin.o"), str(core / "logseq_crypto_darwin.o"),
-             str(toolchain / "arm64-apple-ios17.0-simulator-5.5.2/lib/ocaml/libthreadsnat.a"),
-             "-L" + str(toolchain / "libffi-arm64-apple-ios17.0-simulator/lib"),
+             str(source), *objects, *testing_args, *link_inputs,
              "-lffi", "-lsqlite3", "-lz", "-framework", "Security", *runtime_exports,
              "-Xlinker", "-sectcreate", "-Xlinker", "__TEXT", "-Xlinker", "__entitlements",
              "-Xlinker", str(entitlements), "-o", str(app / "RuntimeCheck")])
