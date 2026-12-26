@@ -44,6 +44,7 @@ val migrate_graph_checkpoint :
     SQLite database when SQLite has no checkpoint yet. An existing SQLite
     checkpoint is never overwritten, and the legacy file is removed only after
     the SQLite transaction commits. Registration scans pass
-    [skip_invalid_legacy:true] so one malformed legacy payload stays in place
-    without blocking startup; real read or write failures still return an
-    error for retry. Individual opens keep the explicit payload error. *)
+    [skip_invalid_legacy:true] so one malformed legacy payload or corrupt graph
+    database (SQLite CORRUPT/NOTADB) stays in place without blocking startup;
+    real I/O, lock, schema, or write failures still return an error for retry.
+    Individual opens keep the explicit payload or corruption error. *)

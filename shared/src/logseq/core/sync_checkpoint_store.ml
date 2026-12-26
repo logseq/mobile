@@ -1,7 +1,27 @@
 module Db = Sqlite3
 
+type read_error =
+  | Corrupt_database of Db.Rc.t * string
+  | Read_failure of string
+
+let read_error_message = function
+  | Corrupt_database (_, message) | Read_failure message -> message
+
 let rc_result db rc =
   if Db.Rc.is_success rc then Ok () else Error (Db.errmsg db)
+
+let rc_read_result db rc =
+  if Db.Rc.is_success rc then Ok ()
+  else
+    let message = Db.errmsg db in
+    match rc with
+    | Db.Rc.CORRUPT | Db.Rc.NOTADB -> Error (Corrupt_database (rc, message))
+    | _ -> Error (Read_failure message)
+
+let exception_read_error db message =
+  match Db.errcode db with
+  | (Db.Rc.CORRUPT | Db.Rc.NOTADB) as rc -> Corrupt_database (rc, message)
+  | _ -> Read_failure message
 
 let create_sql =
   "CREATE TABLE IF NOT EXISTS sync_meta(singleton INTEGER PRIMARY KEY \
@@ -22,7 +42,7 @@ let expected_columns =
 let table_contract db =
   let columns = ref [] in
   match
-    rc_result db
+    rc_read_result db
       (Db.exec db "PRAGMA table_info(sync_meta)" ~cb:(fun row _ ->
          if Array.length row >= 6 then
            columns := (row.(1), row.(2), row.(3), row.(5)) :: !columns))
@@ -30,7 +50,7 @@ let table_contract db =
   | Error _ as error -> error
   | Ok () ->
     if List.rev !columns = expected_columns then Ok ()
-    else Error "unexpected sync_meta table contract"
+    else Error (Read_failure "unexpected sync_meta table contract")
 
 let table_exists db =
   let found = ref false in
@@ -41,14 +61,14 @@ let table_exists db =
       ~cb:(fun _ _ -> found := true)
   with
   | rc when Db.Rc.is_success rc -> Ok !found
-  | rc -> rc_result db rc |> Result.map (fun () -> !found)
+  | rc -> rc_read_result db rc |> Result.map (fun () -> !found)
 
 let ensure_schema db =
   match rc_result db (Db.exec db create_sql) with
   | Error _ as error -> error
-  | Ok () -> table_contract db
+  | Ok () -> table_contract db |> Result.map_error read_error_message
 
-let read_database db =
+let read_database_typed db =
   let ( let* ) = Result.bind in
   let* exists = table_exists db in
   if not exists then Ok None
@@ -74,15 +94,16 @@ let read_database db =
               if Int64.compare value 0L >= 0
                  && Int64.compare value (Int64.of_int max_int) <= 0
               then Ok (Int64.to_int value)
-              else Error "sync_meta cursor is negative or too large"
-            | _ -> Error "sync_meta cursor is not an integer"
+              else Error (Read_failure "sync_meta cursor is negative or too large")
+            | _ -> Error (Read_failure "sync_meta cursor is not an integer")
           in
           let* applied_server_t = applied_server_t in
           if format_version <> 1 then
-            Error "unsupported sync_meta format version"
-          else if graph_id = "" then Error "sync_meta graph id is empty"
+            Error (Read_failure "unsupported sync_meta format version")
+          else if graph_id = "" then
+            Error (Read_failure "sync_meta graph id is empty")
           else if schema_version = "" then
-            Error "sync_meta schema version is empty"
+            Error (Read_failure "sync_meta schema version is empty")
           else
             (match Db.step statement with
              | Db.Rc.DONE ->
@@ -90,9 +111,20 @@ let read_database db =
                  (Some
                     (Sync_checkpoint.create graph_id schema_version
                        applied_server_t))
-             | _ -> Error "sync_meta must contain exactly one row")
+             | Db.Rc.ROW ->
+               Error (Read_failure "sync_meta must contain exactly one row")
+             | rc ->
+               (match rc_read_result db rc with
+                | Error _ as error -> error
+                | Ok () -> Error (Read_failure "sync_meta must contain exactly one row")))
         | Db.Rc.DONE -> Ok None
-        | _ -> Error (Db.errmsg db))
+        | rc ->
+          (match rc_read_result db rc with
+           | Error _ as error -> error
+           | Ok () -> Ok None))
+
+let read_database db =
+  read_database_typed db |> Result.map_error read_error_message
 
 type checkpoint_import =
   | Existing of Sync_checkpoint.sync_checkpoint
@@ -179,21 +211,39 @@ let import_path_if_absent path checkpoint =
   | error ->
     Error ("write sync checkpoint " ^ path ^ ": " ^ Printexc.to_string error)
 
-let read_path path =
+let read_path_typed path =
   if not (Sys.file_exists path) then Ok None
   else
+    let prefix = "read sync checkpoint " ^ path ^ ": " in
+    let prefixed = function
+      | Corrupt_database (rc, message) ->
+        Corrupt_database (rc, prefix ^ message)
+      | Read_failure message -> Read_failure (prefix ^ message)
+    in
     try
       let db = Db.db_open ~mode:`NO_CREATE path in
-      Fun.protect
-        ~finally:(fun () -> ignore (Db.db_close db))
-        (fun () ->
-          Db.busy_timeout db 5000;
-          match rc_result db (Db.exec db "PRAGMA query_only = ON") with
-          | Error _ as error -> error
-          | Ok () -> read_database db)
+      let result =
+        Fun.protect
+          ~finally:(fun () -> ignore (Db.db_close db))
+          (fun () ->
+            try
+              Db.busy_timeout db 5000;
+              match rc_read_result db (Db.exec db "PRAGMA query_only = ON") with
+              | Error _ as error -> error
+              | Ok () -> read_database_typed db
+            with
+            | Db.Error message
+            | Db.SqliteError message
+            | Db.InternalError message ->
+              Error (exception_read_error db message)
+            | error -> Error (Read_failure (Printexc.to_string error)))
+      in
+      Result.map_error prefixed result
     with
     | Db.Error message | Db.SqliteError message | Db.InternalError message ->
-      Error ("read sync checkpoint " ^ path ^ ": " ^ message)
+      Error (Read_failure (prefix ^ message))
     | error ->
-      Error
-        ("read sync checkpoint " ^ path ^ ": " ^ Printexc.to_string error)
+      Error (Read_failure (prefix ^ Printexc.to_string error))
+
+let read_path path =
+  read_path_typed path |> Result.map_error read_error_message

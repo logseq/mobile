@@ -4,11 +4,21 @@ type checkpoint_import =
   | Existing of Sync_checkpoint.sync_checkpoint
   | Imported
 
+type read_error =
+  | Corrupt_database of Sqlite3.Rc.t * string
+  | Read_failure of string
+
+val read_error_message : read_error -> string
 val ensure_schema : Sqlite3.db -> (unit, string) result
 val read_database :
   Sqlite3.db -> (Sync_checkpoint.sync_checkpoint option, string) result
 val read_path :
   string -> (Sync_checkpoint.sync_checkpoint option, string) result
+(* Like [read_path], but classifies SQLite [CORRUPT] and [NOTADB] failures as
+   [Corrupt_database] instead of hiding them in a message. Other I/O, lock,
+   and schema failures remain [Read_failure]. *)
+val read_path_typed :
+  string -> (Sync_checkpoint.sync_checkpoint option, read_error) result
 val write_database :
   Sqlite3.db -> Sync_checkpoint.sync_checkpoint -> (unit, string) result
 

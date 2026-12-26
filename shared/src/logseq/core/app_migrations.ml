@@ -62,35 +62,46 @@ let migrate_graph_checkpoint ?graph_id ?(skip_invalid_legacy = false)
       let* () = validate_graph_id graph_id checkpoint in
       Error "graph database is missing for legacy sync checkpoint"
   else
-    let* stored = Sync_checkpoint_store.read_path active_path in
-    match stored with
-    | Some checkpoint ->
-      (* Valid SQLite state is authoritative. Leftover legacy bytes, even
-         malformed ones, are stale and never parsed or allowed to overwrite it. *)
-      let* () = validate_graph_id graph_id checkpoint in
-      remove_legacy legacy_checkpoint_path
-    | None ->
-      let* legacy =
-        read_legacy ~skip_invalid:skip_invalid_legacy legacy_checkpoint_path
+    match Sync_checkpoint_store.read_path_typed active_path with
+    | Error (Sync_checkpoint_store.Corrupt_database _)
+      when skip_invalid_legacy ->
+      (* Preserve the corrupt database and legacy checkpoint untouched. An
+         explicit graph open reports the error, and a repaired database retries
+         this import lazily. Real I/O, lock and schema failures still abort. *)
+      Ok ()
+    | stored ->
+      let* stored =
+        stored
+        |> Result.map_error Sync_checkpoint_store.read_error_message
       in
-      (match legacy with
-       | None -> Ok ()
+      (match stored with
        | Some checkpoint ->
+         (* Valid SQLite state is authoritative. Leftover legacy bytes, even
+            malformed ones, are stale and never parsed or allowed to overwrite it. *)
          let* () = validate_graph_id graph_id checkpoint in
-         if not (regular_file active_path) then
-           Error "graph database is missing for legacy sync checkpoint"
-         else
-           let* imported =
-             Sync_checkpoint_store.import_path_if_absent active_path
-               checkpoint
-           in
-           let* () =
-             match imported with
-             | Sync_checkpoint_store.Existing stored ->
-               validate_graph_id graph_id stored
-             | Sync_checkpoint_store.Imported -> Ok ()
-           in
-           remove_legacy legacy_checkpoint_path)
+         remove_legacy legacy_checkpoint_path
+       | None ->
+         let* legacy =
+           read_legacy ~skip_invalid:skip_invalid_legacy legacy_checkpoint_path
+         in
+         (match legacy with
+          | None -> Ok ()
+          | Some checkpoint ->
+            let* () = validate_graph_id graph_id checkpoint in
+            if not (regular_file active_path) then
+              Error "graph database is missing for legacy sync checkpoint"
+            else
+              let* imported =
+                Sync_checkpoint_store.import_path_if_absent active_path
+                  checkpoint
+              in
+              let* () =
+                match imported with
+                | Sync_checkpoint_store.Existing stored ->
+                  validate_graph_id graph_id stored
+                | Sync_checkpoint_store.Imported -> Ok ()
+              in
+              remove_legacy legacy_checkpoint_path))
 
 let graph_directories graphs_directory =
   if not (regular_directory graphs_directory) then Ok []
