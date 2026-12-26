@@ -50,7 +50,10 @@ mkdir -p "$core_build_dir"
 exec 9>>"$core_build_dir/../.build-lock"
 python3 -c 'import fcntl; fcntl.flock(9, fcntl.LOCK_EX)'
 
-if [[ ! -x $target_prefix/bin/ocamlopt.opt ]]; then
+if [[ -n ${LOGSEQ_IOS_TOOLCHAIN_PREFIX:-} ]]; then
+  [[ -x $target_prefix/bin/ocamlopt.opt ]] \
+    || die "LOGSEQ_IOS_TOOLCHAIN_PREFIX has no executable OCaml compiler at $target_prefix/bin/ocamlopt.opt"
+elif [[ ! -f $target_prefix/.logseq-toolchain-complete || ! -x $target_prefix/bin/ocamlopt.opt ]]; then
   "$repo_root/scripts/bootstrap-ios-ocaml.sh" simulator >/dev/null
 fi
 

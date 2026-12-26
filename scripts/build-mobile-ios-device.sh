@@ -116,7 +116,10 @@ if [[ ${LOGSEQ_IOS_LINK_INPUTS_ONLY:-0} != 1 ]]; then
   fi
 fi
 
-if [[ ! -x $target_prefix/bin/ocamlopt.opt ]]; then
+if [[ -n ${LOGSEQ_IOS_TOOLCHAIN_PREFIX:-} ]]; then
+  [[ -x $target_prefix/bin/ocamlopt.opt ]] \
+    || die "LOGSEQ_IOS_TOOLCHAIN_PREFIX has no executable OCaml compiler at $target_prefix/bin/ocamlopt.opt"
+elif [[ ! -f $target_prefix/.logseq-toolchain-complete || ! -x $target_prefix/bin/ocamlopt.opt ]]; then
   "$repo_root/scripts/bootstrap-ios-ocaml.sh" device >/dev/null
 fi
 
