@@ -100,11 +100,12 @@ let database_open_failure_propagates_without_replacing_the_rpc_session () =
   with_host (fun host dir ->
        ignore (Mobile_session.call host (open_request (Filename.concat dir "catalog.sqlite")));
        let previous = !(host.Mobile_session.session) in
+       let invalid_catalog = Filename.concat dir "catalog-directory" in
+       Unix.mkdir invalid_catalog 0o700;
        check
          (try
              ignore
-               (Mobile_session.call host
-                  (open_request (Filename.concat dir "missing/catalog.sqlite")));
+               (Mobile_session.call host (open_request invalid_catalog));
              false
            with Failure _ -> true);
        check (previous == !(host.Mobile_session.session));

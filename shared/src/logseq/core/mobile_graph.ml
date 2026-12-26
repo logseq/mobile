@@ -305,8 +305,8 @@ let open_paths (host : mobile_graph) graph_id active_path checkpoint_path
   let started = Unix.gettimeofday () in
   let ( let* ) = Result.bind in
   let* () =
-    Graph_migrations.run ~active_path
-      ~legacy_checkpoint_path:checkpoint_path ~graph_id
+    App_migrations.migrate_graph_checkpoint ~graph_id ~active_path
+      ~legacy_checkpoint_path:checkpoint_path ()
   in
   let* saved = Sync_checkpoint_store.read_path active_path in
   report_open started "checkpoint_loaded";

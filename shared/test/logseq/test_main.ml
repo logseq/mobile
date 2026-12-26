@@ -34,7 +34,7 @@ let () =
       "outliner", Outliner_test.cases;
       "snapshot", Snapshot_test.cases;
       "sync_checkpoint", Sync_checkpoint_test.cases;
-      "graph_migrations", Graph_migrations_test.cases;
+      "app_migrations", App_migrations_test.cases;
       "logseq_storage_codec", Logseq_storage_codec_test.cases;
       "sync_session", Sync_session_test.cases;
       "outliner_effects", Outliner_effects_test.cases;

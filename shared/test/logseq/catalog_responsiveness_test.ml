@@ -145,6 +145,11 @@ let write_checkpoint path graph_id =
   | Ok () -> ()
   | Error message -> fail message
 
+let write_sqlite_checkpoint path graph_id =
+  match Graph_store.write_checkpoint path (Sync_checkpoint.create graph_id "65.34" 0) with
+  | Ok () -> ()
+  | Error message -> fail message
+
 let write_real_graph directory =
   let active = Filename.concat directory "graph.sqlite" in
   Graph_sqlite.prepare_staging active;
@@ -203,9 +208,8 @@ let omission_retains_downloaded_graph_in_mobile_storage_across_restart () =
     let field_dir = Filename.concat graphs_root "opaque-copy-name" in
     Unix.mkdir field_dir 0o700;
     let active = write_real_graph field_dir in
-    let checkpoint = Filename.concat field_dir "sync.checkpoint" in
-    write_checkpoint checkpoint "field-1";
-    let active_bytes = read_file active and checkpoint_bytes = read_file checkpoint in
+    write_sqlite_checkpoint active "field-1";
+    let active_bytes = read_file active in
     let control_body =
       {|{"graphs":[{"graph-id":"control-1","graph-name":"Control","graph-e2ee?":false,"graph-ready-for-use?":true,"role":"manager"}]}|} in
     let session = open_mobile host catalog_path in
@@ -217,8 +221,7 @@ let omission_retains_downloaded_graph_in_mobile_storage_across_restart () =
       ~name:"Field Notes" ~schema_version:(Some "65.34") ~e2ee:true ~ready:true
       (find_graph session "field-1");
     check_eq ~msg:"remote-only graph is dropped" (find_graph session "cloud-1") None;
-    check_eq ~msg:"local files unchanged" (read_file active, read_file checkpoint)
-      (active_bytes, checkpoint_bytes);
+    check_eq ~msg:"local files unchanged" (read_file active) active_bytes;
     let restarted = open_mobile host catalog_path in
     check_local_graph ~msg:"restart preserves retained graph"
       ~name:"Field Notes" ~schema_version:(Some "65.34") ~e2ee:true ~ready:true
@@ -247,17 +250,17 @@ let omission_requires_valid_local_evidence () =
     ignore (active outside "outside-db");
     write_checkpoint (Filename.concat outside "sync.checkpoint") "symlink-dir";
     let good = directory "unrelated-folder-name" in
-    ignore (active good "not a graph database");
+    ignore (write_real_graph good);
     write_checkpoint (Filename.concat good "sync.checkpoint") "good";
     let missing_db = directory "missing-db" in
     write_checkpoint (Filename.concat missing_db "sync.checkpoint") "missing-db";
     let missing_checkpoint = directory "missing-checkpoint" in
     ignore (active missing_checkpoint "db");
     let bad_checkpoint = directory "bad-checkpoint" in
-    ignore (active bad_checkpoint "db");
+    ignore (write_real_graph bad_checkpoint);
     write_file (Filename.concat bad_checkpoint "sync.checkpoint") "not a checkpoint";
     let wrong_id = directory "wrong-id" in
-    ignore (active wrong_id "db");
+    ignore (write_real_graph wrong_id);
     write_checkpoint (Filename.concat wrong_id "sync.checkpoint") "different-id";
     Unix.symlink outside (Filename.concat graphs_root "symlink-dir");
     let symlink_db = directory "symlink-db" in

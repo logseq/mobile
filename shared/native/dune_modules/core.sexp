@@ -77,7 +77,7 @@
 "Mobile_payload"
 "Sync_checkpoint"
 "Sync_checkpoint_store"
-"Graph_migrations"
+"App_migrations"
 "Sync_tx"
 "Sync_session"
 "Sync_driver"

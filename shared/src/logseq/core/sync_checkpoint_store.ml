@@ -94,6 +94,10 @@ let read_database db =
         | Db.Rc.DONE -> Ok None
         | _ -> Error (Db.errmsg db))
 
+type checkpoint_import =
+  | Existing of Sync_checkpoint.sync_checkpoint
+  | Imported
+
 let validate checkpoint =
   if checkpoint.Sync_checkpoint.graph_id = "" then
     Error "graph sync checkpoint graph id is empty"
@@ -144,9 +148,9 @@ let transaction db f =
   | Error _ as error -> error
   | Ok () ->
     (match f () with
-     | Ok () as result ->
+     | Ok value ->
        (match rc_result db (Db.exec db "COMMIT") with
-        | Ok () -> result
+        | Ok () -> Ok value
         | Error _ as error ->
           ignore (Db.exec db "ROLLBACK");
           error)
@@ -154,20 +158,26 @@ let transaction db f =
        ignore (Db.exec db "ROLLBACK");
        error)
 
-let write_path path checkpoint =
+let import_path_if_absent path checkpoint =
   try
-    let db = Db.db_open path in
+    let db = Db.db_open ~mode:`NO_CREATE path in
     Fun.protect
       ~finally:(fun () -> ignore (Db.db_close db))
       (fun () ->
         Db.busy_timeout db 5000;
-        transaction db (fun () -> write_database db checkpoint))
+        transaction db (fun () ->
+            let ( let* ) = Result.bind in
+            let* stored = read_database db in
+            match stored with
+            | Some existing -> Ok (Existing existing)
+            | None ->
+              let* () = write_database db checkpoint in
+              Ok Imported))
   with
   | Db.Error message | Db.SqliteError message | Db.InternalError message ->
     Error ("write sync checkpoint " ^ path ^ ": " ^ message)
   | error ->
-    Error
-      ("write sync checkpoint " ^ path ^ ": " ^ Printexc.to_string error)
+    Error ("write sync checkpoint " ^ path ^ ": " ^ Printexc.to_string error)
 
 let read_path path =
   if not (Sys.file_exists path) then Ok None

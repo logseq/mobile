@@ -244,6 +244,10 @@ let create ?show_journal_tasks ?all_tasks_request ?task_lookback ?show_notificat
     { !(session.Types.state) with Types.sidebar_deferred = true };
   { database; keyring = ring; session = ref session }
 
+let ensure_installation_migrations catalog_path =
+  App_migrations.run
+    ~application_support_directory:(Filename.dirname catalog_path)
+
 let shortcut_graphs catalog =
   match Sqlite.restore_string catalog graph_catalog_address with
   | Some body -> Api.graphs_from_graphs_body body
@@ -293,6 +297,7 @@ let shortcut_action host action payload =
          let* () = checked
            (if Sys.file_exists path && checkpoint_ready then Ok ()
             else Error "The selected graph is not downloaded") in
+         let* () = checked (ensure_installation_migrations path) in
          (* The foreground host may be editing or syncing another graph. *)
          let database = Database.create (Graph.create host.database.graph.crypto) in
          Fun.protect ~finally:(fun () -> Database.close database) (fun () ->
@@ -315,15 +320,19 @@ let shortcut_action host action payload =
 let call (host : mobile_session) request =
   match Payload.database_open_path request with
   | Some path ->
-    let catalog = Database.open_catalog host.database path in
-    let options = Types.host !(host.session) in
-    let session = create_rpc_session ?show_journal_tasks:options.show_journal_tasks
-      ?all_tasks_request:options.all_tasks_request ?task_lookback:options.task_lookback
-      ?show_notifications:options.show_notifications host.database host.keyring (Some catalog) in
-    session.Types.state :=
-      { !(session.Types.state) with Types.sidebar_deferred = true };
-    host.session := session;
-    Rpc.call session snapshot_request
+    (match ensure_installation_migrations path with
+     | Error message ->
+       Rpc_wire.failure "app_migrations_failed" message
+     | Ok () ->
+       let catalog = Database.open_catalog host.database path in
+       let options = Types.host !(host.session) in
+       let session = create_rpc_session ?show_journal_tasks:options.show_journal_tasks
+         ?all_tasks_request:options.all_tasks_request ?task_lookback:options.task_lookback
+         ?show_notifications:options.show_notifications host.database host.keyring (Some catalog) in
+       session.Types.state :=
+         { !(session.Types.state) with Types.sidebar_deferred = true };
+       host.session := session;
+       Rpc.call session snapshot_request)
   | None ->
     let session = !(host.session) in
     Rpc_wire.call (fun () -> Rpc.snapshot_visible session)

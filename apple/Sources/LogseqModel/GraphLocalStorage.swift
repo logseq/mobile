@@ -63,8 +63,11 @@ public enum LogseqGraphLocalStorage {
     }
 
     private static func sqliteCheckpointIdentity(graphDatabase: URL) -> SQLiteCheckpointIdentity {
+        guard FileManager.default.fileExists(atPath: graphDatabase.path) else { return .missing }
         var connection: OpaquePointer?
-        let openResult = sqlite3_open_v2(graphDatabase.path, &connection, SQLITE_OPEN_READONLY, nil)
+        // Read-write without CREATE lets SQLite recover a hot rollback journal
+        // without creating a missing database file during discovery.
+        let openResult = sqlite3_open_v2(graphDatabase.path, &connection, SQLITE_OPEN_READWRITE, nil)
         guard openResult == SQLITE_OK, let connection else {
             if let connection { sqlite3_close(connection) }
             return .missing
