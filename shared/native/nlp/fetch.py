@@ -1,5 +1,6 @@
 """Fetch checksum-pinned QuickJS, Chrono, CodeMirror and BigNumber build dependencies."""
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -13,11 +14,20 @@ import urllib.request
 from bundle_syntax import bundle_syntax
 
 
+def download(url):
+    try:
+        with urllib.request.urlopen(url, timeout=60) as response:
+            return response.read()
+    except http.client.IncompleteRead:
+        with urllib.request.urlopen(url, timeout=60) as response:
+            return response.read()
+
+
 def archive(spec):
     cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "logseq/native-dependencies"
     cache.mkdir(parents=True, exist_ok=True)
     target = cache / spec["sha256"]
-    data = target.read_bytes() if target.exists() else urllib.request.urlopen(spec["url"], timeout=60).read()
+    data = target.read_bytes() if target.exists() else download(spec["url"])
     if hashlib.sha256(data).hexdigest() != spec["sha256"]:
         raise RuntimeError("Dependency checksum mismatch: " + spec["url"])
     if not target.exists():
