@@ -41,11 +41,12 @@ class AndroidMeasurementTest(unittest.TestCase):
             if "dumpsys activity activities" in text:
                 return "topResumedActivity=ActivityRecord{123 u0 com.logseq.logseq/.MainActivity}"
             if "uiautomator" in text or "hierarchy.xml" in text:
-                row = 0 if mode == "stationary" else gestures
+                row = 0 if mode in ("stationary", "empty-middle") else gestures
                 dialog = '<node text="System UI isn’t responding" />' if mode == "anr" else ""
                 if mode == "responding-text":
                     dialog = '<node package="com.logseq.logseq" text="The colleague is responding" />'
-                return f'<hierarchy><node package="com.logseq.logseq" resource-id="list.outliner"><node text="Block {row}" resource-id="outliner.block.{row}" /></node>{dialog}</hierarchy>'
+                rows = "" if mode == "empty-middle" and gestures % 8 == 4 else f'<node text="Block {row}" resource-id="outliner.block.{row}" />'
+                return f'<hierarchy><node package="com.logseq.logseq" resource-id="list.outliner">{rows}</node>{dialog}</hierarchy>'
             if "gfxinfo" in text:
                 frames = 0 if mode == "zero-frames" else 120
                 return f"Total frames rendered: {frames}\nJanky frames: 6\n50th percentile: 12ms\n95th percentile: 32ms\n99th percentile: 48ms\n"
@@ -78,6 +79,9 @@ class AndroidMeasurementTest(unittest.TestCase):
 
     def test_rejects_nonmoving_list_even_when_app_has_frames(self):
         self.assertIn("movement", self.run_driver("stationary"))
+
+    def test_rejects_empty_midpoint_rows_even_when_frames_are_present(self):
+        self.assertIn("movement", self.run_driver("empty-middle"))
 
     def test_rejects_zero_frame_scroll(self):
         self.assertIn("no App frames", self.run_driver("zero-frames"))
