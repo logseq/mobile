@@ -154,47 +154,75 @@ let copy_app_tables source destination =
 let nullable_text value =
   match value with Some text -> Db.Data.TEXT text | None -> Db.Data.NULL
 
-let append_staging path rows =
-  with_db path (fun connection ->
-    batch connection
-      "INSERT INTO kvs (addr, content, addresses) VALUES (?, ?, ?) ON \
-       CONFLICT(addr) DO UPDATE SET content = excluded.content, addresses = \
-       excluded.addresses"
-      (List.map
-         (fun (row : Snapshot.snapshot_row) ->
-           [
-             Db.Data.INT (Int64.of_int row.addr);
-             Db.Data.TEXT row.content;
-             nullable_text row.addresses;
-           ])
-         rows))
-
 let decode_row statement =
   ( Db.column_text statement 0
   , match Db.column statement 1 with
     | Db.Data.NULL -> None
     | _ -> Some (Db.column_text statement 1) )
 
-let read_stored_row path address =
+let append_staging_rows connection rows =
+  with_statement connection
+    "INSERT INTO kvs (addr, content, addresses) VALUES (?, ?, ?) ON \
+     CONFLICT(addr) DO UPDATE SET content = excluded.content, addresses = \
+     excluded.addresses"
+    (fun statement ->
+      List.iter
+        (fun (row : Snapshot.snapshot_row) ->
+          bind_values connection statement
+            [
+              Db.Data.INT (Int64.of_int row.addr);
+              Db.Data.TEXT row.content;
+              nullable_text row.addresses;
+            ];
+          check connection "writing graph row" (Db.step statement);
+          check connection "resetting graph statement" (Db.reset statement);
+          check connection "clearing graph bindings"
+            (Db.clear_bindings statement))
+        rows)
+
+let append_staging_on connection rows =
+  append_staging_rows connection rows
+
+let append_staging path rows =
   with_db path (fun connection ->
-    match
-      query connection
-        "SELECT content, addresses FROM kvs WHERE addr = ?"
-        [ Db.Data.INT (Int64.of_int address) ]
-        decode_row
-    with
-    | row :: _ -> Some row
-    | [] -> None)
+    transaction connection (fun () -> append_staging_on connection rows))
+
+let read_stored_row_on connection address =
+  match
+    query connection
+      "SELECT content, addresses FROM kvs WHERE addr = ?"
+      [ Db.Data.INT (Int64.of_int address) ]
+      decode_row
+  with
+  | row :: _ -> Some row
+  | [] -> None
+
+let read_stored_row path address =
+  with_db path (fun connection -> read_stored_row_on connection address)
+
+let list_stored_addresses_on connection =
+  query connection "SELECT addr FROM kvs ORDER BY addr" []
+    (fun statement -> Db.column_int statement 0)
 
 let list_stored_addresses path =
-  with_db path (fun connection ->
-    query connection "SELECT addr FROM kvs ORDER BY addr" []
-      (fun statement -> Db.column_int statement 0))
+  with_db path (fun connection -> list_stored_addresses_on connection)
+
+let delete_stored_addresses_on connection addresses =
+  with_statement connection "DELETE FROM kvs WHERE addr = ?" (fun statement ->
+    List.iter
+      (fun address ->
+        bind_values connection statement
+          [ Db.Data.INT (Int64.of_int address) ];
+        check connection "deleting graph row" (Db.step statement);
+        check connection "resetting delete statement" (Db.reset statement);
+        check connection "clearing delete bindings"
+          (Db.clear_bindings statement))
+      addresses)
 
 let delete_stored_addresses path addresses =
   with_db path (fun connection ->
-    batch connection "DELETE FROM kvs WHERE addr = ?"
-      (List.map (fun address -> [ Db.Data.INT (Int64.of_int address) ]) addresses))
+    transaction connection (fun () ->
+        delete_stored_addresses_on connection addresses))
 
 type graph_reader =
   { connection : Db.db

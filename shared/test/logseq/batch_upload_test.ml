@@ -8,16 +8,26 @@ let require = function Ok value -> value | Error message -> fail message
 let uuid n = Printf.sprintf "00000000-0000-4000-8000-%012d" n
 
 let with_session f =
-  Fixture.with_runtime (fun path conn runtime ->
-    ignore (Datascript.reset_conn conn (Datascript.db_with
-      [Fixture.add 1 "block/uuid" (Datascript.Uuid (uuid 100));
-       Fixture.add 10 "block/uuid" (Datascript.Uuid (uuid 101))]
-      (Datascript.conn_db conn)));
+  Fixture.with_runtime (fun path original_conn _original_runtime ->
+    let base =
+      Datascript.db_with
+        [ Fixture.add 1 "block/uuid" (Datascript.Uuid (uuid 100));
+          Fixture.add 10 "block/uuid" (Datascript.Uuid (uuid 101)) ]
+        (Datascript.conn_db original_conn)
+    in
+    ignore
+      (Datascript.store ~storage:(Graph_store.storage path) base);
+    let conn, store_scope =
+      require (Graph_store.restore_conn_with_scope path)
+    in
+    let runtime =
+      Runtime.create path 42 conn Runtime.default_options
+    in
     Runtime.rebase runtime 42 [] [];
     let host = Mobile_session.create (fun _ -> fail "unexpected crypto call") in
     let graph = host.Mobile_session.database.Mobile_database.graph in
     let checkpoint = path ^ ".checkpoint" in
-    graph.current := Some { Mobile_graph.conn; read_runtime = runtime;
+    graph.current := Some { Mobile_graph.conn; store_scope; read_runtime = runtime;
       state = Sync_session.create_state "plain-1" "1" 42; checkpoint_path = checkpoint;
       graph_id = "plain-1"; e2ee = false };
     let options = Mobile_session.host_options host.database host.keyring None in

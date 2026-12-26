@@ -62,19 +62,38 @@ let downloaded_graph_ids_from_catalog catalog_path =
           if lstat_kind directory = Some Unix.S_DIR then begin
             let active = Filename.concat directory "graph.sqlite" in
             let checkpoint = Filename.concat directory "sync.checkpoint" in
-            if lstat_kind active = Some Unix.S_REG
-               && lstat_kind checkpoint = Some Unix.S_REG then
-              match Sync_checkpoint.load_checkpoint checkpoint with
-              | Ok (Some saved)
-                when not (String_kit.is_blank saved.Sync_checkpoint.graph_id) ->
-                if not (Hashtbl.mem seen saved.graph_id) then begin
-                  Hashtbl.replace seen saved.graph_id ();
-                  ids := saved.graph_id :: !ids
+            if lstat_kind active = Some Unix.S_REG then begin
+              let sqlite_id =
+                match Sync_checkpoint_store.read_path active with
+                | Ok (Some saved)
+                  when not (String_kit.is_blank saved.Sync_checkpoint.graph_id) ->
+                  Some saved.graph_id
+                | Ok (Some _) -> Some ""
+                | Ok None | Error _ -> None
+              in
+              let graph_id =
+                match sqlite_id with
+                | Some _ as found -> found
+                | None when lstat_kind checkpoint = Some Unix.S_REG ->
+                  (match Sync_checkpoint.load_checkpoint checkpoint with
+                   | Ok (Some saved)
+                     when not (String_kit.is_blank saved.Sync_checkpoint.graph_id) ->
+                     Some saved.graph_id
+                   | Error message
+                     when String_kit.starts_with ~prefix:"read checkpoint " message ->
+                     failwith
+                       ("Could not read local graph checkpoint: " ^ message)
+                   | _ -> None)
+                | None -> None
+              in
+              match graph_id with
+              | Some graph_id when graph_id <> "" ->
+                if not (Hashtbl.mem seen graph_id) then begin
+                  Hashtbl.replace seen graph_id ();
+                  ids := graph_id :: !ids
                 end
-              | Error message
-                when String_kit.starts_with ~prefix:"read checkpoint " message ->
-                failwith ("Could not read local graph checkpoint: " ^ message)
               | _ -> ()
+            end
           end
         end)
       entries;
@@ -264,8 +283,15 @@ let shortcut_action host action payload =
          let* base_url = checked (Wire.required_string fields "baseUrl") in
          let* active_path = checked (Wire.required_string fields "activePath") in
          let* checkpoint_path = checked (Wire.required_string fields "checkpointPath") in
+         let checkpoint_ready =
+           Sys.file_exists active_path
+           &&
+           match Sync_checkpoint_store.read_path active_path with
+           | Ok (Some saved) -> saved.Sync_checkpoint.graph_id = graph_id
+           | Ok None | Error _ -> Sys.file_exists checkpoint_path
+         in
          let* () = checked
-           (if List.for_all Sys.file_exists [path; active_path; checkpoint_path] then Ok ()
+           (if Sys.file_exists path && checkpoint_ready then Ok ()
             else Error "The selected graph is not downloaded") in
          (* The foreground host may be editing or syncing another graph. *)
          let database = Database.create (Graph.create host.database.graph.crypto) in

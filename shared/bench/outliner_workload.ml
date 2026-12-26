@@ -94,8 +94,9 @@ let with_session ?show_journal_tasks ?all_tasks_request ?show_notifications db f
       Graph_sqlite.prepare_staging path;
       let conn = Ds.conn_from_db db in
       let runtime = Runtime.create_base path 42 conn Runtime.default_options in
+      let store_scope = Graph_store.make_connection_scope path in
       host.database.graph.current := Some {
-        Mobile_graph.conn; state = Sync_session.create_state graph_id "bench" 42;
+        Mobile_graph.conn; store_scope; state = Sync_session.create_state graph_id "bench" 42;
         checkpoint_path; graph_id; e2ee = false; read_runtime = runtime };
       let journal_tasks = Journal_task_dates.create_cache () in
       let options =

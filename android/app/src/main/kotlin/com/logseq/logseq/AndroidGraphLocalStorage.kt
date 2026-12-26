@@ -1,5 +1,6 @@
 package com.logseq.logseq
 
+import android.database.sqlite.SQLiteDatabase
 import java.io.File
 import java.net.URLEncoder
 import org.json.JSONArray
@@ -49,18 +50,35 @@ internal object AndroidGraphLocalStorage {
         return destination
     }
 
+    private fun sqliteGraphId(directory: File): String? = runCatching {
+        val database = File(directory, "graph.sqlite")
+        if (!database.isFile) return@runCatching null
+        SQLiteDatabase.openDatabase(database.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+            db.rawQuery("SELECT graph_id FROM sync_meta WHERE singleton = 1 LIMIT 1", null).use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0)?.takeIf { it.isNotBlank() } else null
+            }
+        }
+    }.getOrNull()
+
+    private fun legacyGraphId(directory: File): String? {
+        val checkpointFile = File(directory, "sync.checkpoint")
+        if (!checkpointFile.isFile) return null
+        return runCatching {
+            val checkpoint = JSONTokener(checkpointFile.readText()).nextValue()
+            when (checkpoint) {
+                is JSONObject -> checkpoint.optString("~:graph-id").takeIf { it.isNotBlank() }
+                is JSONArray -> (1 until checkpoint.length() - 1 step 2)
+                    .firstOrNull { checkpoint.optString(it) == "~:graph-id" }
+                    ?.let { checkpoint.optString(it + 1).takeIf(String::isNotBlank) }
+                else -> null
+            }
+        }.getOrNull()
+    }
+
     // The checkpoint owns graph identity; names and UUIDs may both contain hyphens.
+    // SQLite state wins over leftover legacy bytes; legacy files keep older builds readable.
     fun localGraphIds(graphs: File): List<String> = graphs.listFiles().orEmpty()
-        .filter { it.isDirectory && File(it, "graph.sqlite").isFile && File(it, "sync.checkpoint").isFile }
-        .mapNotNull { directory ->
-            runCatching {
-                when (val checkpoint = JSONTokener(File(directory, "sync.checkpoint").readText()).nextValue()) {
-                    is JSONObject -> checkpoint.optString("~:graph-id").takeIf { it.isNotBlank() }
-                    is JSONArray -> (1 until checkpoint.length() - 1 step 2)
-                        .firstOrNull { checkpoint.optString(it) == "~:graph-id" }
-                        ?.let { checkpoint.optString(it + 1).takeIf(String::isNotBlank) }
-                    else -> null
-                }
-            }.getOrNull()
-        }.distinct().sorted()
+        .filter { it.isDirectory && File(it, "graph.sqlite").isFile }
+        .mapNotNull { directory -> sqliteGraphId(directory) ?: legacyGraphId(directory) }
+        .distinct().sorted()
 }

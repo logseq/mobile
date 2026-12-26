@@ -26,7 +26,7 @@ type runtime_state =
 
 type graph_runtime =
   { path : string
-  ; conn : Datascript.conn
+  ; mutable conn : Datascript.conn
   ; encrypt_title : string -> (string, string) result
   ; current_creator : unit -> Created_by.identity option
   ; search_index : Search_index.search_index option

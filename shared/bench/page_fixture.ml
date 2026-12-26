@@ -57,8 +57,8 @@ let () =
     |> List.fold_left (fun result operations -> List.rev_append operations result) [] |> List.rev in
   ignore (Ds.transact_conn conn transactions);
   ignore (Ds.store ~storage:(Graph_store.storage path) (Ds.conn_db conn));
-  (match Sync_checkpoint.save_checkpoint_atomic (directory ^ "/sync.checkpoint")
-    (Sync_checkpoint.create "uiregression" "65.34" 0) with
+  (match Graph_store.write_checkpoint path
+       (Sync_checkpoint.create "uiregression" "65.34" 0) with
    | Ok () -> () | Error error -> failwith error);
   let catalog = Sqlite.open_session (root ^ "/logseq.sqlite") in
   Sqlite.store_string catalog Mobile_session.graph_catalog_address

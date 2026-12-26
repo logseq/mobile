@@ -125,7 +125,7 @@ done
 for marker in \
   'tests/e2e/ios-local-graph-setup.yaml' \
   '__LOGSEQ_E2E_SETUP_FLOW__' \
-  'sync.checkpoint' \
+  'sync_meta' \
   'waiting for the graph snapshot import to finish'; do
   if ! grep -Fq "$marker" "$ios_e2e_script"; then
     echo "not ok - iOS Simulator E2E omits local graph setup: $marker" >&2

@@ -9,7 +9,8 @@ type graph_crypto =
   }
 
 type mobile_graph_runtime =
-  { conn : Datascript.conn
+  { mutable conn : Datascript.conn
+  ; mutable store_scope : Graph_store.connection_scope
   ; state : Sync_session.sync_session_state
   ; checkpoint_path : string
   ; graph_id : string

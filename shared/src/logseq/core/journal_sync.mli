@@ -15,6 +15,12 @@ val capture : ?creator:Created_by.identity -> Datascript.db -> Datascript.tx_op 
 val pending_tx : Datascript.db -> string -> Dev_sync.Wire.t
 val replay : Datascript.db -> string -> string -> Dev_sync.Wire.t -> Datascript.db
 val encode : (string -> (string, string) result) -> Dev_sync.Wire.t list -> (string, string) result
+val plan :
+  (string -> (string, string) result) ->
+  Datascript.conn ->
+  int ->
+  journal ->
+  (Datascript.tx_report option * applied, string) result
 val apply :
   (string -> (string, string) result) -> Datascript.conn -> int -> journal ->
   (applied, string) result

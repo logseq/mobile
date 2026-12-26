@@ -37,6 +37,7 @@
   yojson
   mldoc
   sqlite3
+  named_migrations
   str
   re
   uucp

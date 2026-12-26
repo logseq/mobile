@@ -204,12 +204,12 @@ let import_snapshot decrypt graph_id active_path checkpoint_path metadata
   let* _ = Store.restore_db (Store.staging_path active_path) in
   let total = Persistent_sorted_set.count db.Ds.eavt_index + List.length db.duplicate_datoms in
   on_progress "opening" total (Some total);
-  let* () = Store.activate active_path in
   let* () =
-    Checkpoint.save_checkpoint_atomic checkpoint_path
-      (Checkpoint.create graph_id schema_version
-         metadata.baseline_t)
+    Store.write_checkpoint (Store.staging_path active_path)
+      (Checkpoint.create graph_id schema_version metadata.baseline_t)
   in
+  ignore checkpoint_path;
+  let* () = Store.activate active_path in
   Ok { completed with Snapshot.schema_version }
 
 let import_snapshot_file decrypt graph_id active_path checkpoint_path

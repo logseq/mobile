@@ -432,7 +432,8 @@ let sync_events_persist_cursor_and_rebase_the_read_runtime () =
       check_eq (Sync.applied_server_t opened.state) 8;
       check_eq (Runtime.state opened.read_runtime).server_t 8;
       check_eq
-        (Checkpoint.load_checkpoint opened.checkpoint_path)
+        (Sync_checkpoint_store.read_path
+           (Filename.concat dir "graph.sqlite"))
         (Ok (Some (Checkpoint.create "graph" "1" 8)));
       expect_ok (Mobile.apply_sync_event host (change_event 6 9));
       check_eq (Sync.applied_server_t opened.state) 9;
@@ -558,7 +559,8 @@ let invalid_snapshot_does_not_replace_the_open_runtime_or_checkpoint () =
       check (error (Mobile.import_snapshot host payload));
       check (expect_opened !(host.current) == opened);
       check_eq
-        (Checkpoint.load_checkpoint opened.checkpoint_path)
+        (Sync_checkpoint_store.read_path
+           (Filename.concat dir "graph.sqlite"))
         (Ok (Some (Checkpoint.create "graph" "1" 7)));
       ignore
         (expect_ok (Store.restore_db (Filename.concat dir "graph.sqlite"))

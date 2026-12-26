@@ -84,12 +84,14 @@ let package = Package(
         .testTarget(
             name: "LogseqTests",
             dependencies: ["Logseq", .product(name: "LUIAppleBackendStatic", package: "lui")],
-            resources: [.process("Resources")]
+            resources: [.process("Resources")],
+            linkerSettings: [.linkedLibrary("sqlite3")]
         ),
         .target(name: "LogseqModel", dependencies: [
             "LogseqCoreABI"
         ], resources: [.process("Resources")],
-        swiftSettings: logseqCoreSwiftSettings),
+        swiftSettings: logseqCoreSwiftSettings,
+        linkerSettings: [.linkedLibrary("sqlite3")]),
         .target(
             name: "LogseqCoreABI",
             path: "Sources/LogseqCoreABI",
@@ -99,7 +101,8 @@ let package = Package(
         .testTarget(
             name: "LogseqModelTests",
             dependencies: ["LogseqModel"],
-            resources: [.process("Resources")]
+            resources: [.process("Resources")],
+            linkerSettings: [.linkedLibrary("sqlite3")]
         ),
     ]
 )

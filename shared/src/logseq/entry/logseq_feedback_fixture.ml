@@ -70,7 +70,6 @@ let () =
   Result.get_ok (Graph_store.begin_import path);
   Result.get_ok (Graph_store.append_rows path (Result.get_ok (Graph_bootstrap.snapshot_rows db)));
   Result.get_ok (Graph_store.activate path);
-  Result.get_ok (Sync_checkpoint.save_checkpoint_atomic
-    (Filename.concat (Filename.dirname path) "sync.checkpoint")
+  Result.get_ok (Graph_store.write_checkpoint path
     (Sync_checkpoint.create "feedback" Graph_bootstrap.schema_version 0));
   print_endline path

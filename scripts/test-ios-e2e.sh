@@ -173,12 +173,14 @@ if [[ ${LOGSEQ_IOS_E2E_SEED_GRAPH:-0} == 1 || -n $fixture_seed_mode ]]; then
       if [[ -d $data_container/Documents/graphs ]]; then
         graph_database=$(find "$data_container/Documents/graphs" -name graph.sqlite -type f | head -1)
       fi
-      if [[ -n $graph_database && -f ${graph_database%/graph.sqlite}/sync.checkpoint ]]; then
+      if [[ -n $graph_database ]] \
+        && [[ $(sqlite3 "$graph_database" "SELECT 1 FROM sync_meta WHERE singleton = 1" 2>/dev/null || true) == "1" ]]; then
         break
       fi
       sleep 0.5
     done
-    [[ -n $graph_database && -f ${graph_database%/graph.sqlite}/sync.checkpoint ]] \
+    [[ -n $graph_database ]] \
+      && [[ $(sqlite3 "$graph_database" "SELECT 1 FROM sync_meta WHERE singleton = 1" 2>/dev/null || true) == "1" ]] \
       || die "timed out waiting for the graph snapshot import to finish"
     xcrun simctl terminate "$device" "$app_id" >/dev/null 2>&1 || true
     if [[ $fixture_seed_mode == --live ]]; then

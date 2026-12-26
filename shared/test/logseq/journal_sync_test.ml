@@ -379,8 +379,73 @@ let offloaded_title_survives_reopen () =
     ok (Mobile.open_graph host (open_payload dir false));
     check_eq (title (Option.get (Mobile.authoritative_db host)) block) (Some article))
 
+
+let exec_sql path sql =
+  Graph_sqlite.with_db path (fun connection ->
+    match Sqlite3.exec connection sql with
+    | Sqlite3.Rc.OK -> ()
+    | _ -> fail ("SQL failed: " ^ Sqlite3.errmsg connection))
+
+let sync_checkpoint_failure_rolls_back_data_and_cursor () =
+  with_graph (fun _ path host opened ->
+    let title_before = title (Ds.conn_db opened.conn) block in
+    exec_sql path
+      "CREATE TRIGGER reject_checkpoint BEFORE UPDATE ON sync_meta BEGIN \
+       SELECT RAISE(ABORT, 'checkpoint failed'); END";
+    check_error
+      (Mobile.apply_sync_event host
+         (message 43
+            [ row 43 [ add (lookup block) "block/title" (V.String "Remote") ] ]));
+    check_eq ~msg:"checkpoint failure keeps the in-memory cursor"
+      (Mobile.sync_cursor host) (Some 42);
+    check_eq ~msg:"checkpoint failure keeps the in-memory data"
+      (title (Ds.conn_db opened.conn) block) title_before;
+    check_eq ~msg:"checkpoint failure rolls back SQLite data"
+      (title (ok (Graph_store.restore_db path)) block) title_before;
+    check_eq ~msg:"checkpoint failure rolls back the SQLite cursor"
+      (Sync_checkpoint_store.read_path path)
+      (Ok (Some (Sync_checkpoint.create "plain-1" "1" 42)));
+    exec_sql path "DROP TRIGGER reject_checkpoint";
+    ok (Mobile.apply_sync_event host
+          (message 43 [ row 43 [ add (lookup block) "block/title" (V.String "Remote") ] ]));
+    check_eq (Mobile.sync_cursor host) (Some 43);
+    check_eq (title (ok (Graph_store.restore_db path)) block) (Some "Remote");
+    check_eq (Sync_checkpoint_store.read_path path)
+      (Ok (Some (Sync_checkpoint.create "plain-1" "1" 43))))
+
+let sync_data_failure_rolls_back_checkpoint () =
+  with_graph (fun _ path host opened ->
+    let title_before = title (Ds.conn_db opened.conn) block in
+    exec_sql path
+      "CREATE TRIGGER reject_tail BEFORE INSERT ON kvs WHEN NEW.addr = 1 \
+       BEGIN SELECT RAISE(ABORT, 'tail write failed'); END";
+    check_error
+      (Mobile.apply_sync_event host
+         (message 43
+            [ row 43 [ add (lookup block) "block/title" (V.String "Remote") ] ]));
+    check_eq ~msg:"data failure keeps the in-memory cursor"
+      (Mobile.sync_cursor host) (Some 42);
+    check_eq ~msg:"data failure keeps in-memory data"
+      (title (Ds.conn_db opened.conn) block) title_before;
+    check_eq ~msg:"data failure keeps durable data"
+      (title (ok (Graph_store.restore_db path)) block) title_before;
+    check_eq ~msg:"data failure rolls back the checkpoint write"
+      (Sync_checkpoint_store.read_path path)
+      (Ok (Some (Sync_checkpoint.create "plain-1" "1" 42)));
+    exec_sql path "DROP TRIGGER reject_tail";
+    ok (Mobile.apply_sync_event host
+          (message 43 [ row 43 [ add (lookup block) "block/title" (V.String "Remote") ] ]));
+    check_eq (Mobile.sync_cursor host) (Some 43);
+    check_eq (title (ok (Graph_store.restore_db path)) block) (Some "Remote");
+    check_eq (Sync_checkpoint_store.read_path path)
+      (Ok (Some (Sync_checkpoint.create "plain-1" "1" 43))))
+
 let cases =
-  [ case "offloaded desktop title survives reopen" offloaded_title_survives_reopen;
+  [ case "sync checkpoint failure rolls back data and cursor"
+      sync_checkpoint_failure_rolls_back_data_and_cursor;
+    case "sync data failure rolls back checkpoint update"
+      sync_data_failure_rolls_back_checkpoint;
+    case "offloaded desktop title survives reopen" offloaded_title_survives_reopen;
     case "canonical journal rows and stable refs" journal_applies_canonical_rows_and_stable_refs;
     case "outliner edits preserve creation time and sync edit time"
       outliner_edits_keep_creation_time_and_sync_edit_time;

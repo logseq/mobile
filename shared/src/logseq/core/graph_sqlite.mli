@@ -7,6 +7,11 @@ val open_reader : string -> graph_reader
 val reader_row : graph_reader -> int -> (string * string option) option
 val close_reader : graph_reader -> unit
 
+val append_staging_on : Sqlite3.db -> Snapshot.snapshot_row list -> unit
+val read_stored_row_on :
+  Sqlite3.db -> int -> (string * string option) option
+val list_stored_addresses_on : Sqlite3.db -> int list
+val delete_stored_addresses_on : Sqlite3.db -> int list -> unit
 val prepare_staging : string -> unit
 val append_staging : string -> Snapshot.snapshot_row list -> unit
 val read_stored_row : string -> int -> (string * string option) option
@@ -35,6 +40,7 @@ val search_delete : string -> string list -> unit
 val search_query : string -> string -> string list -> (string * string * string) list
 
 val with_db : string -> (Sqlite3.db -> 'a) -> 'a
+val transaction : Sqlite3.db -> (unit -> 'a) -> 'a
 val query :
   Sqlite3.db -> string -> Sqlite3.Data.t list -> (Sqlite3.stmt -> 'a) -> 'a list
 

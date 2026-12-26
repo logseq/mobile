@@ -42,10 +42,16 @@ preferences="$app_container/Library/Preferences/$app_id.plist"
 graph_id=$(plutil -extract 'logseq\.selectedGraphId' raw "$preferences" 2>/dev/null) \
   || die "the simulator does not have a selected graph"
 graph_directory_name=${graph_id//-/%2D}
-checkpoint="$app_container/Documents/graphs/$graph_directory_name/sync.checkpoint"
-[[ -f $checkpoint ]] || die "the selected graph does not have a sync checkpoint"
-cursor_before=$(jq -er '. as $checkpoint | $checkpoint[index("~:applied-server-t") + 1]' "$checkpoint") \
-  || die "the selected graph checkpoint does not contain applied-server-t"
+graph_database="$app_container/Documents/graphs/$graph_directory_name/graph.sqlite"
+if [[ ! -f $graph_database ]]; then
+  graph_database=$(find "$app_container/Documents/graphs" -name graph.sqlite -type f | head -1)
+fi
+[[ -f $graph_database ]] || die "the selected graph does not have a SQLite database"
+cursor_query="SELECT applied_server_t FROM sync_meta WHERE singleton = 1"
+command -v sqlite3 >/dev/null 2>&1 || die "sqlite3 is required to read the sync checkpoint"
+cursor_before=$(sqlite3 "$graph_database" "$cursor_query" 2>/dev/null) \
+  || die "the selected graph does not have a SQLite sync checkpoint"
+[[ $cursor_before =~ ^[0-9]+$ ]] || die "the selected graph checkpoint does not contain applied-server-t"
 
 temporary_directory=$(mktemp -d "${TMPDIR:-/tmp}/logseq-offline-sync.XXXXXX")
 offline_flow="$temporary_directory/offline.yaml"
@@ -76,8 +82,9 @@ MAESTRO_CLI_NO_ANALYTICS=1 "$maestro_bin" --device "$device" test "$offline_flow
 
 xcrun simctl spawn "$device" defaults write "$app_id" logseq.baseURL "$base_url"
 MAESTRO_CLI_NO_ANALYTICS=1 "$maestro_bin" --device "$device" test "$reconnect_flow"
-cursor_after=$(jq -er '. as $checkpoint | $checkpoint[index("~:applied-server-t") + 1]' "$checkpoint") \
-  || die "the reconnected graph checkpoint does not contain applied-server-t"
+cursor_after=$(sqlite3 "$graph_database" "$cursor_query" 2>/dev/null) \
+  || die "the reconnected graph does not have a SQLite sync checkpoint"
+[[ $cursor_after =~ ^[0-9]+$ ]] || die "the reconnected graph checkpoint does not contain applied-server-t"
 (( cursor_after > cursor_before )) \
   || die "the WebSocket sync cursor did not advance after the offline block was submitted"
 

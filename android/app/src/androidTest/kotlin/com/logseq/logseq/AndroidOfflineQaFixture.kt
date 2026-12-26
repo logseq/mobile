@@ -23,7 +23,7 @@ class AndroidOfflineQaFixture {
         val preferences = context.getSharedPreferences("logseq", Context.MODE_PRIVATE)
         assertTrue("Only the dedicated QA graph may receive an offline session",
             preferences.getString("logseq.selectedGraphId", "") == "uiregression")
-        assertTrue(File(context.filesDir, "graphs/UI_Regression-uiregression/sync.checkpoint").isFile)
+        assertTrue("uiregression" in AndroidGraphLocalStorage.localGraphIds(File(context.filesDir, "graphs")))
         assertTrue(preferences.edit().putString("logseq.baseURL", "http://127.0.0.1:8787").commit())
         val alias = "com.logseq.logseq.cognito.tokens"
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

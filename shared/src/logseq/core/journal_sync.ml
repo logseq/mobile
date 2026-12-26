@@ -169,11 +169,17 @@ let changes operation_ids before after datoms =
   ; changed_eids
   }
 
-let apply decrypt conn local_t journal =
+let empty_changes =
+  { operation_ids = []
+  ; changed_uuids = []
+  ; changed_attributes = []
+  ; changed_eids = []
+  }
+
+let plan decrypt conn local_t journal =
   try
     let ( let* ) = Result.bind in
-    if journal.t <= local_t then
-      Ok { operation_ids = []; changed_uuids = []; changed_attributes = []; changed_eids = [] }
+    if journal.t <= local_t then Ok (None, empty_changes)
     else if Option.fold ~none:false ~some:(fun before -> local_t < before) journal.t_before then
       Error "journal prefix is missing; pull before applying ACK"
     else
@@ -200,9 +206,21 @@ let apply decrypt conn local_t journal =
       in
       let* datoms, ids = loop [] [] journal.entries in
       let after = Ds.conn_db temp in
-      if datoms <> [] then
-        ignore (Ds.apply_report conn
-                  { Ds.db_before = before; db_after = after; tx_data = datoms;
-                    tempids = []; tx_meta = [] });
-      Ok (changes ids before after datoms)
+      let report =
+        { Ds.db_before = before
+        ; db_after = after
+        ; tx_data = datoms
+        ; tempids = []
+        ; tx_meta = []
+        }
+      in
+      Ok (Some report, changes ids before after datoms)
   with error -> Error (Printexc.to_string error)
+
+let apply decrypt conn local_t journal =
+  let ( let* ) = Result.bind in
+  let* report, applied = plan decrypt conn local_t journal in
+  (match report with
+   | None -> ()
+   | Some report -> ignore (Ds.apply_report conn report));
+  Ok applied

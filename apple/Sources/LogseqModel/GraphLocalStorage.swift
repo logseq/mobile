@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 
 public enum LogseqGraphLocalStorage {
     private static func encodedID(_ graphID: String) -> String {
@@ -56,13 +57,43 @@ public enum LogseqGraphLocalStorage {
         return destination
     }
 
+    private enum SQLiteCheckpointIdentity {
+        case missing
+        case graphID(String)
+    }
+
+    private static func sqliteCheckpointIdentity(graphDatabase: URL) -> SQLiteCheckpointIdentity {
+        var connection: OpaquePointer?
+        let openResult = sqlite3_open_v2(graphDatabase.path, &connection, SQLITE_OPEN_READONLY, nil)
+        guard openResult == SQLITE_OK, let connection else {
+            if let connection { sqlite3_close(connection) }
+            return .missing
+        }
+        defer { sqlite3_close(connection) }
+        var statement: OpaquePointer?
+        let sql = "SELECT graph_id FROM sync_meta WHERE singleton = 1 LIMIT 1"
+        guard sqlite3_prepare_v2(connection, sql, -1, &statement, nil) == SQLITE_OK,
+              let statement else { return .missing }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW,
+              let text = sqlite3_column_text(statement, 0) else { return .missing }
+        let graphID = String(cString: text)
+        return graphID.isEmpty ? .missing : .graphID(graphID)
+    }
+
     public static func isDownloaded(databasePath: String, graphID: String) -> Bool {
         let directory = directoryURL(databasePath: databasePath, graphID: graphID)
-        return FileManager.default.fileExists(
-            atPath: directory.appendingPathComponent("graph.sqlite").path
-        ) && FileManager.default.fileExists(
-            atPath: directory.appendingPathComponent("sync.checkpoint").path
-        )
+        let graphDatabase = directory.appendingPathComponent("graph.sqlite")
+        guard FileManager.default.fileExists(atPath: graphDatabase.path) else { return false }
+        switch sqliteCheckpointIdentity(graphDatabase: graphDatabase) {
+        case .graphID(let storedGraphID):
+            // SQLite is authoritative even if leftover legacy bytes exist.
+            return storedGraphID == graphID
+        case .missing:
+            return FileManager.default.fileExists(
+                atPath: directory.appendingPathComponent("sync.checkpoint").path
+            )
+        }
     }
 
     public static func delete(databasePath: String, graphID: String) throws {
