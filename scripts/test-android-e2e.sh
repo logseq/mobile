@@ -393,7 +393,6 @@ seed_android_fixture() {
   command -v opam >/dev/null 2>&1 || die "opam is required to seed the Android fixture"
   local selected_graph_id=""
   local graph_database=""
-  local checkpoint=""
   local graph_ready=0
   for _ in {1..120}; do
     selected_graph_id=$(adb -s "$device" shell run-as "$app_id" \
@@ -406,12 +405,10 @@ seed_android_fixture() {
         --device "$device" --app "$app_id" --graph-id "$selected_graph_id" 2>/dev/null || true)
       if [[ -n $graph_directory ]]; then
         graph_database="$graph_directory/graph.sqlite"
-        checkpoint="$graph_directory/sync.checkpoint"
       fi
     fi
     if [[ -n $graph_database ]] \
-      && adb -s "$device" shell run-as "$app_id" test -f "$graph_database" \
-      && adb -s "$device" shell run-as "$app_id" test -f "$checkpoint"; then
+      && adb -s "$device" shell run-as "$app_id" test -f "$graph_database"; then
       graph_ready=1
       break
     fi

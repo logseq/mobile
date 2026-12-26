@@ -14,7 +14,8 @@ type graph_crypto =
   }
 
 type mobile_graph_runtime =
-  { conn : Ds.conn
+  { mutable conn : Ds.conn
+  ; mutable store_scope : Store.connection_scope
   ; state : Sync.sync_session_state
   ; checkpoint_path : string
   ; graph_id : string
@@ -303,7 +304,11 @@ let open_paths (host : mobile_graph) graph_id active_path checkpoint_path
     e2ee =
   let started = Unix.gettimeofday () in
   let ( let* ) = Result.bind in
-  let* saved = Checkpoint.load_checkpoint checkpoint_path in
+  let* () =
+    App_migrations.migrate_graph_checkpoint ~graph_id ~active_path
+      ~legacy_checkpoint_path:checkpoint_path ()
+  in
+  let* saved = Sync_checkpoint_store.read_path active_path in
   report_open started "checkpoint_loaded";
   let* saved =
     match saved with
@@ -312,7 +317,7 @@ let open_paths (host : mobile_graph) graph_id active_path checkpoint_path
       else Error "graph checkpoint belongs to another graph"
     | None -> Error "graph checkpoint is missing"
   in
-  let* conn = Store.restore_conn active_path in
+  let* conn, store_scope = Store.restore_conn_with_scope active_path in
   report_open started "connection_restored";
   let* () =
     if e2ee then (host.crypto.require_key) graph_id else Ok ()
@@ -349,6 +354,7 @@ let open_paths (host : mobile_graph) graph_id active_path checkpoint_path
     Some
       {
         conn;
+        store_scope;
         state;
         checkpoint_path;
         graph_id;
@@ -391,18 +397,41 @@ let apply_sync_event ?journal_tasks (host : mobile_graph) body =
     Error "journal belongs to another graph"
   | Some opened ->
     let local_t = Sync.applied_server_t opened.state in
-    let* applied = Journal_sync.apply
-        (if opened.e2ee then host.crypto.decrypt_title opened.graph_id else fun value -> Ok value)
-        opened.conn local_t journal in
-    if journal.t <= local_t then Ok ()
-    else
-      let* () = Checkpoint.save_checkpoint_atomic opened.checkpoint_path
-          (Checkpoint.create opened.graph_id opened.state.schema_version journal.t) in
-      opened.state.applied_server_t := journal.t;
-      let agenda_update = Option.map (fun cache -> cache, applied) journal_tasks in
-      Runtime.rebase ?agenda_update ~changed_attributes:applied.changed_attributes
-        opened.read_runtime journal.t applied.operation_ids applied.changed_uuids;
-      Ok ()
+    let decrypt =
+      if opened.e2ee then host.crypto.decrypt_title opened.graph_id
+      else fun value -> Ok value
+    in
+    let* report, applied =
+      Journal_sync.plan decrypt opened.conn local_t journal
+    in
+    (match report with
+     | None -> Ok ()
+     | Some report ->
+       let checkpoint =
+         Checkpoint.create opened.graph_id opened.state.schema_version journal.t
+       in
+       let* () =
+         match
+           Store.commit_report_with_checkpoint opened.store_scope opened.conn
+             opened.read_runtime.path report checkpoint
+         with
+         | Ok () -> Ok ()
+         | Error message ->
+           (match
+              Store.restore_conn_with_scope opened.read_runtime.path
+            with
+            | Ok (conn, store_scope) ->
+              opened.conn <- conn;
+              opened.store_scope <- store_scope;
+              opened.read_runtime.conn <- conn
+            | Error _ -> ());
+           Error message
+       in
+       opened.state.applied_server_t := journal.t;
+       let agenda_update = Option.map (fun cache -> cache, applied) journal_tasks in
+       Runtime.rebase ?agenda_update ~changed_attributes:applied.changed_attributes
+         opened.read_runtime journal.t applied.operation_ids applied.changed_uuids;
+       Ok ())
 
 let search_page host ?journal_day ~offset ~limit query =
   match !(host.current) with

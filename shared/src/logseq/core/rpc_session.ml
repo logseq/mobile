@@ -2744,7 +2744,14 @@ let rec dispatch session action payload =
          | Ok active, Ok checkpoint ->
            let downloaded () = if allowed then respond "download"
              else Rpc.failure "snapshot_unavailable" "The graph is not cached and snapshot download is unavailable" in
-           if not forced && Sys.file_exists active && Sys.file_exists checkpoint then
+           let checkpoint_present =
+             Sys.file_exists active
+             &&
+             match Sync_checkpoint_store.read_path active with
+             | Ok (Some _) -> true
+             | _ -> Sys.file_exists checkpoint
+           in
+           if not forced && checkpoint_present then
              let payload = Json.to_string (`Assoc (("isEncrypted", `Bool (selected_graph_is_encrypted session)) :: List.remove_assoc "isEncrypted" fields)) in
              let opened = dispatch session "openGraph" (Some payload) in
              if Yojson.Basic.Util.member "ok" (Json.from_string opened) = `Bool true then respond "ready" else downloaded ()

@@ -35,6 +35,62 @@ let open_request path =
   ^ Yojson.Basic.to_string (`String path)
   ^ "}}"
 
+let read_all_bytes path =
+  let channel = open_in_bin path in
+  Fun.protect
+    ~finally:(fun () -> close_in_noerr channel)
+    (fun () -> really_input_string channel (in_channel_length channel))
+
+let write_all_bytes path contents =
+  let channel = open_out_bin path in
+  Fun.protect
+    ~finally:(fun () -> close_out_noerr channel)
+    (fun () -> output_string channel contents)
+
+let create_legacy_graph directory graph_id applied_server_t =
+  Unix.mkdir directory 0o755;
+  let active = Filename.concat directory "graph.sqlite" in
+  let checkpoint = Filename.concat directory "sync.checkpoint" in
+  Graph_sqlite.prepare_staging active;
+  ignore
+    (Datascript.store
+       (Datascript.empty_db ~schema:Graph_bootstrap.native_schema
+          ~storage:(Graph_store.storage active) ()));
+  (match
+     Sync_checkpoint.save_checkpoint_atomic checkpoint
+       (Sync_checkpoint.create graph_id "1" applied_server_t)
+   with
+   | Ok () -> ()
+   | Error message -> fail message);
+  active, checkpoint
+
+let replace_graph_with_empty_database active =
+  Sys.remove active;
+  Graph_sqlite.prepare_staging active;
+  ignore
+    (Datascript.store
+       (Datascript.empty_db ~schema:Graph_bootstrap.native_schema
+          ~storage:(Graph_store.storage active) ()))
+
+let corrupt_sqlite_header_page path =
+  let channel = Unix.openfile path [ Unix.O_RDWR ] 0o600 in
+  Fun.protect
+    ~finally:(fun () -> Unix.close channel)
+    (fun () ->
+      ignore (Unix.lseek channel 100 Unix.SEEK_SET);
+      ignore (Unix.write_substring channel "\255" 0 1))
+
+let graph_open_payload directory graph_id =
+  Yojson.Basic.to_string
+    (`Assoc
+       [
+         ("graphId", `String graph_id);
+         ("activePath", `String (Filename.concat directory "graph.sqlite"));
+         ("checkpointPath",
+          `String (Filename.concat directory "sync.checkpoint"));
+         ("isEncrypted", `Bool false);
+       ])
+
 let requests_without_a_database_path_use_the_existing_session () =
   let host = host () in
   let previous = !(host.Mobile_session.session) in
@@ -100,11 +156,12 @@ let database_open_failure_propagates_without_replacing_the_rpc_session () =
   with_host (fun host dir ->
        ignore (Mobile_session.call host (open_request (Filename.concat dir "catalog.sqlite")));
        let previous = !(host.Mobile_session.session) in
+       let invalid_catalog = Filename.concat dir "catalog-directory" in
+       Unix.mkdir invalid_catalog 0o700;
        check
          (try
              ignore
-               (Mobile_session.call host
-                  (open_request (Filename.concat dir "missing/catalog.sqlite")));
+               (Mobile_session.call host (open_request invalid_catalog));
              false
            with Failure _ -> true);
        check (previous == !(host.Mobile_session.session));
@@ -987,8 +1044,173 @@ let cold_launch_favorite_edits_publish_the_sidebar () =
     check_eq ~msg:"a cold-launch favorite edit publishes the current sidebar"
       (favorite_ids (favorite true "cold-favorite")) ["graph-a-page"])
 
+let corrupt_unopened_graphs_do_not_block_startup_and_retry_on_open () =
+  with_host (fun host root ->
+    let graphs = Filename.concat root "graphs" in
+    Unix.mkdir graphs 0o755;
+    let healthy_dir = Filename.concat graphs "d-healthy" in
+    let healthy_active, healthy_checkpoint =
+      create_legacy_graph healthy_dir "healthy" 7
+    in
+    let notadb_dir = Filename.concat graphs "b-notadb" in
+    let notadb_active, notadb_checkpoint =
+      create_legacy_graph notadb_dir "notadb" 11
+    in
+    write_all_bytes notadb_active
+      ("not a sqlite database\000" ^ String.make 512 'x');
+    let corrupt_dir = Filename.concat graphs "c-corrupt" in
+    let corrupt_active, corrupt_checkpoint =
+      create_legacy_graph corrupt_dir "corrupt" 13
+    in
+    corrupt_sqlite_header_page corrupt_active;
+    let fixtures =
+      [
+        ( "NOTADB",
+          notadb_dir,
+          notadb_active,
+          notadb_checkpoint,
+          "notadb",
+          11 );
+        ( "CORRUPT",
+          corrupt_dir,
+          corrupt_active,
+          corrupt_checkpoint,
+          "corrupt",
+          13 );
+      ]
+      |> List.map (fun (label, dir, active, checkpoint, graph_id, cursor) ->
+             ( label,
+               dir,
+               active,
+               checkpoint,
+               graph_id,
+               cursor,
+               read_all_bytes active,
+               read_all_bytes checkpoint ))
+    in
+    let catalog_path = Filename.concat root "catalog.sqlite" in
+    let response =
+      Mobile_session.call host (open_request catalog_path)
+      |> Yojson.Basic.from_string
+    in
+    check_eq ~msg:"startup succeeds despite corrupt unopened graphs"
+      (Yojson.Basic.Util.member "ok" response)
+      (`Bool true);
+    check_eq ~msg:"healthy graph checkpoint migrated"
+      (Sync_checkpoint_store.read_path healthy_active)
+      (Ok (Some (Sync_checkpoint.create "healthy" "1" 7)));
+    check ~msg:"healthy legacy checkpoint removed"
+      (not (Sys.file_exists healthy_checkpoint));
+    let graph = host.Mobile_session.database.Mobile_database.graph in
+    (match
+       Mobile_graph.open_graph graph (graph_open_payload healthy_dir "healthy")
+     with
+     | Ok () -> ()
+     | Error message -> fail ("healthy graph failed to open: " ^ message));
+    check_eq ~msg:"healthy graph remains usable" (Mobile_graph.sync_cursor graph)
+      (Some 7);
+    List.iter
+      (fun ( label,
+             dir,
+             active,
+             checkpoint,
+             graph_id,
+             cursor,
+             active_bytes,
+             checkpoint_bytes ) ->
+        (match Mobile_graph.open_graph graph (graph_open_payload dir graph_id) with
+         | Error _ -> ()
+         | Ok () -> fail (label ^ " corrupt graph unexpectedly opened"));
+        check_eq
+          ~msg:(label ^ " corrupt database bytes stay intact after open error")
+          (read_all_bytes active) active_bytes;
+        check_eq
+          ~msg:
+            (label ^ " legacy checkpoint bytes stay intact after open error")
+          (read_all_bytes checkpoint) checkpoint_bytes;
+        (match Sync_checkpoint_store.read_path_typed active with
+         | Error (Sync_checkpoint_store.Corrupt_database (code, _)) ->
+           let expected_code =
+             if label = "NOTADB" then Sqlite3.Rc.NOTADB
+             else Sqlite3.Rc.CORRUPT
+           in
+           check_eq ~msg:(label ^ " uses typed SQLite corruption code")
+             code expected_code
+         | _ ->
+           fail (label ^ " corrupt database was not classified as corruption"));
+        replace_graph_with_empty_database active;
+        (match
+           Mobile_graph.open_graph graph (graph_open_payload dir graph_id)
+         with
+         | Ok () -> ()
+         | Error message ->
+           fail (label ^ " repaired graph failed to open: " ^ message));
+        check_eq
+          ~msg:(label ^ " repaired graph lazily imports legacy checkpoint")
+          (Mobile_graph.sync_cursor graph)
+          (Some cursor);
+        check_eq ~msg:(label ^ " repaired graph SQLite checkpoint")
+          (Sync_checkpoint_store.read_path active)
+          (Ok (Some (Sync_checkpoint.create graph_id "1" cursor)));
+        check ~msg:(label ^ " legacy checkpoint removed after lazy import")
+          (not (Sys.file_exists checkpoint)))
+      fixtures;
+    (match
+       Mobile_graph.open_graph graph (graph_open_payload healthy_dir "healthy")
+     with
+     | Ok () -> ()
+     | Error message ->
+       fail ("healthy graph failed after corrupt graph repair: " ^ message));
+    check_eq ~msg:"healthy graph still usable" (Mobile_graph.sync_cursor graph)
+      (Some 7))
+
+let schema_failure_in_unopened_graph_still_blocks_startup () =
+  with_host (fun host root ->
+    let graphs = Filename.concat root "graphs" in
+    Unix.mkdir graphs 0o755;
+    let dir = Filename.concat graphs "bad-schema" in
+    let active, checkpoint = create_legacy_graph dir "bad-schema" 9 in
+    Graph_sqlite.with_db active (fun connection ->
+        match
+          Sqlite3.exec connection "CREATE TABLE sync_meta(bad INTEGER)"
+        with
+        | Sqlite3.Rc.OK -> ()
+        | _ -> fail "could not create invalid sync_meta schema");
+    let checkpoint_bytes = read_all_bytes checkpoint in
+    let response =
+      Mobile_session.call host (open_request (Filename.concat root "catalog.sqlite"))
+      |> Yojson.Basic.from_string
+    in
+    check_eq ~msg:"schema failure is not hidden as corruption"
+      (Yojson.Basic.Util.member "ok" response)
+      (`Bool false);
+    check_eq
+      (Yojson.Basic.Util.member "code"
+         (Yojson.Basic.Util.member "error" response))
+      (`String "app_migrations_failed");
+    let ledger = Filename.concat root "migration.sqlite" in
+    let recorded = ref (-1) in
+    let ledger_db = Sqlite3.db_open ~mode:`NO_CREATE ledger in
+    Fun.protect
+      ~finally:(fun () -> ignore (Sqlite3.db_close ledger_db))
+      (fun () ->
+        match
+          Sqlite3.exec ledger_db "SELECT count(*) FROM migrations"
+            ~cb:(fun row _ ->
+              recorded := int_of_string (Option.value ~default:"-1" row.(0)))
+        with
+        | Sqlite3.Rc.OK -> ()
+        | _ -> fail "could not read migration ledger");
+    check_eq ~msg:"failed schema check leaves migration unrecorded" !recorded 0;
+    check_eq ~msg:"schema failure leaves legacy checkpoint bytes intact"
+      (read_all_bytes checkpoint) checkpoint_bytes)
+
 let cases =
-  [ case "shortcut capture persists in a graph without opening it in the app" shortcut_captures_without_an_open_graph;
+  [ case "corrupt unopened graphs do not block startup and retry on open"
+      corrupt_unopened_graphs_do_not_block_startup_and_retry_on_open;
+    case "schema failure in unopened graph still blocks startup"
+      schema_failure_in_unopened_graph_still_blocks_startup;
+    case "shortcut capture persists in a graph without opening it in the app" shortcut_captures_without_an_open_graph;
     case "local graph removal allows redownload in the same session" local_graph_removal_allows_redownload_in_the_same_session;
     case "offline edits survive logout restart and sync with new credentials" offline_edits_survive_logout_restart_and_sync_with_new_credentials;
     case "configured task statuses survive snapshots edits and reopen" configured_task_statuses_survive_snapshots_edits_and_reopen;

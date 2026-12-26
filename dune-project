@@ -27,6 +27,7 @@
   ocaml-fsrs
   yojson
   sqlite3
+  named_migrations
   re
   uucp
   uunf))

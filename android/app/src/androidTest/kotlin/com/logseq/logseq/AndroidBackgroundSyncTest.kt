@@ -5,6 +5,7 @@ import android.app.job.JobScheduler
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import android.database.sqlite.SQLiteDatabase
 import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -99,9 +100,17 @@ class AndroidBackgroundSyncTest {
             assertTrue(request.contains("Authorization: Bearer background-qa-token", ignoreCase = true))
             assertTrue(request.contains("background-qa"))
             assertTrue(request.contains("pull"))
-            val checkpoint = JSONArray(File(root, "graphs/Graph-background-qa/sync.checkpoint").readText())
-            val index = (1 until checkpoint.length()).first { checkpoint.optString(it) == "~:applied-server-t" }
-            assertEquals(1, checkpoint.getInt(index + 1))
+            SQLiteDatabase.openDatabase(
+                File(root, "graphs/Graph-background-qa/graph.sqlite").path,
+                null,
+                SQLiteDatabase.OPEN_READONLY,
+            ).use { database ->
+                database.rawQuery("SELECT applied_server_t FROM sync_meta WHERE singleton = 1", null).use { cursor ->
+                    assertTrue(cursor.moveToFirst())
+                    assertEquals(1, cursor.getInt(0))
+                }
+            }
+            assertFalse(File(root, "graphs/Graph-background-qa/sync.checkpoint").exists())
         }
     }
 

@@ -123,7 +123,7 @@ let metadata_encoding_is_optional () =
     [ ""; ",\"content-encoding\":null" ]
 
 let saved_cursor path =
-  match expect_ok (Checkpoint.load_checkpoint path) with
+  match expect_ok (Sync_checkpoint_store.read_path path) with
   | Some checkpoint -> Some checkpoint.Checkpoint.applied_server_t
   | None -> None
 
@@ -152,13 +152,13 @@ let snapshot_import_rejects_truncated_frames_and_keeps_active_graph () =
     check_eq completed.Snapshot.applied_server_t 48192;
     check_eq ~msg:"initial snapshot restores its title" (restored_title active)
       [ Ds.String "Local title" ];
-    check_eq (saved_cursor saved) (Some 48192);
+    check_eq (saved_cursor active) (Some 48192);
     write_file download "\x00\x00\x00\nbroken";
     check_error
       (Session.import_snapshot_file None "graph-1" active saved metadata
          download);
     check_eq (expect_ok (Store.read_row active 0)) original;
-    check_eq (saved_cursor saved) (Some 48192);
+    check_eq (saved_cursor active) (Some 48192);
     check_eq (Sys.file_exists (Store.staging_path active)) false;
     let changed_metadata =
       expect_ok
@@ -174,7 +174,7 @@ let snapshot_import_rejects_truncated_frames_and_keeps_active_graph () =
     check_eq ~msg:"late truncated frame keeps the restored old title"
       (restored_title active) [ Ds.String "Local title" ];
     check_eq ~msg:"late truncated frame keeps the durable old cursor"
-      (saved_cursor saved) (Some 48192);
+      (saved_cursor active) (Some 48192);
     check_eq ~msg:"late truncated frame removes staging"
       (Sys.file_exists (Store.staging_path active)) false;
     write_file download (fixture_wire "Replacement title");
@@ -188,7 +188,7 @@ let snapshot_import_rejects_truncated_frames_and_keeps_active_graph () =
       replaced.Snapshot.applied_server_t 48204;
     check_eq ~msg:"replacement restores the new title" (restored_title active)
       [ Ds.String "Replacement title" ];
-    check_eq ~msg:"replacement persists the new cursor" (saved_cursor saved)
+    check_eq ~msg:"replacement persists the new cursor" (saved_cursor active)
       (Some 48204);
     check_eq ~msg:"replacement removes staging"
       (Sys.file_exists (Store.staging_path active)) false;

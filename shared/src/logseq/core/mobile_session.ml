@@ -62,19 +62,38 @@ let downloaded_graph_ids_from_catalog catalog_path =
           if lstat_kind directory = Some Unix.S_DIR then begin
             let active = Filename.concat directory "graph.sqlite" in
             let checkpoint = Filename.concat directory "sync.checkpoint" in
-            if lstat_kind active = Some Unix.S_REG
-               && lstat_kind checkpoint = Some Unix.S_REG then
-              match Sync_checkpoint.load_checkpoint checkpoint with
-              | Ok (Some saved)
-                when not (String_kit.is_blank saved.Sync_checkpoint.graph_id) ->
-                if not (Hashtbl.mem seen saved.graph_id) then begin
-                  Hashtbl.replace seen saved.graph_id ();
-                  ids := saved.graph_id :: !ids
+            if lstat_kind active = Some Unix.S_REG then begin
+              let sqlite_id =
+                match Sync_checkpoint_store.read_path active with
+                | Ok (Some saved)
+                  when not (String_kit.is_blank saved.Sync_checkpoint.graph_id) ->
+                  Some saved.graph_id
+                | Ok (Some _) -> Some ""
+                | Ok None | Error _ -> None
+              in
+              let graph_id =
+                match sqlite_id with
+                | Some _ as found -> found
+                | None when lstat_kind checkpoint = Some Unix.S_REG ->
+                  (match Sync_checkpoint.load_checkpoint checkpoint with
+                   | Ok (Some saved)
+                     when not (String_kit.is_blank saved.Sync_checkpoint.graph_id) ->
+                     Some saved.graph_id
+                   | Error message
+                     when String_kit.starts_with ~prefix:"read checkpoint " message ->
+                     failwith
+                       ("Could not read local graph checkpoint: " ^ message)
+                   | _ -> None)
+                | None -> None
+              in
+              match graph_id with
+              | Some graph_id when graph_id <> "" ->
+                if not (Hashtbl.mem seen graph_id) then begin
+                  Hashtbl.replace seen graph_id ();
+                  ids := graph_id :: !ids
                 end
-              | Error message
-                when String_kit.starts_with ~prefix:"read checkpoint " message ->
-                failwith ("Could not read local graph checkpoint: " ^ message)
               | _ -> ()
+            end
           end
         end)
       entries;
@@ -225,6 +244,10 @@ let create ?show_journal_tasks ?all_tasks_request ?task_lookback ?show_notificat
     { !(session.Types.state) with Types.sidebar_deferred = true };
   { database; keyring = ring; session = ref session }
 
+let ensure_installation_migrations catalog_path =
+  App_migrations.run
+    ~application_support_directory:(Filename.dirname catalog_path)
+
 let shortcut_graphs catalog =
   match Sqlite.restore_string catalog graph_catalog_address with
   | Some body -> Api.graphs_from_graphs_body body
@@ -264,9 +287,17 @@ let shortcut_action host action payload =
          let* base_url = checked (Wire.required_string fields "baseUrl") in
          let* active_path = checked (Wire.required_string fields "activePath") in
          let* checkpoint_path = checked (Wire.required_string fields "checkpointPath") in
+         let checkpoint_ready =
+           Sys.file_exists active_path
+           &&
+           match Sync_checkpoint_store.read_path active_path with
+           | Ok (Some saved) -> saved.Sync_checkpoint.graph_id = graph_id
+           | Ok None | Error _ -> Sys.file_exists checkpoint_path
+         in
          let* () = checked
-           (if List.for_all Sys.file_exists [path; active_path; checkpoint_path] then Ok ()
+           (if Sys.file_exists path && checkpoint_ready then Ok ()
             else Error "The selected graph is not downloaded") in
+         let* () = checked (ensure_installation_migrations path) in
          (* The foreground host may be editing or syncing another graph. *)
          let database = Database.create (Graph.create host.database.graph.crypto) in
          Fun.protect ~finally:(fun () -> Database.close database) (fun () ->
@@ -289,15 +320,19 @@ let shortcut_action host action payload =
 let call (host : mobile_session) request =
   match Payload.database_open_path request with
   | Some path ->
-    let catalog = Database.open_catalog host.database path in
-    let options = Types.host !(host.session) in
-    let session = create_rpc_session ?show_journal_tasks:options.show_journal_tasks
-      ?all_tasks_request:options.all_tasks_request ?task_lookback:options.task_lookback
-      ?show_notifications:options.show_notifications host.database host.keyring (Some catalog) in
-    session.Types.state :=
-      { !(session.Types.state) with Types.sidebar_deferred = true };
-    host.session := session;
-    Rpc.call session snapshot_request
+    (match ensure_installation_migrations path with
+     | Error message ->
+       Rpc_wire.failure "app_migrations_failed" message
+     | Ok () ->
+       let catalog = Database.open_catalog host.database path in
+       let options = Types.host !(host.session) in
+       let session = create_rpc_session ?show_journal_tasks:options.show_journal_tasks
+         ?all_tasks_request:options.all_tasks_request ?task_lookback:options.task_lookback
+         ?show_notifications:options.show_notifications host.database host.keyring (Some catalog) in
+       session.Types.state :=
+         { !(session.Types.state) with Types.sidebar_deferred = true };
+       host.session := session;
+       Rpc.call session snapshot_request)
   | None ->
     let session = !(host.session) in
     Rpc_wire.call (fun () -> Rpc.snapshot_visible session)

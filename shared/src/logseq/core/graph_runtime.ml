@@ -47,7 +47,7 @@ type runtime_state =
 
 type graph_runtime =
   { path : string
-  ; conn : Ds.conn
+  ; mutable conn : Ds.conn
   ; encrypt_title : string -> (string, string) result
   ; current_creator : unit -> Created_by.identity option
   ; search_index : Index.search_index option
