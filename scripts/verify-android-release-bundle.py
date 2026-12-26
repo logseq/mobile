@@ -1,19 +1,52 @@
 #!/usr/bin/env python3
-"""Reject APK/AAB native libraries that cannot load on 16 KB Android devices."""
+"""Verify release AAB/APK native libraries load on 16 KB Android devices.
+
+Every native library must have 16 KB-aligned ELF64 LOAD segments, and each
+base ABI directory must contain liblogseq_core.so and liblogseq_jni.so.
+"""
 
 import argparse
 import struct
 import zipfile
 
 
+REQUIRED_LIBRARIES = ("liblogseq_core.so", "liblogseq_jni.so")
+
+
+def base_layouts(archive_path):
+    path = str(archive_path).lower()
+    if path.endswith(".aab"):
+        return ("base/lib",)
+    if path.endswith(".apk"):
+        return ("lib",)
+    return ("base/lib", "lib")
+
+
+def base_library_location(member, layouts):
+    parts = member.split("/")
+    if len(parts) == 4 and parts[0] == "base" and parts[1] == "lib" and all(parts):
+        location = "base/lib", parts[2], parts[3]
+    elif len(parts) == 3 and parts[0] == "lib" and all(parts):
+        location = "lib", parts[1], parts[2]
+    else:
+        return None
+    return location if location[0] in layouts else None
+
+
 def verify(archive_path):
     libraries = 0
     failures = []
+    base_libraries = {}
+    layouts = base_layouts(archive_path)
     with zipfile.ZipFile(archive_path) as archive:
         for member in archive.namelist():
             if not member.endswith(".so"):
                 continue
             libraries += 1
+            location = base_library_location(member, layouts)
+            if location:
+                root, abi, name = location
+                base_libraries.setdefault((root, abi), set()).add(name)
             data = archive.read(member)
             # The supported arm64-v8a and x86_64 ABIs both use little-endian ELF64.
             if data[:6] != b"\x7fELF\x02\x01":
@@ -37,6 +70,14 @@ def verify(archive_path):
                 print(f"{member}: minimum LOAD alignment {min(alignments)} bytes")
     if not libraries:
         failures.append("Release archive contains no native libraries")
+    for (root, abi), names in sorted(base_libraries.items()):
+        for library in REQUIRED_LIBRARIES:
+            if library not in names:
+                failures.append(
+                    f"{root}/{abi}/{library}: missing required base native library"
+                )
+    if libraries and not base_libraries:
+        failures.append("Release archive contains no base native libraries")
     if failures:
         raise SystemExit("\n".join(failures))
     print(f"Verified {libraries} native libraries for 16 KB page alignment.")
