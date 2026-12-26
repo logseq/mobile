@@ -194,6 +194,48 @@ let snapshot_import_rejects_truncated_frames_and_keeps_active_graph () =
       (Sys.file_exists (Store.staging_path active)) false;
     ignore (expect_ok (Store.restore_conn active)))
 
+let snapshot_import_rejects_checkpoint_after_valid_replacement () =
+  let body =
+    "{\"ok\":true,\"key\":\"stream/graph-1.snapshot\",\"url\":\"https://sync.example/sync/graph-1/snapshot/stream\",\"content-encoding\":\"gzip\",\"t\":48192,\"schema-version\":\"65.33\",\"row-count\":5}"
+  in
+  let metadata = expect_ok (Session.decode_snapshot_metadata body) in
+  let changed_metadata =
+    expect_ok
+      (Session.decode_snapshot_metadata
+         "{\"ok\":true,\"url\":\"https://sync.example/snapshot\",\"t\":48204,\"schema-version\":\"65.33\",\"row-count\":5}")
+  in
+  with_files (fun active saved download ->
+    write_file download (fixture_wire "Local title");
+    ignore
+      (expect_ok
+         (Session.import_snapshot_file None "graph-1" active saved metadata
+            download));
+    write_file download (fixture_wire "Replacement title");
+    check_eq ~msg:"checkpoint rejection reports the checkpoint error"
+      (Session.import_snapshot_file None "" active saved changed_metadata
+         download)
+      (Error "graph sync checkpoint graph id is empty");
+    check_eq ~msg:"checkpoint rejection keeps the restored old title"
+      (restored_title active) [ Ds.String "Local title" ];
+    check_eq ~msg:"checkpoint rejection keeps the durable old cursor"
+      (saved_cursor active) (Some 48192);
+    check_eq ~msg:"checkpoint rejection removes staging"
+      (Sys.file_exists (Store.staging_path active)) false;
+    let replaced =
+      expect_ok ~msg:"valid retry snapshot imports"
+        (Session.import_snapshot_file None "graph-1" active saved
+           changed_metadata download)
+    in
+    check_eq ~msg:"valid retry reports the new cursor"
+      replaced.Snapshot.applied_server_t 48204;
+    check_eq ~msg:"valid retry restores the new title" (restored_title active)
+      [ Ds.String "Replacement title" ];
+    check_eq ~msg:"valid retry persists the new cursor" (saved_cursor active)
+      (Some 48204);
+    check_eq ~msg:"valid retry removes staging"
+      (Sys.file_exists (Store.staging_path active)) false;
+    ignore (expect_ok (Store.restore_conn active)))
+
 let decrypt value =
   if String.starts_with ~prefix:"cipher:" value then
     Ok (String.sub value 7 (String.length value - 7))
@@ -277,6 +319,8 @@ let cases =
     case "metadata encoding is optional" metadata_encoding_is_optional;
     case "snapshot import rejects truncated frames and keeps active graph"
       snapshot_import_rejects_truncated_frames_and_keeps_active_graph;
+    case "snapshot import rejects checkpoint after valid replacement"
+      snapshot_import_rejects_checkpoint_after_valid_replacement;
     case "encrypted snapshot persists only plaintext"
       encrypted_snapshot_persists_only_plaintext;
     case "encrypted legacy built-in titles are also decrypted"
