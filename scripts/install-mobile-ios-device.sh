@@ -36,7 +36,8 @@ $devices"
 [[ $device_state == "available" || $device_state == "connected" ]] || die "target iOS device '$device' is $device_state
 $devices"
 
-build_log=$(mktemp /tmp/logseq-ios-device-build.XXXXXX)
+build_log=$(mktemp "${TMPDIR:-/tmp}/logseq-ios-device-build.XXXXXX")
+trap 'rm -f -- "$build_log" || true' EXIT
 "$repo_root/scripts/build-mobile-ios-device.sh" | tee "$build_log"
 app_dir=$(tail -n 1 "$build_log")
 
