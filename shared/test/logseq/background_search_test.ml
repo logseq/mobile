@@ -221,7 +221,40 @@ let completion_refreshes_visible_search () =
     let expected = if String.trim query = "" then [] else [Model.SearchNodesEffect (1, query)] in
     check_eq ~msg:("index completion refreshes every nonempty query: " ^ query)
       complete.pending_effects expected) [""; " "; "a"; "ab"; "中"; "中文"; "😀😀"; "  中文  "]
+let paginated_search_recovers_after_transient_index_write_failure () =
+  G.with_search_runtime ~indexed:false (large_db ()) (fun path _conn runtime ->
+    R.refresh_search runtime;
+    let partial = count path in
+    check ~msg:"first maintenance slice indexes some rows without completing" (partial > 0);
+    check ~msg:"a partial index remains pending maintenance"
+      (R.search_index_pending runtime && not (R.state runtime).search_index_is_fresh);
+    Graph_sqlite.with_search_db path (fun connection ->
+      check (Sqlite3.exec connection
+        "CREATE TRIGGER reject_search_update BEFORE INSERT ON blocks BEGIN SELECT RAISE(ABORT, 'one-shot interrupted index update'); END" = Sqlite3.Rc.OK));
+    R.refresh_search runtime;
+    check ~msg:"the SQLite abort parks incomplete maintenance"
+      ((R.state runtime).search_rebuild_failed
+       && not (R.search_index_pending runtime)
+       && not (R.state runtime).search_index_is_fresh);
+    check_eq ~msg:"the failed slice commits no extra rows" (count path) partial;
+    Graph_sqlite.with_search_db path (fun connection ->
+      check (Sqlite3.exec connection "DROP TRIGGER reject_search_update" = Sqlite3.Rc.OK));
+    let indexed_uuid, indexed_title = match S.search_query path
+      "select id, page, title from blocks where id like ? limit 1" ["00000000-%"] with
+      | (id, _page, title) :: _ -> id, title
+      | [] -> fail "expected an indexed bulk row after the first slice" in
+    let renamed_title = "Renamed while parked" in
+    check_ok (R.stage runtime (R.queued_operation runtime (R.fresh_uuid ())
+      (Pending_ops.Save_title {uuid = indexed_uuid; expected_title = indexed_title; title = renamed_title})));
+    ignore (R.search_page runtime ~offset:0 ~limit:20 renamed_title);
+    check ~msg:"paginated search rearms parked maintenance"
+      ((not (R.state runtime).search_rebuild_failed) && R.search_index_pending runtime);
+    finish runtime;
+    let hits, _more = R.search_page runtime ~offset:0 ~limit:20 renamed_title in
+    check ~msg:"recovered paginated search returns the renamed block"
+      (List.exists (fun (hit : S.indexed_search_hit) -> hit.uuid = indexed_uuid) hits))
 let cases = [
+  case "paginated search recovers after a transient SQLite write failure" paginated_search_recovers_after_transient_index_write_failure;
   case "completed indexing refreshes active search only for the current graph" completion_refreshes_visible_search;
   case "idle native effects automatically build while yielding to interactions" idle_native_drain_builds_and_yields;
   case "search reads never trigger full graph indexing" search_does_not_build_the_graph;
