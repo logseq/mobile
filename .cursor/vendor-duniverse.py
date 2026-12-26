@@ -16,6 +16,7 @@ import tempfile
 import time
 import urllib.request
 import zipfile
+from urllib.parse import urlsplit
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -34,6 +35,8 @@ GIT = [
 GIT_ENV = dict(os.environ)
 GIT_ENV["GIT_OPTIONAL_LOCKS"] = "0"
 SRC_MARKER = ".logseq-vendor-src"
+OPAM_CACHE = "https://opam.ocaml.org/cache"
+DIGEST_LENGTHS = {"md5": 32, "sha256": 64, "sha512": 128}
 
 
 def parse_quoted_list(src: str, start: int) -> tuple[object, int]:
@@ -245,11 +248,33 @@ def _curl_download(url: str, tmp: Path) -> None:
     )
 
 
+def cache_url(url: str, hashes: list[str]) -> str | None:
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return None
+    for spec in hashes:
+        algo, sep, digest = spec.partition("=")
+        length = DIGEST_LENGTHS.get(algo)
+        if not sep or length is None or len(digest) != length:
+            continue
+        if any(ch not in "0123456789abcdef" for ch in digest):
+            continue
+        return "%s/%s/%s/%s" % (OPAM_CACHE, algo, digest[:2], digest)
+    return None
+
+
+def _cache_download(url: str, tmp: Path) -> None:
+    with urllib.request.urlopen(url, timeout=30) as response, tmp.open("wb") as out:
+        shutil.copyfileobj(response, out)
+
+
 def fetch_archive(url: str, dest: Path, hashes: list[str] | None = None) -> None:
     hashes = hashes or []
     if dest_is_current(dest, url, hashes):
         return
     suffix = Path(url.split("?")[0]).suffix or ".tgz"
+    cache_candidate = cache_url(url, hashes)
+    cache_tried = False
     last_err: Exception | None = None
     for attempt in range(1, 6):
         fd, tmp_name = tempfile.mkstemp(prefix="logseq-vendor-", suffix=suffix)
@@ -257,10 +282,17 @@ def fetch_archive(url: str, dest: Path, hashes: list[str] | None = None) -> None
         tmp = Path(tmp_name)
         try:
             try:
-                _curl_download(url, tmp)
-            except (OSError, subprocess.CalledProcessError):
-                urllib.request.urlretrieve(url, tmp)
-            verify_archive(tmp, hashes)
+                try:
+                    _curl_download(url, tmp)
+                except (OSError, subprocess.CalledProcessError):
+                    urllib.request.urlretrieve(url, tmp)
+                verify_archive(tmp, hashes)
+            except Exception:
+                if cache_candidate is None or cache_tried:
+                    raise
+                cache_tried = True
+                _cache_download(cache_candidate, tmp)
+                verify_archive(tmp, hashes)
             extract_archive(tmp, dest)
             (dest / SRC_MARKER).write_text(src_marker(url, hashes))
             return
