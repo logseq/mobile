@@ -1465,12 +1465,16 @@ internal fun AndroidEmbeddedMedia(url: String, isVideo: Boolean, headers: Map<St
     AndroidView(
         factory = { ctx ->
             WebView(ctx).apply {
+                // A tapped video must not hold Android input focus when a lazy row
+                // is removed during Compose measurement. Keyboard focus still works.
+                if (isVideo) isFocusableInTouchMode = false
                 settings.javaScriptEnabled = true
                 settings.mediaPlaybackRequiresUserGesture = true
                 webViewClient = WebViewClient()
                 loadUrl(uri.toString(), headers)
             }
         },
+        onRelease = { it.destroy() },
         update = { webView -> if (webView.url != uri.toString()) webView.loadUrl(uri.toString(), headers) },
         modifier = Modifier
             .fillMaxWidth()
