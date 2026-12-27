@@ -105,9 +105,42 @@ import LogseqModel
                 if try Data(contentsOf: resolved) != Data("attachment".utf8) {
                     errors.append("Changing servers altered the draft attachment file")
                 }
+                let oldPath = "/var/mobile/Containers/Data/Application/11111111-2222-4333-8444-555555555555/Library/Application Support/CaptureAttachments/" + resolved.lastPathComponent
+                func payloadText(_ path: String) throws -> String {
+                    var fields = json
+                    fields["localPath"] = path
+                    return String(decoding: try JSONSerialization.data(withJSONObject: fields), as: UTF8.self)
+                }
+                func rawSession(_ path: String, _ payload: String) throws -> String {
+                    String(decoding: try JSONSerialization.data(withJSONObject: [
+                        "destination": "journals", "composerExpanded": true, "unknown": "keep",
+                        "assets": [["uuid": json["uuid"] as? String ?? "", "title": longTitle, "localPath": path, "payload": payload]],
+                    ]), as: UTF8.self)
+                }
+                let stale = try rawSession(oldPath, try payloadText(oldPath))
+                let sessionFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("ui-session.json")
+                try Data(stale.utf8).write(to: sessionFile, options: .atomic)
+                try LGUISessionStore.save(stale + "\n")
+                if !FileManager.default.fileExists(atPath: resolved.path) {
+                    errors.append("Stale resave deleted the retained file")
+                }
+                let rebound = LGUISessionStore.load() ?? ""
+                let fields = try JSONSerialization.jsonObject(with: Data(rebound.utf8)) as? [String: Any]
+                let asset = (fields?["assets"] as? [[String: Any]])?.first
+                let moved = (asset?["payload"] as? String).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any] }
+                if asset?["localPath"] as? String != resolved.path || moved?["localPath"] as? String != resolved.path ||
+                    asset?["uuid"] as? String != json["uuid"] as? String || fields?["unknown"] as? String != "keep" ||
+                    moved?["uuid"] as? String != json["uuid"] as? String {
+                    errors.append("Upgrade restoration did not rebind the attachment and payload consistently")
+                }
+                let relative = "CaptureAttachments/\(resolved.lastPathComponent)"
+                let unrelated = try rawSession(relative, try payloadText(relative))
+                try Data(unrelated.utf8).write(to: sessionFile, options: .atomic)
+                if LGUISessionStore.load() != unrelated { errors.append("Unrelated attachment path was redirected") }
+                try Data(stale.utf8).write(to: sessionFile, options: .atomic)
                 try LGUISessionStore.save(#"{"assets":[]}"#)
                 if FileManager.default.fileExists(atPath: resolved.path) {
-                    errors.append("The removed draft file was retained")
+                    errors.append("The removed draft file was retained after upgrade")
                 }
             } else {
                 errors.append("The staged Capture file is missing")
