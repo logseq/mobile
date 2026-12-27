@@ -12,6 +12,7 @@ import sys
 import tempfile
 from urllib.parse import urlsplit
 
+from ios_shortcuts import shortcuts_error
 from ios_share_activation import share_activation_error
 
 
@@ -20,9 +21,6 @@ EXTENSIONS = {
     "LogseqShareExtension.appex": ("com.logseq.logseq.ShareViewController", "com.apple.share-services"),
     "LogseqDiscussionNotificationService.appex": ("com.logseq.logseq.DiscussionNotificationService", "com.apple.usernotifications.service"),
 }
-WIDGET_ACTIONS = {"QuickAddIntent", "RecordAudioIntent", "OpenJournalIntent"}
-WIDGET_STATUS_ACTIONS = {"SetWidgetTaskStatusIntent", "ShowWidgetTaskStatusesIntent", "RefreshRandomBlocksWidgetIntent"}
-APP_ACTIONS = WIDGET_ACTIONS | {"CaptureToJournalIntent"}
 WIDGET_KINDS = {
     "TodayJournalWidget", "CaptureWidget", "TaskListWidget", "RandomBlocksWidget",
     "com.logseq.logseq.quickAdd", "com.logseq.logseq.recordAudio",
@@ -43,13 +41,10 @@ def read_info(bundle):
     return plistlib.loads(path.read_bytes())
 
 
-def read_intents(bundle, required):
+def read_intents(bundle):
     path = bundle / "Metadata.appintents/extract.actionsdata"
     require(path.is_file(), f"Missing App Intents metadata: {bundle.name}")
-    metadata = json.loads(path.read_bytes())
-    missing = required - metadata.get("actions", {}).keys()
-    require(not missing, f"Missing App Intents in {bundle.name}: {sorted(missing)}")
-    return metadata
+    return json.loads(path.read_bytes())
 
 
 def verify_sentry_dsn(info):
@@ -92,20 +87,16 @@ def verify_app(app, args):
     bundles = [(app, "com.logseq.logseq", None)]
     bundles.extend((app / "PlugIns" / name, *expected) for name, expected in EXTENSIONS.items())
 
-    app_intents = read_intents(app, APP_ACTIONS | WIDGET_STATUS_ACTIONS)
+    app_intents = read_intents(app)
+    widget = app / "PlugIns/LogseqWidgets.appex"
+    widget_intents = read_intents(widget)
+    widget_info = read_info(widget)
+    error = shortcuts_error(app_intents, info, widget_intents, widget_info)
+    require(error is None, error)
     shortcuts = {shortcut["actionIdentifier"] for shortcut in app_intents.get("autoShortcuts", [])}
-    require(APP_ACTIONS <= shortcuts, f"Missing registered App Shortcuts: {sorted(APP_ACTIONS - shortcuts)}")
-    home_shortcuts = {item["UIApplicationShortcutItemType"] for item in info.get("UIApplicationShortcutItems", [])}
     require(info.get("NSSupportsLiveActivities") is True, "Live Activities are not enabled in the app")
     require("audio" in info.get("UIBackgroundModes", []), "Background recording is not enabled")
-    require({"logseq://audio", "logseq://capture"} <= home_shortcuts, "Missing home screen quick actions")
-    widget = app / "PlugIns/LogseqWidgets.appex"
-    widget_intents = read_intents(widget, WIDGET_ACTIONS | WIDGET_STATUS_ACTIONS)
-    for intents in (app_intents, widget_intents):
-        for action in WIDGET_STATUS_ACTIONS:
-            require(not intents["actions"][action].get("openAppWhenRun"),
-                    "Widget task status must run without opening the app")
-    widget_binary = widget / read_info(widget)["CFBundleExecutable"]
+    widget_binary = widget / widget_info["CFBundleExecutable"]
     widget_data = widget_binary.read_bytes()
     missing_kinds = {kind for kind in WIDGET_KINDS if kind.encode() not in widget_data}
     require(all(name in widget_data for name in (b"RecordingActivityAttributes", b"RecordingLiveActivityWidget")),
@@ -189,7 +180,7 @@ def main():
     if args.report:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(report, indent=2) + "\n")
-    print("Verified complete release: app, recording Live Activity, four widgets, two controls, four App Shortcuts, share extension and native core")
+    print("Verified complete release: app, recording Live Activity, four widgets, two controls, six App Shortcuts, share extension and native core")
 
 
 if __name__ == "__main__":
