@@ -12,10 +12,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
@@ -29,6 +32,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
@@ -41,6 +45,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.logseq.logseq.ui.LogseqTheme
+import com.logseq.logseq.ui.extensions.AndroidEmbeddedMedia
 import com.logseq.logseq.ui.extensions.logseqExtensionRegistry
 import dev.lui.LuiBackend
 import dev.lui.LuiEvent
@@ -474,6 +479,32 @@ class AndroidRichContentTest {
 
     @Test fun lightLinksUseTheScopedLogseqTheme() = assertLinkTheme(false, Color(0xFF1B6898))
     @Test fun darkLinksUseTheScopedLogseqTheme() = assertLinkTheme(true, Color(0xFF9BD3D4))
+
+    @Test fun scrollingATappedVideoOffscreenReleasesItAndAllowsReturning() {
+        ui.setContent {
+            LazyColumn(Modifier.fillMaxSize().testTag("video-list")) {
+                item { AndroidEmbeddedMedia("http://127.0.0.1:18789/embed/abcdefghijk", isVideo = true) }
+                items(40) { index ->
+                    Text("Row $index", Modifier.height(64.dp))
+                }
+            }
+        }
+        val player = nativeWebViews().single()
+        ui.onNodeWithTag("media.webview.loaded").performTouchInput { click() }
+        ui.runOnIdle {
+            // A player can ask for Android input focus while handling a touch.
+            player.requestFocus()
+            assertTrue("Touch playback must not pin the lazy row", !player.hasFocus())
+            assertTrue("Keyboard navigation remains available", player.isFocusable)
+        }
+        val list = ui.onNodeWithTag("video-list")
+        list.performScrollToIndex(32)
+        ui.onNodeWithText("Row 32").assertIsDisplayed()
+        ui.runOnIdle { assertTrue("The scrolled-out player was detached", !player.isAttachedToWindow) }
+        list.performScrollToIndex(0)
+        ui.onNodeWithTag("media.webview.loaded").assertIsDisplayed()
+        assertTrue(nativeWebViews().single() !== player)
+    }
 
     @Test fun timestampsSeekTheExistingMatchingPlayerAcrossBlocks() {
         render("""[{"type":"video","url":"https://youtu.be/abcdefghijk","embedURL":"http://127.0.0.1:18789/embed/abcdefghijk?playsinline=1"},
