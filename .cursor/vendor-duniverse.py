@@ -115,9 +115,6 @@ def git_checkout(url: str, dest: Path) -> None:
             current = ""
         if revision and current == revision:
             return
-    else:
-        if dest.exists():
-            shutil.rmtree(dest)
     if not dest.exists() or not (dest / ".git").exists():
         subprocess.check_call(
             GIT + ["clone", "--quiet", "--depth=1", raw, str(dest)],
