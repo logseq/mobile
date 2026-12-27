@@ -10,7 +10,7 @@ die() {
   exit 1
 }
 
-list_output=$($runner --list) || die "Android E2E runner could not list modules"
+list_output=$("$runner" --list) || die "Android E2E runner could not list modules"
 grep -Fq "Modules: all signed-out smoke connect capture composer autocomplete outliner hierarchy audio navigation graphs settings flashcards search rich-content youtube node-tag page-actions shortcuts sharing editor-regressions sharing-image" <<<"$list_output" \
   || die "Android E2E runner did not list every module"
 grep -Fq "tests/e2e/android-staging-connect.yaml" <<<"$list_output" \
