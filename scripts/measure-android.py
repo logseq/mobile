@@ -119,7 +119,7 @@ for repeat in range(3):
     if not results[f"scroll_{repeat + 1}"].get("frames"):
         raise SystemExit("Invalid scrolling sample: no App frames. Check system dialogs and foreground state.")
     viewport(f"scroll-{repeat + 1}-after")
-    if not before or middle == before:
+    if not before or not middle or middle == before:
         raise SystemExit("Invalid scrolling sample: no list movement.")
 
 (OUT / "android-performance.json").write_text(json.dumps(results, indent=2) + "\n")
