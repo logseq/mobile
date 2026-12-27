@@ -68,19 +68,42 @@ final class CaptureAccumulator: @unchecked Sendable {
     private var texts: [String?]
     private var url: String?
     private var assets: [SharedItem] = []
+    private var failed = false
 
     init(providerCount: Int) {
         texts = Array(repeating: nil, count: providerCount)
     }
 
-    func append(_ capture: LoadedProviderCapture, at index: Int) {
+    var hasFailed: Bool {
+        lock.withLock { failed }
+    }
+
+    func record(_ capture: LoadedProviderCapture?, routes: [ShareCaptureRoute], at index: Int) {
         lock.withLock {
-            switch capture {
-            case .text(let value): texts[index] = value
-            case .url(let value): url = value
-            case .asset(let value): assets.append(value)
+            if let capture {
+                switch capture {
+                case .text(let value): texts[index] = value
+                case .url(let value): url = value
+                case .asset(let value): assets.append(value)
+                }
+            } else if Self.requiresFailure(routes: routes) {
+                failed = true
             }
         }
+    }
+
+    private static func requiresFailure(routes: [ShareCaptureRoute]) -> Bool {
+        routes.contains {
+            switch $0 {
+            case .asset, .fileURL: return true
+            case .url, .text: return false
+            }
+        }
+    }
+
+    func discardStagedFiles() {
+        let names = lock.withLock { Set(assets.compactMap { $0.captureAsset?.stagedFileName }) }
+        ShareViewController.discardStagedFiles(names)
     }
 
     func captures(title: String?) -> [SharedItem] {
@@ -146,15 +169,20 @@ final class CaptureAccumulator: @unchecked Sendable {
             ShareCaptureRouteRunner.firstResult(in: routes) { route, finish in
                 Self.load(route, from: provider, completion: finish)
             } completion: { capture in
-                if let capture { accumulator.append(capture, at: index) }
+                accumulator.record(capture, routes: routes, at: index)
                 group.leave()
             }
         }
 
         group.notify(queue: .main) { [weak self] in
-            guard let self else { return }
+            let failed = accumulator.hasFailed
+            guard let self else {
+                accumulator.discardStagedFiles()
+                return
+            }
+            if failed { accumulator.discardStagedFiles() }
             let captures = accumulator.captures(title: title)
-            guard !captures.isEmpty, Self.persist(captures) else {
+            guard !failed, !captures.isEmpty, Self.persist(captures) else {
                 let alert = UIAlertController(title: "Could not save to Logseq",
                     message: "The shared content could not be saved. Please try sharing it again.",
                     preferredStyle: .alert)
@@ -259,6 +287,21 @@ final class CaptureAccumulator: @unchecked Sendable {
         }
     }
 
+    nonisolated static func discardStagedFiles(_ names: Set<String>) {
+        guard !names.isEmpty, let directory = sharedCaptureDirectory() else { return }
+        for name in names {
+            try? FileManager.default.removeItem(
+                at: directory.appendingPathComponent(name, isDirectory: false)
+            )
+        }
+    }
+
+    nonisolated private static func sharedCaptureDirectory() -> URL? {
+        FileManager.default.containerURL(
+            forSecurityApplicationGroupIdentifier: SharedCaptureConstants.appGroup
+        )?.appendingPathComponent("SharedCapture", isDirectory: true)
+    }
+
     nonisolated private static func stage(_ source: URL, type: UTType) throws -> SharedAsset {
         try stage(Data(contentsOf: source), suggestedName: source.lastPathComponent, type: type)
     }
@@ -268,10 +311,9 @@ final class CaptureAccumulator: @unchecked Sendable {
         suggestedName: String?,
         type: UTType
     ) throws -> SharedAsset {
-        guard let container = FileManager.default.containerURL(
-            forSecurityApplicationGroupIdentifier: SharedCaptureConstants.appGroup
-        ) else { throw CocoaError(.fileNoSuchFile) }
-        let directory = container.appendingPathComponent("SharedCapture", isDirectory: true)
+        guard let directory = sharedCaptureDirectory() else {
+            throw CocoaError(.fileNoSuchFile)
+        }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var title = suggestedName?.trimmed ?? "Attachment"
         if URL(fileURLWithPath: title).pathExtension.isEmpty,
