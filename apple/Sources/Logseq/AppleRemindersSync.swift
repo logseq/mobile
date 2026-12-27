@@ -626,17 +626,46 @@ import OSLog
             day: parts.hour == nil ? year * 10_000 + month * 100 + day : nil)
     }
 
+    static func deadlineConversion(
+        _ deadline: Graph.Deadline, start: DateComponents?, calendar: Calendar, recurring: Bool
+    ) -> (due: DateComponents, startOverride: DateComponents?) {
+        if let day = deadline.day {
+            return (DateComponents(calendar: calendar,
+                year: day / 10_000, month: day / 100 % 100, day: day % 100), nil)
+        }
+        let fields: Set<Calendar.Component> = [
+            .calendar, .timeZone, .year, .month, .day, .hour, .minute, .second
+        ]
+        let date = Date(timeIntervalSince1970: Double(deadline.timestamp) / 1_000)
+        let parts = calendar.dateComponents(fields, from: date)
+        if recurring || calendar.date(from: parts)?.timeIntervalSince1970 == date.timeIntervalSince1970.rounded(.down) {
+            return (parts, nil)
+        }
+        func utc(_ instant: Date) -> DateComponents {
+            var utc = Calendar(identifier: .gregorian)
+            utc.timeZone = .gmt
+            return utc.dateComponents(fields, from: instant)
+        }
+        // EventKit saves an updated due using the start timezone, so emit GMT
+        // for due and for any existing timed start at its current instant.
+        var startOverride: DateComponents?
+        if let start, start.hour != nil {
+            var source = Calendar(identifier: .gregorian)
+            source.timeZone = start.timeZone ?? calendar.timeZone
+            if let instant = source.date(from: start) {
+                startOverride = utc(instant)
+            }
+        }
+        return (utc(date), startOverride)
+    }
+
     private static func setDeadline(_ deadline: Graph.Deadline?, for item: EKReminder) {
         guard let deadline else { item.dueDateComponents = nil; return }
         let calendar = Calendar(identifier: .gregorian)
-        if let day = deadline.day {
-            item.dueDateComponents = DateComponents(calendar: calendar,
-                year: day / 10_000, month: day / 100 % 100, day: day % 100)
-        } else {
-            item.dueDateComponents = calendar.dateComponents(
-                [.calendar, .timeZone, .year, .month, .day, .hour, .minute, .second],
-                from: Date(timeIntervalSince1970: Double(deadline.timestamp) / 1_000))
-        }
+        let conversion = deadlineConversion(deadline, start: item.startDateComponents,
+            calendar: calendar, recurring: item.hasRecurrenceRules)
+        if let start = conversion.startOverride { item.startDateComponents = start }
+        item.dueDateComponents = conversion.due
         if item.startDateComponents == nil { item.startDateComponents = item.dueDateComponents }
     }
 
