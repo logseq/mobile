@@ -25,6 +25,11 @@ runs:
       if: steps.sources.outputs.cache-hit != 'true' && inputs.mode != 'restore'
       shell: bash
       run: |
+        # opam-monorepo reads these mirrors from the global opam config.
+        # Keep existing mirrors without adding a duplicate on rerun.
+        if ! opam option --global archive-mirrors | grep -qF '"https://opam.ocaml.org/cache"'; then
+          opam option --global 'archive-mirrors+="https://opam.ocaml.org/cache"'
+        fi
         # Call the binary directly because the plugin shim checks the opam version.
         for attempt in 1 2 3; do
           opam exec -- opam-monorepo pull && break
