@@ -1,5 +1,7 @@
 (* Run against an isolated graph copy. Cold means a fresh DataScript node
-   cache; SQLite and the OS may retain cached pages. The index path is temporary. *)
+   cache; SQLite and the OS may retain cached pages. The index path is temporary.
+   Search only reads the index, so the initial build drives incremental
+   maintenance until the index is fresh. *)
 module Ds = Datascript
 
 let measure reads f =
@@ -23,7 +25,12 @@ let () =
         Graph_runtime.create path 0 conn { Graph_runtime.default_options with search_index_path = Some index } in
       let reads = ref 0 in
       let initial = restore reads in
-      let _, rebuild_ms, rebuild_reads = measure reads (fun () -> Graph_runtime.search initial query) in
+      let _, rebuild_ms, rebuild_reads = measure reads (fun () ->
+        while Graph_runtime.search_index_pending initial do
+          Graph_runtime.refresh_search initial
+        done) in
+      if not (Graph_runtime.state initial).search_index_is_fresh then
+        failwith "Initial index build did not complete";
       let samples = List.init iterations (fun _ ->
         let reads = ref 0 in
         let runtime, restore_ms, restore_reads = measure reads (fun () -> restore reads) in
