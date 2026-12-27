@@ -44,8 +44,8 @@ import CryptoKit
         let alpha = "ALPHA-FIRST-TEXT-11a1: first distinct plain text."
         let bravo = "BRAVO-SECOND-TEXT-22b2: second distinct plain text."
         let accumulator = CaptureAccumulator(providerCount: 2)
-        accumulator.append(.text(bravo), at: 1)
-        accumulator.append(.text(alpha), at: 0)
+        accumulator.record(.text(bravo), routes: [.text], at: 1)
+        accumulator.record(.text(alpha), routes: [.text], at: 0)
         let multiple = accumulator.captures(title: "Shared title")
         guard multiple.count == 2,
               multiple.map({ $0.capturePayload?.text }) == [alpha, bravo],
@@ -64,9 +64,11 @@ import CryptoKit
             throw CheckError.failed("multiple persisted plain texts were not preserved exactly once")
         }
         for item in multiple { multiInbox.acknowledge(id: item.id) }
+        try checkPartialFailurePolicy(alpha: alpha)
+        try await checkFailedLoadStagingCleanup()
         let associated = CaptureAccumulator(providerCount: 2)
-        associated.append(.url("https://example.com/shared"), at: 1)
-        associated.append(.text("Selected body"), at: 0)
+        associated.record(.url("https://example.com/shared"), routes: [.url], at: 1)
+        associated.record(.text("Selected body"), routes: [.text], at: 0)
         let associatedCaptures = associated.captures(title: "Shared title")
         guard associatedCaptures.count == 1,
               let associatedPayload = associatedCaptures.first?.capturePayload,
@@ -211,6 +213,79 @@ import CryptoKit
         let staged = SharedCaptureStorage.sharedDirectory.appendingPathComponent(asset.stagedFileName)
         guard try Data(contentsOf: staged) == markdown else { throw CheckError.failed("file URL content changed") }
         try FileManager.default.removeItem(at: staged)
+    }
+
+    private func checkPartialFailurePolicy(alpha: String) throws {
+        let mixed = CaptureAccumulator(providerCount: 2)
+        mixed.record(nil, routes: [.asset("com.adobe.pdf"), .fileURL], at: 0)
+        mixed.record(.text(alpha), routes: [.text], at: 1)
+        guard mixed.hasFailed,
+              mixed.captures(title: nil).map({ $0.capturePayload?.text }) == [alpha] else {
+            throw CheckError.failed("exhausted file route did not fail a mixed load")
+        }
+        let fallback = CaptureAccumulator(providerCount: 1)
+        fallback.record(.text("FALLBACK"), routes: [.asset("com.adobe.pdf"), .text], at: 0)
+        guard !fallback.hasFailed,
+              fallback.captures(title: nil).compactMap({ $0.capturePayload?.text }) == ["FALLBACK"] else {
+            throw CheckError.failed("successful fallback was counted as failure")
+        }
+        let unsupported = CaptureAccumulator(providerCount: 1)
+        unsupported.record(nil, routes: [], at: 0)
+        guard !unsupported.hasFailed, unsupported.captures(title: nil).isEmpty else {
+            throw CheckError.failed("unsupported provider changed failure or capture behavior")
+        }
+        for routes: [ShareCaptureRoute] in [[.text], [.url], [.url, .text]] {
+            let optional = CaptureAccumulator(providerCount: 1)
+            optional.record(nil, routes: routes, at: 0)
+            guard !optional.hasFailed, optional.captures(title: nil).isEmpty else {
+                throw CheckError.failed("optional text/URL exhaustion became failure: \(routes)")
+            }
+        }
+    }
+
+    private func checkFailedLoadStagingCleanup() async throws {
+        let sharedDirectory = SharedCaptureStorage.sharedDirectory
+        try FileManager.default.createDirectory(at: sharedDirectory, withIntermediateDirectories: true)
+        let priorName = "\(UUID().uuidString.lowercased())-prior.pdf"
+        let priorURL = sharedDirectory.appendingPathComponent(priorName)
+        let priorData = Data("%PDF-1.4 prior".utf8)
+        try priorData.write(to: priorURL)
+        let priorChecksum = SHA256.hash(data: priorData).map { String(format: "%02x", $0) }.joined()
+        let priorItem = SharedItem.asset(SharedAsset(title: "prior.pdf", assetType: "application/pdf",
+            size: priorData.count, checksum: priorChecksum, stagedFileName: priorName))
+        guard ShareViewController.persist([priorItem]) else {
+            throw CheckError.failed("prior queued fixture write failed")
+        }
+        let inbox = SharedCaptureInbox(directory: SharedCaptureStorage.queueDirectory)
+        defer {
+            inbox.acknowledge(id: priorItem.id)
+            try? FileManager.default.removeItem(at: priorURL)
+        }
+        let provider = NSItemProvider()
+        provider.suggestedName = "New.pdf"
+        provider.registerDataRepresentation(forTypeIdentifier: UTType.pdf.identifier, visibility: .all) { finish in
+            finish(Data("%PDF-1.4 new".utf8), nil)
+            return nil
+        }
+        guard case .asset(let newItem) = await load(provider), let newAsset = newItem.captureAsset else {
+            throw CheckError.failed("failed-load staging fixture did not load")
+        }
+        let stagedURL = sharedDirectory.appendingPathComponent(newAsset.stagedFileName)
+        defer { try? FileManager.default.removeItem(at: stagedURL) }
+        guard FileManager.default.fileExists(atPath: stagedURL.path) else {
+            throw CheckError.failed("failed-load fixture did not stage a file")
+        }
+        let accumulator = CaptureAccumulator(providerCount: 2)
+        accumulator.record(.asset(newItem), routes: [.asset("com.adobe.pdf")], at: 0)
+        accumulator.record(nil,
+            routes: ShareCaptureRoutePolicy.routes(for: ["com.adobe.pdf", "public.file-url"]), at: 1)
+        guard accumulator.hasFailed else { throw CheckError.failed("staged mixed load did not fail") }
+        accumulator.discardStagedFiles()
+        guard !FileManager.default.fileExists(atPath: stagedURL.path),
+              FileManager.default.fileExists(atPath: priorURL.path),
+              inbox.pendingItems().contains(where: { $0.id == priorItem.id }) else {
+            throw CheckError.failed("failed load cleanup touched prior queued state or kept staged file")
+        }
     }
 
     private func load(_ provider: NSItemProvider) async -> LoadedProviderCapture? {
