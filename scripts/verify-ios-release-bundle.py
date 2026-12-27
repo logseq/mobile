@@ -12,6 +12,8 @@ import sys
 import tempfile
 from urllib.parse import urlsplit
 
+from ios_share_activation import share_activation_error
+
 
 EXTENSIONS = {
     "LogseqWidgets.appex": ("com.logseq.logseq.shortcuts", "com.apple.widgetkit-extension"),
@@ -123,6 +125,9 @@ def verify_app(app, args):
                     f"Missing or invalid CFBundleDisplayName: {bundle.name}")
             require(bundle_info.get("NSExtension", {}).get("NSExtensionPointIdentifier") == extension_point,
                     f"Wrong extension point: {bundle.name}")
+            if bundle.name == "LogseqShareExtension.appex":
+                error = share_activation_error(bundle_info)
+                require(error is None, error)
         binary = bundle / bundle_info["CFBundleExecutable"]
         require(binary.is_file() and os.access(binary, os.X_OK), f"Missing executable: {bundle.name}")
         archs = subprocess.check_output(["xcrun", "lipo", "-archs", str(binary)], text=True).split()
