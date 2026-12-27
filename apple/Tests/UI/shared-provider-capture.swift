@@ -41,6 +41,46 @@ import CryptoKit
             throw CheckError.failed("selected text was not persisted")
         }
         inbox.acknowledge(id: textItem.id)
+        let alpha = "ALPHA-FIRST-TEXT-11a1: first distinct plain text."
+        let bravo = "BRAVO-SECOND-TEXT-22b2: second distinct plain text."
+        let accumulator = CaptureAccumulator(providerCount: 2)
+        accumulator.append(.text(bravo), at: 1)
+        accumulator.append(.text(alpha), at: 0)
+        let multiple = accumulator.captures(title: "Shared title")
+        guard multiple.count == 2,
+              multiple.map({ $0.capturePayload?.text }) == [alpha, bravo],
+              multiple.map({ $0.capturePayload?.title }) == ["Shared title", nil],
+              multiple.allSatisfy({ $0.kind == .payload && $0.capturePayload?.url == nil }),
+              Set(multiple.map({ $0.id })).count == 2 else {
+            throw CheckError.failed("multiple plain texts were lost, reordered or duplicated: \(multiple)")
+        }
+        guard ShareViewController.persist(multiple) else {
+            throw CheckError.failed("multiple text queue write failed")
+        }
+        let multiInbox = SharedCaptureInbox(directory: SharedCaptureStorage.queueDirectory)
+        let queuedTexts = multiInbox.pendingItems().compactMap { $0.capturePayload?.text }
+        guard queuedTexts.filter({ $0 == alpha }).count == 1,
+              queuedTexts.filter({ $0 == bravo }).count == 1 else {
+            throw CheckError.failed("multiple persisted plain texts were not preserved exactly once")
+        }
+        for item in multiple { multiInbox.acknowledge(id: item.id) }
+        let associated = CaptureAccumulator(providerCount: 2)
+        associated.append(.url("https://example.com/shared"), at: 1)
+        associated.append(.text("Selected body"), at: 0)
+        let associatedCaptures = associated.captures(title: "Shared title")
+        guard associatedCaptures.count == 1,
+              let associatedPayload = associatedCaptures.first?.capturePayload,
+              associatedPayload.text == "Selected body",
+              associatedPayload.title == "Shared title",
+              associatedPayload.url == "https://example.com/shared" else {
+            throw CheckError.failed("single text plus URL/title association changed: \(associatedCaptures)")
+        }
+        let titleOnly = CaptureAccumulator(providerCount: 0).captures(title: "Only title")
+        guard titleOnly.count == 1,
+              let titlePayload = titleOnly.first?.capturePayload,
+              titlePayload.text == nil, titlePayload.title == "Only title", titlePayload.url == nil else {
+            throw CheckError.failed("title-only capture changed: \(titleOnly)")
+        }
         let raw = SharedItem(id: UUID().uuidString.lowercased(), kind: .payload,
             captureText: nil, captureAsset: nil,
             capturePayload: SharedPayload(text: "https://example.com", title: "Example", url: nil))

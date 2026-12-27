@@ -63,34 +63,51 @@ enum LoadedProviderCapture: Sendable {
     case asset(SharedItem)
 }
 
-private final class CaptureAccumulator: @unchecked Sendable {
+final class CaptureAccumulator: @unchecked Sendable {
     private let lock = NSLock()
-    private var text: String?
+    private var texts: [String?]
     private var url: String?
     private var assets: [SharedItem] = []
 
-    func setText(_ value: String) {
-        lock.withLock { text = value }
+    init(providerCount: Int) {
+        texts = Array(repeating: nil, count: providerCount)
     }
 
-    func setURL(_ value: String) {
-        lock.withLock { url = value }
-    }
-
-    func append(_ asset: SharedItem) {
-        lock.withLock { assets.append(asset) }
-    }
-
-    func append(_ capture: LoadedProviderCapture) {
-        switch capture {
-        case .text(let value): setText(value)
-        case .url(let value): setURL(value)
-        case .asset(let value): append(value)
+    func append(_ capture: LoadedProviderCapture, at index: Int) {
+        lock.withLock {
+            switch capture {
+            case .text(let value): texts[index] = value
+            case .url(let value): url = value
+            case .asset(let value): assets.append(value)
+            }
         }
     }
 
-    func snapshot() -> (text: String?, url: String?, assets: [SharedItem]) {
-        lock.withLock { (text, url, assets) }
+    func captures(title: String?) -> [SharedItem] {
+        let snapshot = lock.withLock { (texts: texts, url: url, assets: assets) }
+        var captures: [SharedItem] = []
+        let loadedTexts = snapshot.texts.compactMap { $0 }
+        if loadedTexts.isEmpty {
+            if snapshot.url != nil || title != nil {
+                captures.append(Self.payload(text: nil, title: title, url: snapshot.url))
+            }
+        } else {
+            for (index, text) in loadedTexts.enumerated() {
+                captures.append(Self.payload(
+                    text: text,
+                    title: index == 0 ? title : nil,
+                    url: index == 0 ? snapshot.url : nil
+                ))
+            }
+        }
+        captures.append(contentsOf: snapshot.assets)
+        return captures
+    }
+
+    private static func payload(text: String?, title: String?, url: String?) -> SharedItem {
+        SharedItem(id: UUID().uuidString.lowercased(), kind: .payload,
+            captureText: nil, captureAsset: nil,
+            capturePayload: SharedPayload(text: text, title: title, url: url))
     }
 }
 
@@ -120,30 +137,23 @@ private final class CaptureAccumulator: @unchecked Sendable {
         let providers = inputItems.flatMap { $0.attachments ?? [] }
         SharedCaptureConstants.logger.notice("Capture started with \(providers.count) providers")
         let group = DispatchGroup()
-        let accumulator = CaptureAccumulator()
+        let accumulator = CaptureAccumulator(providerCount: providers.count)
 
-        for provider in providers {
+        for (index, provider) in providers.enumerated() {
             let routes = ShareCaptureRoutePolicy.routes(for: provider.registeredTypeIdentifiers)
             guard !routes.isEmpty else { continue }
             group.enter()
             ShareCaptureRouteRunner.firstResult(in: routes) { route, finish in
                 Self.load(route, from: provider, completion: finish)
             } completion: { capture in
-                if let capture { accumulator.append(capture) }
+                if let capture { accumulator.append(capture, at: index) }
                 group.leave()
             }
         }
 
         group.notify(queue: .main) { [weak self] in
             guard let self else { return }
-            let snapshot = accumulator.snapshot()
-            var captures: [SharedItem] = []
-            if snapshot.text != nil || snapshot.url != nil || title != nil {
-                captures.append(SharedItem(id: UUID().uuidString.lowercased(), kind: .payload,
-                    captureText: nil, captureAsset: nil,
-                    capturePayload: SharedPayload(text: snapshot.text, title: title, url: snapshot.url)))
-            }
-            captures.append(contentsOf: snapshot.assets)
+            let captures = accumulator.captures(title: title)
             guard !captures.isEmpty, Self.persist(captures) else {
                 let alert = UIAlertController(title: "Could not save to Logseq",
                     message: "The shared content could not be saved. Please try sharing it again.",
