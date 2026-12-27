@@ -27,6 +27,31 @@ def run(arguments, **kwargs):
         raise SystemExit(f"Runtime check command failed (exit {error.returncode}): {arguments[0]}") from None
 
 
+def screenshot_state(path):
+    info = path.stat()
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+def screenshot_states(container):
+    states = {}
+    for screenshot in (container / "Documents").glob("*.png"):
+        try:
+            states[screenshot.name] = screenshot_state(screenshot)
+        except FileNotFoundError:
+            continue
+    return states
+
+
+def collect_artifacts(container, destination, baseline_screenshots):
+    destination.mkdir(parents=True, exist_ok=True)
+    for name, state in screenshot_states(container).items():
+        if baseline_screenshots.get(name) == state:
+            continue
+        shutil.copy2(container / "Documents" / name, destination / name)
+    for diagnostic in (container / "Library/Caches").glob("interaction-debug*.log"):
+        shutil.copy2(diagnostic, destination / diagnostic.name)
+
+
 def terminate_app(simulator, bundle):
     try:
         subprocess.run(["xcrun", "simctl", "terminate", simulator, bundle], capture_output=True, timeout=5)
@@ -35,14 +60,19 @@ def terminate_app(simulator, bundle):
         pass
 
 
-def launch_with_result_file(simulator, bundle, environment, result_name, timeout):
+def lookup_data_container(simulator, bundle, timeout):
+    try:
+        return Path(run(["xcrun", "simctl", "get_app_container", simulator, bundle, "data"],
+                        capture_output=True, text=True, timeout=timeout).stdout.strip())
+    except subprocess.TimeoutExpired:
+        raise SystemExit(f"Simulator app container lookup timed out after {timeout} seconds") from None
+
+
+def launch_with_result_file(simulator, bundle, environment, result_name, timeout, container=None):
     # CoreSimulator can still be busy registering apps after the first install.
     command_timeout = max(60, timeout)
-    try:
-        container = Path(run(["xcrun", "simctl", "get_app_container", simulator, bundle, "data"],
-                             capture_output=True, text=True, timeout=command_timeout).stdout.strip())
-    except subprocess.TimeoutExpired:
-        raise SystemExit(f"Simulator app container lookup timed out after {command_timeout} seconds") from None
+    if container is None:
+        container = lookup_data_container(simulator, bundle, command_timeout)
     result_file = container / "Library/Caches" / result_name
     # CoreSimulator can run the app while the launch client still waits for a reply.
     with subprocess.Popen(["xcrun", "simctl", "launch", "--terminate-running-process", simulator, bundle],
@@ -229,6 +259,7 @@ import SwiftUI
         print("Installing the simulator runtime check", flush=True)
         run(["xcrun", "simctl", "install", SIMULATOR, str(app)])
         launch_environment = os.environ.copy()
+        container = None
         if benchmark:
             container = Path(subprocess.check_output(["xcrun", "simctl", "get_app_container", SIMULATOR, bundle, "data"], text=True).strip())
             documents = container / "Documents"
@@ -244,12 +275,18 @@ import SwiftUI
             run(["xcrun", "simctl", "launch", SIMULATOR, bundle], env=launch_environment)
             print(f"INTERACTIVE_CHECK_READY bundle={bundle}", flush=True)
             return
+        artifacts = os.environ.get("LOGSEQ_RUNTIME_CHECK_ARTIFACTS")
+        baseline_screenshots = None
         timeout = 180 if testing else (90 if benchmark else int(os.environ.get("LOGSEQ_RUNTIME_CHECK_TIMEOUT", "30")))
         try:
+            if artifacts:
+                if container is None:
+                    container = lookup_data_container(SIMULATOR, bundle, max(60, timeout))
+                baseline_screenshots = screenshot_states(container)
             print("Launching the simulator runtime check", flush=True)
             if use_result_file:
                 # The app owns the result, even if the simulator's console disconnects.
-                launch_with_result_file(SIMULATOR, bundle, launch_environment, result_name, timeout)
+                launch_with_result_file(SIMULATOR, bundle, launch_environment, result_name, timeout, container)
                 return
             output = subprocess.run(["xcrun", "simctl", "launch", "--console", "--terminate-running-process", SIMULATOR, bundle],
                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -262,19 +299,13 @@ import SwiftUI
                 print(error.stdout.decode(errors="replace"), flush=True)
             raise SystemExit(f"Simulator runtime check did not exit within {timeout} seconds") from None
         finally:
-            terminate_app(SIMULATOR, bundle)
-            artifacts = os.environ.get("LOGSEQ_RUNTIME_CHECK_ARTIFACTS")
-            if artifacts:
-                container = Path(subprocess.check_output(
-                    ["xcrun", "simctl", "get_app_container", SIMULATOR, bundle, "data"], text=True).strip())
-                destination = Path(artifacts)
-                destination.mkdir(parents=True, exist_ok=True)
-                for screenshot in (container / "Documents").glob("*.png"):
-                    shutil.copy2(screenshot, destination / screenshot.name)
-                for diagnostic in (container / "Library/Caches").glob("interaction-debug*.log"):
-                    shutil.copy2(diagnostic, destination / diagnostic.name)
-            if not benchmark and os.environ.get("LOGSEQ_RUNTIME_CHECK_KEEP_INSTALLED") != "1":
-                run(["xcrun", "simctl", "uninstall", SIMULATOR, bundle])
+            try:
+                terminate_app(SIMULATOR, bundle)
+                if baseline_screenshots is not None:
+                    collect_artifacts(container, Path(artifacts), baseline_screenshots)
+            finally:
+                if not benchmark and os.environ.get("LOGSEQ_RUNTIME_CHECK_KEEP_INSTALLED") != "1":
+                    run(["xcrun", "simctl", "uninstall", SIMULATOR, bundle])
 
 
 if __name__ == "__main__":
