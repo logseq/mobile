@@ -5,6 +5,8 @@ import plistlib
 import subprocess
 import sys
 
+from ios_share_activation import share_activation_error
+
 app = pathlib.Path(sys.argv[1])
 extension = app / "PlugIns/LogseqShareExtension.appex"
 assert extension.is_dir(), "The installed app must include its Share Extension"
@@ -15,10 +17,8 @@ assert (extension / info["CFBundleExecutable"]).is_file()
 assert info["CFBundleSupportedPlatforms"] == host["CFBundleSupportedPlatforms"]
 assert info["CFBundleVersion"] == host["CFBundleVersion"]
 assert info["NSExtension"]["NSExtensionPointIdentifier"] == "com.apple.share-services"
-rules = info["NSExtension"]["NSExtensionAttributes"]["NSExtensionActivationRule"]
-assert rules["NSExtensionActivationSupportsText"] is True
-for kind in ("Image", "File"):
-    assert rules[f"NSExtensionActivationSupports{kind}WithMaxCount"] >= 1
+error = share_activation_error(info)
+assert error is None, error
 for bundle in (app, extension):
     signed = subprocess.run(["codesign", "-d", "--entitlements", ":-", str(bundle)],
                             check=True, capture_output=True)
