@@ -2,6 +2,7 @@
 from contextlib import redirect_stdout
 import importlib.util
 import io
+import os
 from pathlib import Path
 from types import SimpleNamespace
 import subprocess
@@ -139,6 +140,89 @@ class RuntimeResultFileTests(unittest.TestCase):
         self.assertGreaterEqual(self.clock.elapsed, 80)
         self.assertLess(self.clock.elapsed, 105)
         self.assert_cleaned_up()
+
+    def test_supplied_container_skips_lookup(self):
+        self.clock = FakeClock(self.result_file, [(0, "RUNTIME_CHECK_COMPLETE")])
+        with patch.object(runner, "subprocess", self.process), \
+             patch.object(self.process, "run", side_effect=AssertionError("unexpected lookup")), \
+             patch.object(runner, "time", self.clock), \
+             redirect_stdout(io.StringIO()):
+            runner.launch_with_result_file(
+                "booted", "com.logseq.logseq.RuntimeCheck", {}, self.result_file.name, 30,
+                self.container,
+            )
+        self.assertTrue(self.launcher.killed)
+        self.assertFalse(self.result_file.exists())
+
+
+    def test_container_lookup_timeout_keeps_result_mode_message(self):
+        self.clock = FakeClock(self.result_file, ())
+        with patch.object(runner, "subprocess", self.process), \
+             patch.object(self.process, "run", side_effect=subprocess.TimeoutExpired(["xcrun"], 60)), \
+             patch.object(runner, "time", self.clock), \
+             redirect_stdout(io.StringIO()):
+            with self.assertRaises(SystemExit) as raised:
+                runner.launch_with_result_file(
+                    "booted", "com.logseq.logseq.RuntimeCheck", {}, self.result_file.name, 30,
+                )
+        self.assertEqual(
+            str(raised.exception),
+            "Simulator app container lookup timed out after 60 seconds",
+        )
+
+
+class ArtifactCollectionTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="logseq-runtime-artifacts-")
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.container = self.root / "data"
+        self.documents = self.container / "Documents"
+        self.caches = self.container / "Library/Caches"
+        self.documents.mkdir(parents=True)
+        self.caches.mkdir(parents=True)
+        self.destination = self.root / "artifacts"
+
+    def test_collects_only_new_or_changed_screenshots_and_all_current_logs(self):
+        stale = self.documents / "stale.png"
+        rewritten = self.documents / "rewritten.png"
+        stale.write_bytes(b"old-stale")
+        rewritten.write_bytes(b"old-data")
+        (self.caches / "interaction-debug.log").write_text("first session\n")
+        baseline = runner.screenshot_states(self.container)
+
+        fresh = self.documents / "fresh.png"
+        fresh.write_bytes(b"new-fresh")
+        rewritten.write_bytes(b"new-data")
+        info = rewritten.stat()
+        os.utime(rewritten, ns=(info.st_atime_ns, info.st_mtime_ns + 1_000_000_000))
+        with (self.caches / "interaction-debug.log").open("a") as handle:
+            handle.write("second session\n")
+        (self.caches / "interaction-debug.previous.log").write_text("rotated session\n")
+        self.destination.mkdir()
+        existing = self.destination / "existing.png"
+        existing.write_bytes(b"keep-existing")
+
+        runner.collect_artifacts(self.container, self.destination, baseline)
+
+        self.assertEqual((self.destination / "fresh.png").read_bytes(), b"new-fresh")
+        self.assertEqual((self.destination / "rewritten.png").read_bytes(), b"new-data")
+        self.assertFalse((self.destination / "stale.png").exists())
+        self.assertTrue(stale.exists())
+        self.assertEqual(existing.read_bytes(), b"keep-existing")
+        self.assertEqual((self.destination / "interaction-debug.log").read_text(), "first session\nsecond session\n")
+        self.assertEqual((self.destination / "interaction-debug.previous.log").read_text(), "rotated session\n")
+
+    def test_failed_launch_with_no_new_files_keeps_destination_clean(self):
+        stale = self.documents / "stale.png"
+        stale.write_bytes(b"old-stale")
+        (self.caches / "interaction-debug.log").write_text("cumulative log\n")
+        baseline = runner.screenshot_states(self.container)
+
+        runner.collect_artifacts(self.container, self.destination, baseline)
+
+        self.assertEqual(sorted(path.name for path in self.destination.iterdir()), ["interaction-debug.log"])
+        self.assertTrue(stale.exists())
 
 
 if __name__ == "__main__":
