@@ -16,7 +16,23 @@ Run the commands from the repository root unless a step changes directories. Use
 
 The native app builds and shared tests need Git, Python 3, opam 2.6.1, OCaml 5.5.2, Dune 3.24.2, and the pinned sources in `duniverse/`. Package dependencies are declared in `dune-project` (Dune minimum comes from its `lang`; CI and locks pin Dune 3.24.2); edit it and regenerate `logseq.opam` with Dune instead of editing the opam file by hand. You also need GitHub access to the Logseq dependencies, including LUI. The first build downloads source archives and bootstraps the mobile cross-compiler when needed.
 
-On a fresh opam installation, run `opam init --bare` first. Skip the first command below if you already have the `5.5.2` switch.
+On a fresh opam installation, run `opam init --bare` first.
+
+**Fresh macOS setup**
+
+Install the Homebrew packages listed in the [native tests workflow](.github/workflows/native-tests.yml) and use a fresh checkout without `duniverse/`. The [macOS Cloud Agent installer](.cursor/base-install-macos.sh) disables two feature checks because the Xcode 27 SDK can make OCaml detect `pipe2` and `dup3` on macOS 26, where calling them can crash the build. Skip switch creation if you already have a compatible `5.5.2` switch.
+
+```sh
+ac_cv_func_pipe2=no ac_cv_func_dup3=no opam switch create 5.5.2
+opam install --switch=5.5.2 dune.3.24.2
+python3 .cursor/vendor-duniverse.py
+```
+
+The [Python script](.cursor/vendor-duniverse.py) fetches both the locked sources and the extra Git pins. It can move existing checkouts, so keep any local dependency edits in a separate checkout. Skip the pull and Git loop below and continue with the [iOS](#ios) or [Android](#android) instructions.
+
+**General setup for other platforms**
+
+Skip the first command if you already have the `5.5.2` switch.
 
 ```sh
 opam switch create 5.5.2
