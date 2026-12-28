@@ -3266,6 +3266,14 @@ let rec update (current : logseq_model) action =
                  | SaveOutlinerEditingEffect (_, save_uuid) -> save_uuid = uuid
                  | _ -> false) resolved.pending_effects) ->
            arm_save resolved uuid
+         | true, OutlinerToolbarEffect (_, ("tag" | "pageReference")), Some editing
+           when resolved.outliner_autocomplete = None
+             && not (List.exists cancels_outliner_autosave resolved.pending_effects)
+             && not (List.exists cancels_outliner_autosave resolved.in_flight_effects)
+             && not (List.exists (function
+                 | SaveOutlinerEditingEffect (_, save_uuid) -> save_uuid = editing.editing_uuid
+                 | _ -> false) resolved.pending_effects) ->
+           arm_save resolved editing.editing_uuid
          | true, _, Some editing ->
            (match edited_uuid with
             | Some uuid when editing.editing_uuid = uuid && resolved.outliner_autocomplete = None
