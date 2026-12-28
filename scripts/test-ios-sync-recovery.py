@@ -6,17 +6,23 @@ import base64
 import hashlib
 import http.server
 from pathlib import Path
+import queue
 import socket
 import struct
 import subprocess
+import sys
 import threading
 import time
+import traceback
 
 ROOT = Path(__file__).resolve().parents[1]
 
 class Server(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    timeout = 5
     def log_message(self, *_args): pass
+    def log_error(self, format, *args):
+        self.server.record_handler_error(format % args)
     def do_GET(self):
         try:
             self.handle_websocket()
@@ -33,9 +39,10 @@ class Server(http.server.BaseHTTPRequestHandler):
         self.send_header("Connection", "Upgrade")
         self.send_header("Sec-WebSocket-Accept", base64.b64encode(hashlib.sha1(key.encode()).digest()).decode())
         self.end_headers()
+        # Framing belongs to WebSocket now; trailing bytes are never a new HTTP request.
+        self.close_connection = True
         header = self.rfile.read(2)
         if len(header) != 2:
-            self.close_connection = True
             return
         length = header[1] & 127
         mask, data = self.rfile.read(4), self.rfile.read(length)
@@ -52,15 +59,41 @@ class Server(http.server.BaseHTTPRequestHandler):
             self.rfile.read(2)
         else:
             self.connection.shutdown(socket.SHUT_RDWR)
-        self.close_connection = True
+
+class RecoveryServer(http.server.ThreadingHTTPServer):
+    daemon_threads = False
+    block_on_close = True
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.handler_errors = queue.SimpleQueue()
+
+    def record_handler_error(self, message=None):
+        kind, value, tb = sys.exc_info()
+        detail = "".join(traceback.format_exception(kind, value, tb)) if kind else ""
+        if message:
+            detail = f"{message}\n{detail}" if detail else message
+        self.handler_errors.put(detail)
+
+    def handle_error(self, request, client_address):
+        self.record_handler_error()
+
+    def raise_handler_errors(self):
+        errors = []
+        while True:
+            try:
+                errors.append(self.handler_errors.get_nowait())
+            except queue.Empty:
+                break
+        if errors:
+            raise RuntimeError("WebSocket fixture handler failed:\n" + "\n".join(errors))
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--simulator", action="store_true")
     parser.add_argument("--mode")
     options = parser.parse_args()
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
-    server.daemon_threads = True
+    server = RecoveryServer(("127.0.0.1", 0), Server)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         for mode in ([options.mode] if options.mode else ("1000", "1001", "abrupt", "cancel", "transport-cancel", "transport-cancel-connecting")):
@@ -75,12 +108,14 @@ def main():
             else:
                 subprocess.run(["python3", str(ROOT / "scripts/test-swift-model-check.py"),
                                 source, url, mode], check=True)
+            server.raise_handler_errors()
         if options.simulator and not options.mode:
             subprocess.run(["python3", str(ROOT / "apple/Tests/UI/run-simulator-runtime-check.py"),
                             str(ROOT / "apple/Tests/UI/sync-subscription-stability.swift"),
                             "SyncSubscriptionStabilityCheck"], check=True)
     finally:
         server.shutdown(); server.server_close()
+    server.raise_handler_errors()
 
 if __name__ == "__main__":
     main()
