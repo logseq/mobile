@@ -41,27 +41,29 @@ app_container=$(xcrun simctl get_app_container "$device" "$app_id" data 2>/dev/n
 preferences="$app_container/Library/Preferences/$app_id.plist"
 graph_id=$(plutil -extract 'logseq\.selectedGraphId' raw "$preferences" 2>/dev/null) \
   || die "the simulator does not have a selected graph"
-graph_directory_name=${graph_id//-/%2D}
-graph_database="$app_container/Documents/graphs/$graph_directory_name/graph.sqlite"
-if [[ ! -f $graph_database ]]; then
-  graph_database=$(find "$app_container/Documents/graphs" -name graph.sqlite -type f | head -1)
-fi
-[[ -f $graph_database ]] || die "the selected graph does not have a SQLite database"
-cursor_query="SELECT applied_server_t FROM sync_meta WHERE singleton = 1"
-command -v sqlite3 >/dev/null 2>&1 || die "sqlite3 is required to read the sync checkpoint"
-cursor_before=$(sqlite3 "$graph_database" "$cursor_query" 2>/dev/null) \
-  || die "the selected graph does not have a SQLite sync checkpoint"
-[[ $cursor_before =~ ^[0-9]+$ ]] || die "the selected graph checkpoint does not contain applied-server-t"
 
 temporary_directory=$(mktemp -d "${TMPDIR:-/tmp}/logseq-offline-sync.XXXXXX")
 offline_flow="$temporary_directory/offline.yaml"
 reconnect_flow="$temporary_directory/reconnect.yaml"
+selected_graph_helper="$temporary_directory/ios-selected-graph"
+database_path="$app_container/Documents/logseq.sqlite"
 
-restore_base_url() {
-  xcrun simctl spawn "$device" defaults write "$app_id" logseq.baseURL "$base_url" >/dev/null
+cleanup_temporary_directory() {
   rm -rf "$temporary_directory"
 }
-trap restore_base_url EXIT
+trap cleanup_temporary_directory EXIT
+
+command -v swiftc >/dev/null 2>&1 || die "swiftc is required to read the selected graph checkpoint"
+if ! CLANG_MODULE_CACHE_PATH="$temporary_directory/clang-module-cache" \
+  swiftc -module-cache-path "$temporary_directory/swift-module-cache" \
+    "$repo_root/apple/Sources/LogseqModel/GraphLocalStorage.swift" \
+    "$repo_root/scripts/ios-selected-graph.swift" \
+    -o "$selected_graph_helper"; then
+  die "failed to compile the selected-graph checkpoint reader"
+fi
+
+cursor_before=$("$selected_graph_helper" "$database_path" "$graph_id" "$graph_name") \
+  || die "the selected graph does not have a valid SQLite sync checkpoint"
 
 render_flow() {
   local source=$1
@@ -78,13 +80,19 @@ render_flow "$repo_root/tests/e2e/ios-offline-reconnect.yaml" "$reconnect_flow"
 
 xcrun simctl terminate "$device" "$app_id" >/dev/null 2>&1 || true
 xcrun simctl spawn "$device" defaults write "$app_id" logseq.baseURL "$offline_base_url"
+restore_base_url() {
+  local exit_status=$?
+  xcrun simctl spawn "$device" defaults write "$app_id" logseq.baseURL "$base_url" >/dev/null || true
+  rm -rf "$temporary_directory"
+  exit "$exit_status"
+}
+trap restore_base_url EXIT
 MAESTRO_CLI_NO_ANALYTICS=1 "$maestro_bin" --device "$device" test "$offline_flow"
 
 xcrun simctl spawn "$device" defaults write "$app_id" logseq.baseURL "$base_url"
 MAESTRO_CLI_NO_ANALYTICS=1 "$maestro_bin" --device "$device" test "$reconnect_flow"
-cursor_after=$(sqlite3 "$graph_database" "$cursor_query" 2>/dev/null) \
-  || die "the reconnected graph does not have a SQLite sync checkpoint"
-[[ $cursor_after =~ ^[0-9]+$ ]] || die "the reconnected graph checkpoint does not contain applied-server-t"
+cursor_after=$("$selected_graph_helper" "$database_path" "$graph_id" "$graph_name") \
+  || die "the reconnected graph does not have a valid SQLite sync checkpoint"
 (( cursor_after > cursor_before )) \
   || die "the WebSocket sync cursor did not advance after the offline block was submitted"
 
