@@ -543,6 +543,7 @@ type logseq_model =
   ; outliner_edit_scope : (string * string) option
   ; outliner_selection_revision : int
   ; outliner_autocomplete : outliner_autocomplete option
+  ; outliner_autocomplete_move : int option
   ; outliner_autocomplete_candidates : outliner_autocomplete_candidate list
   ; outliner_section_markers : journal_section_marker list
   ; has_older_journals : bool
@@ -988,6 +989,7 @@ let initial () =
     outliner_edit_scope = None;
     outliner_selection_revision = 0;
     outliner_autocomplete = None;
+    outliner_autocomplete_move = None;
     outliner_autocomplete_candidates = [];
     outliner_section_markers = [];
     has_older_journals = false;
@@ -1777,7 +1779,11 @@ let cancel_outliner_autosave current =
       | _ -> true) current.pending_effects }
 
 let enqueue_effect (current : logseq_model) eff =
-  let current = if cancels_outliner_autosave eff then cancel_outliner_autosave current else current in
+  let current =
+    if cancels_outliner_autosave eff then
+      { (cancel_outliner_autosave current) with outliner_autocomplete_move = None }
+    else current
+  in
   {
     current with
     pending_effects = current.pending_effects @ [ eff ];
@@ -2814,13 +2820,28 @@ let rec update (current : logseq_model) action =
     let pending_text = List.find_opt
       (fun eff -> change_outliner_text_effect_for_ eff uuid)
       (List.rev (sub_list (List.length pending) (List.length updated.pending_effects) updated.pending_effects)) in
-    enqueue_effect { updated with pending_effects = pending;
-      outliner_autocomplete_candidates =
-        reference_autocomplete_candidates current }
-      (match pending_text with
-       | Some (ComposeOutlinerTextEffect _) -> ComposeOutlinerTextEffect (id, uuid, title, caret)
-       | Some _ -> ChangeOutlinerTextEffect (id, uuid, title, caret)
-       | None -> MoveOutlinerCaretEffect (id, uuid, caret))
+    let move_effect =
+      match pending_text with
+      | Some (ComposeOutlinerTextEffect _) -> ComposeOutlinerTextEffect (id, uuid, title, caret)
+      | Some _ -> ChangeOutlinerTextEffect (id, uuid, title, caret)
+      | None -> MoveOutlinerCaretEffect (id, uuid, caret)
+    in
+    let moved =
+      enqueue_effect { updated with pending_effects = pending;
+        outliner_autocomplete_candidates =
+          reference_autocomplete_candidates current }
+        move_effect
+    in
+    (match move_effect with
+     | MoveOutlinerCaretEffect _ ->
+       let completion_was_open =
+         current.outliner_autocomplete <> None
+         && (match updated.outliner_editing with
+             | Some editing -> editing.editing_uuid = uuid
+             | None -> false)
+       in
+       { moved with outliner_autocomplete_move = (if completion_was_open then Some id else None) }
+     | _ -> moved)
   | ToggleOutlinerCollapsed uuid ->
     let id = current.next_effect_id in
     enqueue_effect current (ToggleOutlinerCollapsedEffect (id, uuid))
@@ -3217,13 +3238,30 @@ let rec update (current : logseq_model) action =
          | BackspaceOutlinerEditorEffect (_, uuid, _, _) -> Some uuid
          | ChooseOutlinerAutocompleteEffect _ -> Option.map (fun editing -> editing.editing_uuid) resolved.outliner_editing
          | _ -> None in
-       let saved = match succeeded, edited_uuid, resolved.outliner_editing with
-         | true, Some uuid, Some editing
-           when editing.editing_uuid = uuid && resolved.outliner_autocomplete = None
-             && not (List.exists cancels_outliner_autosave resolved.pending_effects) ->
-           let ready = cancel_outliner_autosave resolved in
-           enqueue_effect ready (SaveOutlinerEditingEffect (ready.next_effect_id, uuid))
+       let arm_save model uuid =
+         let ready = cancel_outliner_autosave model in
+         enqueue_effect ready (SaveOutlinerEditingEffect (ready.next_effect_id, uuid)) in
+       let saved = match succeeded, eff, resolved.outliner_editing with
+         | true, MoveOutlinerCaretEffect (id, uuid, _), Some editing
+           when resolved.outliner_autocomplete_move = Some id
+             && editing.editing_uuid = uuid && resolved.outliner_autocomplete = None
+             && not (List.exists cancels_outliner_autosave resolved.pending_effects)
+             && not (List.exists cancels_outliner_autosave resolved.in_flight_effects)
+             && not (List.exists (function
+                 | SaveOutlinerEditingEffect (_, save_uuid) -> save_uuid = uuid
+                 | _ -> false) resolved.pending_effects) ->
+           arm_save resolved uuid
+         | true, _, Some editing ->
+           (match edited_uuid with
+            | Some uuid when editing.editing_uuid = uuid && resolved.outliner_autocomplete = None
+                && not (List.exists cancels_outliner_autosave resolved.pending_effects) ->
+              arm_save resolved uuid
+            | _ -> resolved)
          | _ -> resolved in
+       let saved = match eff, saved.outliner_autocomplete_move with
+         | MoveOutlinerCaretEffect (id, _, _), Some marked when id = marked ->
+           { saved with outliner_autocomplete_move = None }
+         | _ -> saved in
        let saved = match succeeded, eff with
          | true, SendAssetEffect (_, _, _, graph_id) when graph_id = saved.selected_graph_id ->
            update saved SaveUISession

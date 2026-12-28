@@ -12,6 +12,14 @@ let pending_kinds () = List.map (fun eff ->
   (App.model (Native_bridge.app ())).Model.pending_effects
 let send action = ignore (Native_bridge.flush_action action)
 
+let save_ids () =
+  List.filter_map (function Model.SaveOutlinerEditingEffect (id, _) -> Some id | _ -> None)
+    (App.model (Native_bridge.app ())).Model.pending_effects
+
+let autocomplete_open () =
+  (App.model (Native_bridge.app ())).Model.outliner_autocomplete <> None
+
+
 let call session event = Rpc_session.call session
   (J.to_string (`Assoc ["apiVersion", `Int 1; "method", `String "dispatch";
     "params", `Assoc ["action", `String "outlinerEvent"; "payload", `String (J.to_string (`Assoc event))]]))
@@ -35,6 +43,33 @@ let with_editor run =
   ignore (Native_bridge.initialize 2 2 3);
   ignore (Native_bridge.apply_response (call session ["type", `String "tapBlock"; "uuid", `String "editing"]));
   Fun.protect ~finally:(fun () -> ignore (Native_bridge.dispose ())) (fun () -> run session saved)
+
+
+let with_two_blocks run =
+  let editing = { (Cache_model.local_block "editing" "Before" "page" (Some "page") 1) with
+    Cache_model.order = Some "a0"; sync_status = "synced" } in
+  let another = { (Cache_model.local_block "another" "Other" "page" (Some "page") 2) with
+    Cache_model.order = Some "a1"; sync_status = "synced" } in
+  let blocks = ref [editing; another] in
+  let saves = ref [] in
+  let session = Rpc_session.create_session
+    { Rpc_session.default_options with
+      graph_blocks = Some (fun () -> Some !blocks);
+      authoritative_graph_blocks = Some (fun _uuids -> Some !blocks);
+      sync_cursor = Some (fun () -> Some 41);
+      stage_operation = Some (fun operation ->
+        (match operation.Pending_ops.intent with
+         | Pending_ops.Save_title value ->
+           saves := (value.uuid, value.title) :: !saves;
+           blocks := List.map (fun (block : Cache_model.block) ->
+             if block.uuid = value.uuid then { block with title = value.title } else block) !blocks
+         | _ -> ()); Ok ());
+      prepare_operation = Some (fun operation -> Ok (Pending_ops.outliner_op operation.Pending_ops.intent, "[]")) } in
+  ignore (Rpc_session.call session
+    {|{"apiVersion":1,"method":"dispatch","params":{"action":"configure","payload":"{\"baseUrl\":\"http://localhost\",\"graphId\":\"plain-1\",\"token\":\"access\"}"}}|});
+  ignore (Native_bridge.initialize 2 2 3);
+  ignore (Native_bridge.apply_response (call session ["type", `String "tapBlock"; "uuid", `String "editing"]));
+  Fun.protect ~finally:(fun () -> ignore (Native_bridge.dispose ())) (fun () -> run session saves blocks)
 
 let take_ready () =
   let deadline = Unix.gettimeofday () +. 2. in
@@ -60,6 +95,60 @@ let type_text session title =
   check_eq (kind dispatch) "change-outliner-text";
   apply_effect session dispatch ["type", `String "textChanged"; "title", `String title;
     "caretUTF16Offset", `Int (String.length title)]
+
+let dispatch_caret session caret =
+  send (Model.MoveOutlinerCaret ("editing", caret));
+  let move = take_ready () in
+  check_eq (kind move) "move-outliner-caret";
+  move
+
+let respond_caret session move caret =
+  apply_effect session move ["type", `String "caretMoved"; "caretUTF16Offset", `Int caret]
+
+let move_caret session caret = respond_caret session (dispatch_caret session caret) caret
+
+let tap_another session =
+  send (Model.BeginOutlinerEdit "another");
+  let tap = take_ready () in
+  check_eq (kind tap) "tap-outliner-block";
+  tap
+
+let resolve_tap_another session tap =
+  let response = call session ["type", `String "tapBlock"; "uuid", `String "another"] in
+  ignore (Native_bridge.apply_response response);
+  ignore (Native_bridge.resolve_effect (effect_id tap) true response)
+
+let editing_uuid () =
+  Option.map (fun (editing : Model.outliner_editing) -> editing.editing_uuid)
+    (App.model (Native_bridge.app ())).Model.outliner_editing
+
+let save_and_sync session saved expected =
+  let save = take_ready () in
+  check_eq (kind save) "save-outliner-editing";
+  apply_effect session save ["type", `String "saveEditing"];
+  check_eq ~msg:"save stages the expected draft" !saved.Cache_model.title expected;
+  let sync = take_ready () in
+  check_eq (kind sync) "sync-pending";
+  ignore (Native_bridge.resolve_effect (effect_id sync) true "")
+
+let drain_without_save msg =
+  let rec loop remaining =
+    if remaining = 0 then fail (msg ^ ": drain did not settle");
+    let dispatch = take_ready () in
+    match kind dispatch with
+    | "" -> ()
+    | "save-outliner-editing" -> fail (msg ^ ": stale save dispatched")
+    | _ ->
+      ignore (Native_bridge.resolve_effect (effect_id dispatch) true "");
+      loop (remaining - 1)
+  in
+  loop 8
+
+let check_switch_saves msg saves =
+  check_eq ~msg:(msg ^ ": outgoing draft saved exactly once")
+    (List.rev saves) [("editing", "Draft #tag")];
+  check ~msg:(msg ^ ": target block not written")
+    (not (List.exists (fun (uuid, _) -> uuid = "another") saves))
 
 let idle_save_commits_once_then_wakes_sync () = with_editor (fun session saved ->
   type_text session "After";
@@ -105,6 +194,194 @@ let completion_resumes_the_save_deadline () = with_editor (fun session _ ->
   apply_effect session choice ["type", `String "chooseAutocomplete"; "value", `String "Another"];
   check ~msg:"completed input gets a shared save deadline"
     (List.mem "save-outliner-editing" (pending_kinds ())))
+
+
+let closing_autocomplete_by_caret_arms_debounced_save () = with_editor (fun session saved ->
+  type_text session "Draft #tag";
+  check ~msg:"open tag suggestions suppress autosave" (autocomplete_open ());
+  check_eq (pending_kinds ()) [];
+  check_eq (Native_bridge.take_effect ()) "";
+  move_caret session 7;
+  check ~msg:"moving inside an open tag keeps suggestions" (autocomplete_open ());
+  check_eq ~msg:"moving inside an open tag schedules nothing" (pending_kinds ()) [];
+  check_eq (Native_bridge.take_effect ()) "";
+  type_text session "Draft #tagx";
+  check ~msg:"typing while suggestions stay open keeps them open" (autocomplete_open ());
+  check_eq (pending_kinds ()) [];
+  check_eq (Native_bridge.take_effect ()) "";
+  send (Model.MoveOutlinerCaret ("editing", 0));
+  check_eq ~msg:"caret dispatch does not arm a speculative save"
+    (pending_kinds ()) ["move-outliner-caret"];
+  check_eq (save_ids ()) [];
+  let move = take_ready () in
+  check_eq (kind move) "move-outliner-caret";
+  respond_caret session move 0;
+  check ~msg:"closing autocomplete clears the suggestion" (not (autocomplete_open ()));
+  check_eq ~msg:"closing autocomplete arms one save deadline"
+    (pending_kinds ()) ["save-outliner-editing"];
+  check_eq (!saved).Cache_model.title "Before";
+  check_eq ~msg:"the caret-closed draft waits for the save debounce"
+    (kind (Native_bridge.take_effect ())) "wait";
+  save_and_sync session saved "Draft #tagx";
+  check_eq ~msg:"the caret-closed draft stages once" (pending_kinds ()) [])
+
+let caret_closed_autocomplete_save_tracks_newer_draft () = with_editor (fun session saved ->
+  type_text session "Draft #";
+  move_caret session 0;
+  check_eq (pending_kinds ()) ["save-outliner-editing"];
+  let armed_id = List.hd (save_ids ()) in
+  send (Model.ChangeOutlinerText ("editing", "Newer draft", 11));
+  check ~msg:"newer typing cancels the caret-armed save before it dispatches"
+    (not (List.mem "save-outliner-editing" (pending_kinds ())));
+  let input = take_ready () in
+  check_eq (kind input) "change-outliner-text";
+  apply_effect session input ["type", `String "textChanged"; "title", `String "Newer draft";
+    "caretUTF16Offset", `Int 11];
+  check_eq (pending_kinds ()) ["save-outliner-editing"];
+  let newer_id = List.hd (save_ids ()) in
+  check ~msg:"the newer draft gets a fresh save token" (newer_id <> armed_id);
+  save_and_sync session saved "Newer draft";
+  check_eq ~msg:"only the newer draft stages" (pending_kinds ()) [])
+
+let ordinary_caret_motion_preserves_autosave_without_extra_writes () = with_editor (fun session saved ->
+  type_text session "Draft";
+  let armed = List.hd (save_ids ()) in
+  send (Model.MoveOutlinerCaret ("editing", 2));
+  check_eq ~msg:"ordinary caret movement keeps the existing save token" (save_ids ()) [armed];
+  let move = take_ready () in
+  check_eq (kind move) "move-outliner-caret";
+  respond_caret session move 2;
+  check_eq ~msg:"ordinary caret movement does not add or replace a save"
+    (pending_kinds ()) ["save-outliner-editing"];
+  check_eq ~msg:"ordinary caret movement did not reset the armed deadline"
+    (save_ids ()) [armed];
+  save_and_sync session saved "Draft";
+  move_caret session 1;
+  check_eq ~msg:"ordinary caret motion after a completed save schedules no new write"
+    (List.filter ((<>) "sync-pending") (pending_kinds ())) [];
+  check_eq (save_ids ()) [];
+  check_eq (!saved).Cache_model.title "Draft")
+
+let delayed_caret_response_then_newer_typing_does_not_arm_stale_save () = with_editor (fun session saved ->
+  type_text session "Draft #tag";
+  let move = dispatch_caret session 0 in
+  let held = call session ["type", `String "caretMoved"; "caretUTF16Offset", `Int 0] in
+  send (Model.ChangeOutlinerText ("editing", "Newer draft", 11));
+  check_eq ~msg:"newer typing clears the unfinalized caret closure"
+    (pending_kinds ()) ["change-outliner-text"];
+  ignore (Native_bridge.apply_response held);
+  ignore (Native_bridge.resolve_effect (effect_id move) true held);
+  check_eq ~msg:"late move response cannot arm a stale save"
+    (pending_kinds ()) ["change-outliner-text"];
+  let input = take_ready () in
+  check_eq (kind input) "change-outliner-text";
+  apply_effect session input ["type", `String "textChanged"; "title", `String "Newer draft";
+    "caretUTF16Offset", `Int 11];
+  check_eq (pending_kinds ()) ["save-outliner-editing"];
+  check_eq (!saved).Cache_model.title "Before";
+  save_and_sync session saved "Newer draft";
+  check_eq (pending_kinds ()) [])
+
+let failed_caret_move_clears_closure_and_arms_nothing () = with_editor (fun session saved ->
+  type_text session "Draft #tag";
+  let move = dispatch_caret session 0 in
+  let response = call session ["type", `String "caretMoved"; "caretUTF16Offset", `Int 0] in
+  ignore (Native_bridge.apply_response response);
+  ignore (Native_bridge.resolve_effect (effect_id move) false "move rejected");
+  check ~msg:"the response clears suggestions" (not (autocomplete_open ()));
+  check ~msg:"a failed move arms no save" (save_ids () = []);
+  drain_without_save "failed caret move";
+  check_eq ~msg:"a failed move schedules no save retry" (save_ids ()) [];
+  check_eq !saved.Cache_model.title "Before";
+  move_caret session 2;
+  check_eq ~msg:"ordinary motion after a failed move arms no save" (save_ids ()) [];
+  check_eq ~msg:"ordinary motion after a failed move schedules nothing" (pending_kinds ()) [];
+  check_eq !saved.Cache_model.title "Before")
+
+let dispatched_tap_then_caret_move_before_tap_response_does_not_save () =
+  with_two_blocks (fun session saves _blocks ->
+    type_text session "Draft #tag";
+    check (autocomplete_open ());
+    let tap = tap_another session in
+    send (Model.MoveOutlinerCaret ("editing", 0));
+    check_eq ~msg:"caret dispatch while the tap is in flight arms no save"
+      (save_ids ()) [];
+    check_eq (pending_kinds ()) ["move-outliner-caret"];
+    let move = take_ready () in
+    check_eq (kind move) "move-outliner-caret";
+    resolve_tap_another session tap;
+    check_eq ~msg:"the dispatched tap switched to the other block"
+      (editing_uuid ()) (Some "another");
+    check_eq ~msg:"the switch leaves no save armed" (save_ids ()) [];
+    check_switch_saves "tap response first" !saves;
+    let staged_at_switch = !saves in
+    respond_caret session move 0;
+    check_eq ~msg:"the late caret response for the old block arms no save"
+      (save_ids ()) [];
+    check_eq ~msg:"the late caret response stages nothing" !saves staged_at_switch;
+    drain_without_save "late caret response";
+    check_eq ~msg:"no stale save is staged after the switch" !saves staged_at_switch)
+
+let caret_response_before_dispatched_tap_response_does_not_arm_stale_save () =
+  with_two_blocks (fun session saves _blocks ->
+    type_text session "Draft #tag";
+    check (autocomplete_open ());
+    let tap = tap_another session in
+    send (Model.MoveOutlinerCaret ("editing", 0));
+    check_eq ~msg:"caret dispatch arms no speculative save" (save_ids ()) [];
+    let move = take_ready () in
+    check_eq (kind move) "move-outliner-caret";
+    respond_caret session move 0;
+    check ~msg:"the response closes suggestions for the old block" (not (autocomplete_open ()));
+    check_eq ~msg:"a closing move cannot arm a save while the tap switch is in flight"
+      (save_ids ()) [];
+    resolve_tap_another session tap;
+    check_eq ~msg:"the tap still switches to the other block"
+      (editing_uuid ()) (Some "another");
+    check_eq ~msg:"the switch leaves no save armed" (save_ids ()) [];
+    check_switch_saves "caret response first" !saves;
+    let staged_at_switch = !saves in
+    drain_without_save "late tap response";
+    check_eq ~msg:"no stale save is staged after the late tap response"
+      !saves staged_at_switch)
+
+let rapid_caret_moves_arm_one_save_after_the_final_response () = with_editor (fun session saved ->
+  type_text session "Draft #tag";
+  check (autocomplete_open ());
+  send (Model.MoveOutlinerCaret ("editing", 0));
+  send (Model.MoveOutlinerCaret ("editing", 10));
+  send (Model.MoveOutlinerCaret ("editing", 0));
+  check_eq ~msg:"rapid caret movement coalesces before dispatch"
+    (pending_kinds ()) ["move-outliner-caret"];
+  check_eq ~msg:"rapid caret movement arms no speculative save" (save_ids ()) [];
+  let move = take_ready () in
+  check_eq (kind move) "move-outliner-caret";
+  respond_caret session move 0;
+  check ~msg:"the final caret transition closes suggestions" (not (autocomplete_open ()));
+  check_eq ~msg:"the final caret transition arms one save" (List.length (save_ids ())) 1;
+  check_eq ~msg:"the rapid-move draft waits for the debounce"
+    (kind (Native_bridge.take_effect ())) "wait";
+  save_and_sync session saved "Draft #tag";
+  check_eq (pending_kinds ()) [])
+
+let multiple_dispatched_caret_moves_arm_one_save_after_responses () = with_editor (fun session saved ->
+  type_text session "Draft #tag";
+  check (autocomplete_open ());
+  let first = dispatch_caret session 0 in
+  let second = dispatch_caret session 10 in
+  let third = dispatch_caret session 0 in
+  check_eq ~msg:"dispatched caret movement arms no speculative save" (save_ids ()) [];
+  respond_caret session first 0;
+  check_eq ~msg:"an early response does not consume the latest caret transition"
+    (save_ids ()) [];
+  respond_caret session second 10;
+  check_eq ~msg:"an intermediate response does not arm a save" (save_ids ()) [];
+  respond_caret session third 0;
+  check_eq ~msg:"the latest caret response arms exactly one save"
+    (List.length (save_ids ())) 1;
+  check_eq (pending_kinds ()) ["save-outliner-editing"];
+  save_and_sync session saved "Draft #tag";
+  check_eq (pending_kinds ()) [])
 
 let newer_text_replaces_deadline_and_stale_resolution () = with_editor (fun session _ ->
   type_text session "First";
@@ -400,6 +677,15 @@ let cases = [
   case "idle save commits once then wakes sync" idle_save_commits_once_then_wakes_sync;
   case "autocomplete suppresses idle save" autocomplete_suppresses_idle_save;
   case "composing text waits for commit before autosaving" composing_text_waits_for_commit_before_autosaving;
+  case "closing autocomplete by caret arms debounced save" closing_autocomplete_by_caret_arms_debounced_save;
+  case "caret closed autocomplete save tracks newer draft" caret_closed_autocomplete_save_tracks_newer_draft;
+  case "ordinary caret motion preserves autosave without extra writes" ordinary_caret_motion_preserves_autosave_without_extra_writes;
+  case "delayed caret response then newer typing does not arm stale save" delayed_caret_response_then_newer_typing_does_not_arm_stale_save;
+  case "failed caret move clears closure and arms nothing" failed_caret_move_clears_closure_and_arms_nothing;
+  case "dispatched tap then caret move before tap response does not save" dispatched_tap_then_caret_move_before_tap_response_does_not_save;
+  case "caret response before dispatched tap response does not arm stale save" caret_response_before_dispatched_tap_response_does_not_arm_stale_save;
+  case "rapid caret moves arm one save after the final response" rapid_caret_moves_arm_one_save_after_the_final_response;
+  case "multiple dispatched caret moves arm one save after responses" multiple_dispatched_caret_moves_arm_one_save_after_responses;
   case "completion resumes the save deadline" completion_resumes_the_save_deadline;
   case "new text replaces deadline and ignores stale resolution" newer_text_replaces_deadline_and_stale_resolution;
   case "structural input cancels save without waiting" structural_input_cancels_save_without_waiting;
