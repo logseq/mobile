@@ -16,6 +16,7 @@ jobs:
         run: |
           bash scripts/test-android-e2e-runner.sh
           python3 -m unittest discover -s scripts -p 'test_ios_*.py'
+          python3 scripts/test-ios-native-link-manifest.py
 
       - name: System dependencies
         run: |
