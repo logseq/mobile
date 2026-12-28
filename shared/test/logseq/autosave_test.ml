@@ -122,6 +122,10 @@ let editing_uuid () =
   Option.map (fun (editing : Model.outliner_editing) -> editing.editing_uuid)
     (App.model (Native_bridge.app ())).Model.outliner_editing
 
+let editing_title () =
+  Option.map (fun (editing : Model.outliner_editing) -> editing.editing_title)
+    (App.model (Native_bridge.app ())).Model.outliner_editing
+
 let save_and_sync session saved expected =
   let save = take_ready () in
   check_eq (kind save) "save-outliner-editing";
@@ -787,7 +791,231 @@ let transferred_caret_closure_does_not_save_across_block_switch () =
     drain_without_save "follow-up caret close after block switch";
     check_eq !saves staged_at_switch)
 
+let toolbar_literal_insertions_save_once_after_debounce () =
+  List.iter (fun (action, expected) -> with_editor (fun session saved ->
+    type_text session "Use `code";
+    check ~msg:(action ^ " keeps suggestions closed inside an unclosed code span")
+      (not (autocomplete_open ()));
+    check_eq ~msg:(action ^ " typing alone arms a save deadline")
+      (pending_kinds ()) ["save-outliner-editing"];
+    send (Model.PerformOutlinerToolbarAction action);
+    check_eq ~msg:(action ^ " insertion replaces the pending draft deadline")
+      (pending_kinds ()) ["outliner-toolbar"];
+    check_eq ~msg:(action ^ " insertion saves nothing before its response")
+      (save_ids ()) [];
+    let toolbar = take_ready () in
+    check_eq (kind toolbar) "outliner-toolbar";
+    apply_effect session toolbar ["type", `String "toolbar"; "action", `String action];
+    check_eq ~msg:(action ^ " inserts the literal marker")
+      (editing_title ()) (Some expected);
+    check ~msg:(action ^ " keeps suggestions closed after insertion")
+      (not (autocomplete_open ()));
+    check_eq ~msg:(action ^ " re-arms one save after a successful insertion")
+      (pending_kinds ()) ["save-outliner-editing"];
+    check_eq ~msg:(action ^ " arms exactly one save token") (List.length (save_ids ())) 1;
+    check_eq ~msg:(action ^ " waits for the save debounce")
+      (kind (Native_bridge.take_effect ())) "wait";
+    save_and_sync session saved expected;
+    check_eq ~msg:(action ^ " leaves no duplicate save pending") (pending_kinds ()) [];
+    check_eq ~msg:(action ^ " schedules no stale follow-up effect")
+      (Native_bridge.take_effect ()) ""))
+    ["tag", "Use `code #"; "pageReference", "Use `code [[]]"]
+
+let toolbar_open_suggestions_pause_until_dismissed () =
+  List.iter (fun (action, expected) -> with_editor (fun session saved ->
+    type_text session "Draft";
+    send (Model.PerformOutlinerToolbarAction action);
+    let toolbar = take_ready () in
+    check_eq (kind toolbar) "outliner-toolbar";
+    apply_effect session toolbar ["type", `String "toolbar"; "action", `String action];
+    check ~msg:(action ^ " opens ordinary suggestions") (autocomplete_open ());
+    check_eq ~msg:(action ^ " keeps suggestions open without arming a save")
+      (pending_kinds ()) [];
+    check_eq ~msg:(action ^ " dispatches nothing while suggestions stay open")
+      (Native_bridge.take_effect ()) "";
+    check_eq ~msg:(action ^ " does not save while suggestions stay open")
+      (!saved).Cache_model.title "Before";
+    move_caret session 0;
+    check ~msg:(action ^ " dismissal closes suggestions") (not (autocomplete_open ()));
+    check_eq ~msg:(action ^ " arms one save after dismissal")
+      (pending_kinds ()) ["save-outliner-editing"];
+    check_eq (List.length (save_ids ())) 1;
+    save_and_sync session saved expected;
+    check_eq ~msg:(action ^ " leaves no extra save after dismissal") (pending_kinds ()) []))
+    ["tag", "Draft #"; "pageReference", "Draft [[]]"]
+
+let toolbar_back_to_back_literal_actions_save_final_title_once () =
+  List.iter (fun (first_action, second_action, expected) -> with_editor (fun session saved ->
+    type_text session "Use `code";
+    send (Model.PerformOutlinerToolbarAction first_action);
+    let first = take_ready () in
+    check_eq (kind first) "outliner-toolbar";
+    apply_effect session first ["type", `String "toolbar"; "action", `String first_action];
+    check_eq ~msg:(first_action ^ " arms its own save first")
+      (pending_kinds ()) ["save-outliner-editing"];
+    send (Model.PerformOutlinerToolbarAction second_action);
+    check_eq ~msg:(second_action ^ " replaces the intermediate deadline")
+      (pending_kinds ()) ["outliner-toolbar"];
+    check_eq ~msg:(second_action ^ " cancels the intermediate save")
+      (save_ids ()) [];
+    let second = take_ready () in
+    check_eq (kind second) "outliner-toolbar";
+    apply_effect session second ["type", `String "toolbar"; "action", `String second_action];
+    check_eq ~msg:"the final literal insertion arms one save"
+      (pending_kinds ()) ["save-outliner-editing"];
+    check_eq (List.length (save_ids ())) 1;
+    save_and_sync session saved expected;
+    check_eq ~msg:"back-to-back literal insertions leave no duplicate"
+      (pending_kinds ()) [];
+    check_eq (Native_bridge.take_effect ()) ""))
+    ["tag", "pageReference", "Use `code # [[]]";
+     "pageReference", "tag", "Use `code [[ #]]"];
+  with_editor (fun session saved ->
+    type_text session "Use `code";
+    send (Model.PerformOutlinerToolbarAction "tag");
+    let first = take_ready () in
+    check_eq (kind first) "outliner-toolbar";
+    send (Model.PerformOutlinerToolbarAction "pageReference");
+    check_eq ~msg:"a second toolbar action stays pending behind the first"
+      (pending_kinds ()) ["outliner-toolbar"];
+    apply_effect session first ["type", `String "toolbar"; "action", `String "tag"];
+    check_eq ~msg:"the first response arms no intermediate save while another action is pending"
+      (save_ids ()) [];
+    check_eq (pending_kinds ()) ["outliner-toolbar"];
+    let second = take_ready () in
+    check_eq (kind second) "outliner-toolbar";
+    apply_effect session second ["type", `String "toolbar"; "action", `String "pageReference"];
+    check_eq ~msg:"only the final overlapping action arms one save of the combined title"
+      (pending_kinds ()) ["save-outliner-editing"];
+    check_eq (List.length (save_ids ())) 1;
+    save_and_sync session saved "Use `code # [[]]";
+    check_eq (pending_kinds ()) [];
+    check_eq (Native_bridge.take_effect ()) "")
+
+let toolbar_literal_response_does_not_arm_stale_save_over_newer_typing () =
+  with_editor (fun session saved ->
+    type_text session "Use `code";
+    send (Model.PerformOutlinerToolbarAction "tag");
+    let toolbar = take_ready () in
+    check_eq (kind toolbar) "outliner-toolbar";
+    send (Model.ChangeOutlinerText ("editing", "Use `code!", 10));
+    check_eq ~msg:"newer typing replaces the toolbar deadline"
+      (pending_kinds ()) ["change-outliner-text"];
+    let held = call session ["type", `String "toolbar"; "action", `String "tag"] in
+    ignore (Native_bridge.apply_response held);
+    check_eq ~msg:"the older toolbar snapshot cannot overwrite newer local text"
+      (editing_title ()) (Some "Use `code!");
+    ignore (Native_bridge.resolve_effect (effect_id toolbar) true held);
+    check_eq ~msg:"the older toolbar response arms no stale save" (save_ids ()) [];
+    check_eq (pending_kinds ()) ["change-outliner-text"];
+    let input = take_ready () in
+    check_eq (kind input) "change-outliner-text";
+    apply_effect session input ["type", `String "textChanged"; "title", `String "Use `code!";
+      "caretUTF16Offset", `Int 10];
+    check_eq ~msg:"newer typing arms only its own save" (List.length (save_ids ())) 1;
+    save_and_sync session saved "Use `code!";
+    check_eq (pending_kinds ()) [];
+    check_eq (Native_bridge.take_effect ()) "");
+  with_editor (fun session saved ->
+    type_text session "Use `code";
+    send (Model.PerformOutlinerToolbarAction "tag");
+    let toolbar = take_ready () in
+    check_eq (kind toolbar) "outliner-toolbar";
+    let held = call session ["type", `String "toolbar"; "action", `String "tag"] in
+    ignore (Native_bridge.apply_response held);
+    send (Model.ChangeOutlinerText ("editing", "Use `code #!", 11));
+    check_eq ~msg:"newer typing queues after the applied toolbar snapshot"
+      (pending_kinds ()) ["change-outliner-text"];
+    ignore (Native_bridge.resolve_effect (effect_id toolbar) true held);
+    check_eq ~msg:"a resolved toolbar response cannot arm a stale save over pending typing"
+      (save_ids ()) [];
+    let input = take_ready () in
+    check_eq (kind input) "change-outliner-text";
+    apply_effect session input ["type", `String "textChanged"; "title", `String "Use `code #!";
+      "caretUTF16Offset", `Int 11];
+    save_and_sync session saved "Use `code #!";
+    check_eq (pending_kinds ()) [];
+    check_eq (Native_bridge.take_effect ()) "");
+  with_editor (fun session saved ->
+    type_text session "Use `code";
+    send (Model.PerformOutlinerToolbarAction "tag");
+    let toolbar = take_ready () in
+    check_eq (kind toolbar) "outliner-toolbar";
+    send (Model.ChangeOutlinerText ("editing", "Use `code!", 10));
+    let input = take_ready () in
+    check_eq (kind input) "change-outliner-text";
+    let held = call session ["type", `String "toolbar"; "action", `String "tag"] in
+    ignore (Native_bridge.apply_response held);
+    ignore (Native_bridge.resolve_effect (effect_id toolbar) true held);
+    check_eq ~msg:"an in-flight newer edit blocks a stale toolbar save" (save_ids ()) [];
+    apply_effect session input ["type", `String "textChanged"; "title", `String "Use `code!";
+      "caretUTF16Offset", `Int 10];
+    save_and_sync session saved "Use `code!";
+    check_eq (pending_kinds ()) [];
+    check_eq (Native_bridge.take_effect ()) "")
+
+let failed_toolbar_literal_arms_no_save () = with_editor (fun session saved ->
+  type_text session "Use `code";
+  send (Model.PerformOutlinerToolbarAction "tag");
+  let toolbar = take_ready () in
+  check_eq (kind toolbar) "outliner-toolbar";
+  let response = call session ["type", `String "toolbar"; "action", `String "tag"] in
+  ignore (Native_bridge.apply_response response);
+  ignore (Native_bridge.resolve_effect (effect_id toolbar) false "toolbar rejected");
+  check_eq ~msg:"a failed literal toolbar insertion arms no save" (save_ids ()) [];
+  drain_without_save "failed literal toolbar insertion";
+  check_eq ~msg:"the failed insertion leaves no pending save" (save_ids ()) [];
+  check_eq ~msg:"the failed insertion stages nothing" (!saved).Cache_model.title "Before")
+
+let toolbar_literal_block_switch_commits_once () =
+  with_two_blocks (fun session saves _blocks ->
+    type_text session "Use `code";
+    send (Model.PerformOutlinerToolbarAction "tag");
+    let toolbar = take_ready () in
+    check_eq (kind toolbar) "outliner-toolbar";
+    apply_effect session toolbar ["type", `String "toolbar"; "action", `String "tag"];
+    check_eq ~msg:"the literal insertion arms its own save before the switch"
+      (pending_kinds ()) ["save-outliner-editing"];
+    let tap = tap_another session in
+    check_eq ~msg:"the block switch cancels the pending literal save" (save_ids ()) [];
+    check_eq (kind tap) "tap-outliner-block";
+    resolve_tap_another session tap;
+    check_eq ~msg:"the switch still changes editing" (editing_uuid ()) (Some "another");
+    check_eq ~msg:"the outgoing literal draft is staged exactly once"
+      (List.rev !saves) [("editing", "Use `code #")];
+    let staged_at_switch = !saves in
+    drain_without_save "literal toolbar then block switch";
+    check_eq ~msg:"the switch leaves no duplicate or stale save" !saves staged_at_switch);
+  with_two_blocks (fun session saves _blocks ->
+    type_text session "Use `code";
+    send (Model.PerformOutlinerToolbarAction "tag");
+    let toolbar = take_ready () in
+    check_eq (kind toolbar) "outliner-toolbar";
+    send (Model.BeginOutlinerEdit "another");
+    check_eq ~msg:"the block switch queues behind the in-flight toolbar action"
+      (pending_kinds ()) ["tap-outliner-block"];
+    let held = call session ["type", `String "toolbar"; "action", `String "tag"] in
+    ignore (Native_bridge.apply_response held);
+    ignore (Native_bridge.resolve_effect (effect_id toolbar) true held);
+    check_eq ~msg:"an in-flight block switch prevents arming the toolbar save"
+      (save_ids ()) [];
+    let tap = take_ready () in
+    check_eq (kind tap) "tap-outliner-block";
+    resolve_tap_another session tap;
+    check_eq ~msg:"the queued switch still changes editing" (editing_uuid ()) (Some "another");
+    check_eq ~msg:"the queued switch stages the outgoing literal draft once"
+      (List.rev !saves) [("editing", "Use `code #")];
+    let staged_at_switch = !saves in
+    drain_without_save "in-flight toolbar then block switch";
+    check_eq ~msg:"the queued switch leaves no duplicate save" !saves staged_at_switch)
+
 let cases = [
+  case "toolbar literal insertions save once after debounce" toolbar_literal_insertions_save_once_after_debounce;
+  case "toolbar open suggestions pause until dismissed" toolbar_open_suggestions_pause_until_dismissed;
+  case "toolbar back to back literal actions save final title once" toolbar_back_to_back_literal_actions_save_final_title_once;
+  case "toolbar literal response does not arm stale save over newer typing" toolbar_literal_response_does_not_arm_stale_save_over_newer_typing;
+  case "failed toolbar literal arms no save" failed_toolbar_literal_arms_no_save;
+  case "toolbar literal block switch commits once" toolbar_literal_block_switch_commits_once;
   case "closing autocomplete survives follow-up move before resolution" closing_autocomplete_survives_followup_move_before_resolution;
   case "closing autocomplete survives coalesced pending move after snapshot" closing_autocomplete_survives_coalesced_pending_move_after_snapshot;
   case "transferred caret closure is cancelled by newer typing" transferred_caret_closure_is_cancelled_by_newer_typing;
