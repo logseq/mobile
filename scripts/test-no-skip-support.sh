@@ -13,13 +13,20 @@ die() {
 
 for path in \
   "$repo_root/Skip.env" \
-  "$repo_root/Android/settings.gradle.kts" \
-  "$repo_root/Android/app/build.gradle.kts" \
   "$repo_root/apple/Sources/Logseq/Skip" \
   "$repo_root/apple/Sources/LogseqModel/Skip" \
   "$repo_root/apple/Tests/LogseqTests/Skip" \
   "$repo_root/apple/Tests/LogseqModelTests/Skip"; do
   [[ ! -e "$path" ]] || die "legacy Skip artifact remains: ${path#"$repo_root/"}"
+done
+
+# Only the top-level directory entry spelling separates the legacy `Android`
+# project from the valid `android` one on case-insensitive filesystems.
+for top in "$repo_root"/*; do
+  [[ "${top##*/}" == "Android" ]] || continue
+  for suffix in settings.gradle.kts app/build.gradle.kts; do
+    [[ ! -e "$top/$suffix" ]] || die "legacy Skip artifact remains: Android/$suffix"
+  done
 done
 
 if grep -Eq 'source\.skip\.tools|Skip(UI|Foundation|Model|FFI|Test)|skipstone' "$repo_root/apple/Package.swift"; then
