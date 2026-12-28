@@ -154,7 +154,6 @@ def git_checkout(url: str, dest: Path) -> None:
 
 
 def extract_archive(archive: Path, dest: Path) -> None:
-    dest.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix="logseq-vendor-"))
     try:
         name = archive.name.lower()
@@ -169,8 +168,6 @@ def extract_archive(archive: Path, dest: Path) -> None:
                     tf.extractall(tmp)
         children = [p for p in tmp.iterdir() if p.name != "__MACOSX"]
         src = children[0] if len(children) == 1 else tmp
-        if dest.exists():
-            shutil.rmtree(dest)
         shutil.copytree(src, dest)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -293,8 +290,14 @@ def fetch_archive(url: str, dest: Path, hashes: list[str] | None = None) -> None
                 cache_tried = True
                 _cache_download(cache_candidate, tmp)
                 verify_archive(tmp, hashes)
-            extract_archive(tmp, dest)
-            (dest / SRC_MARKER).write_text(src_marker(url, hashes))
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix=".logseq-vendor-", dir=dest.parent) as staging:
+                staged = Path(staging) / "tree"
+                extract_archive(tmp, staged)
+                (staged / SRC_MARKER).write_text(src_marker(url, hashes))
+                if dest.exists():
+                    shutil.rmtree(dest)
+                os.rename(staged, dest)
             return
         except Exception as exc:
             last_err = exc
