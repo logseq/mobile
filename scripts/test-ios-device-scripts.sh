@@ -79,12 +79,7 @@ if ! grep -q 'swift_scratch_dir=' "$simulator_build_script"; then
   failures=$((failures + 1))
 fi
 
-for build_script in "$repo_root/scripts/build-mobile-ios-device.sh" "$simulator_build_script"; do
-  if ! grep -q 'prune_stale_swift_resource_bundles' "$build_script"; then
-    echo "not ok - iOS build does not prune stale SwiftPM resource bundles: $build_script" >&2
-    failures=$((failures + 1))
-  fi
-done
+python3 "$repo_root/scripts/test-ios-resource-pruning.py"
 
 for extension in LogseqShareExtension LogseqWidgets; do
   if ! grep -Fq "$extension.appex" "$simulator_build_script"; then
