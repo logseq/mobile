@@ -528,6 +528,7 @@ type logseq_model =
   ; outliner_edit_scope : (string * string) option
   ; outliner_selection_revision : int
   ; outliner_autocomplete : outliner_autocomplete option
+  ; outliner_autocomplete_move : int option
   ; outliner_autocomplete_candidates : outliner_autocomplete_candidate list
   ; outliner_section_markers : journal_section_marker list
   ; has_older_journals : bool
