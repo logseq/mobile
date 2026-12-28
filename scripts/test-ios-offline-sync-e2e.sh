@@ -89,11 +89,13 @@ restore_base_url() {
 trap restore_base_url EXIT
 MAESTRO_CLI_NO_ANALYTICS=1 "$maestro_bin" --device "$device" test "$offline_flow"
 
+cursor_before_reconnect=$("$selected_graph_helper" "$database_path" "$graph_id" "$graph_name") \
+  || die "the selected graph does not have a valid SQLite sync checkpoint after the offline flow"
 xcrun simctl spawn "$device" defaults write "$app_id" logseq.baseURL "$base_url"
 MAESTRO_CLI_NO_ANALYTICS=1 "$maestro_bin" --device "$device" test "$reconnect_flow"
 cursor_after=$("$selected_graph_helper" "$database_path" "$graph_id" "$graph_name") \
   || die "the reconnected graph does not have a valid SQLite sync checkpoint"
-(( cursor_after > cursor_before )) \
+(( cursor_after > cursor_before && cursor_after > cursor_before_reconnect )) \
   || die "the WebSocket sync cursor did not advance after the offline block was submitted"
 
-echo "$offline_block cursor $cursor_before -> $cursor_after"
+echo "$offline_block cursor $cursor_before -> $cursor_before_reconnect -> $cursor_after (reconnect interval $cursor_before_reconnect -> $cursor_after)"
