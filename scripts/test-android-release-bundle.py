@@ -113,6 +113,7 @@ class VerifyAndroidReleaseBundleTests(unittest.TestCase):
                     f"{base}/{name}: missing required base native library"
                     for name in (CORE, JNI)
                 ]
+                wrong_machine = 62 if machine == 183 else 183
                 cases += [
                     (f"missing-core-{ext}-{abi}.{ext}",
                      {f"{base}/{JNI}": elf(machine)}, missing[:1]),
@@ -120,6 +121,11 @@ class VerifyAndroidReleaseBundleTests(unittest.TestCase):
                      {f"{base}/{CORE}": elf(machine)}, missing[1:]),
                     (f"unrelated-{ext}-{abi}.{ext}",
                      {f"{base}/libother.so": elf(machine)}, missing),
+                    (f"wrong-machine-{ext}-{abi}.{ext}",
+                     {f"{base}/{CORE}": elf(wrong_machine),
+                      f"{base}/{JNI}": elf(machine)},
+                     [f"{base}/{CORE}: ELF e_machine {wrong_machine} does not match ABI {abi} "
+                      f"(expected {machine})"]),
                 ]
         for name, members, expected in cases:
             with self.subTest(case=name):

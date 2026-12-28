@@ -11,6 +11,7 @@ import zipfile
 
 
 REQUIRED_LIBRARIES = ("liblogseq_core.so", "liblogseq_jni.so")
+ABI_MACHINES = {"arm64-v8a": 183, "x86_64": 62}
 
 
 def base_layouts(archive_path):
@@ -44,14 +45,23 @@ def verify(archive_path):
                 continue
             libraries += 1
             location = base_library_location(member, layouts)
+            abi = None
             if location:
                 root, abi, name = location
                 base_libraries.setdefault((root, abi), set()).add(name)
+            expected_machine = ABI_MACHINES.get(abi) if abi else None
             data = archive.read(member)
             # The supported arm64-v8a and x86_64 ABIs both use little-endian ELF64.
             if data[:6] != b"\x7fELF\x02\x01":
                 failures.append(f"{member}: expected little-endian ELF64")
                 continue
+            if expected_machine is not None and len(data) >= 20:
+                machine = struct.unpack_from("<H", data, 18)[0]
+                if machine != expected_machine:
+                    failures.append(
+                        f"{member}: ELF e_machine {machine} does not match ABI {abi} "
+                        f"(expected {expected_machine})"
+                    )
             table = struct.unpack_from("<Q", data, 32)[0]
             entry_size, count = struct.unpack_from("<HH", data, 54)
             alignments = []
