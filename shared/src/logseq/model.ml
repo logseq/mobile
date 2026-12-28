@@ -2833,14 +2833,29 @@ let rec update (current : logseq_model) action =
         move_effect
     in
     (match move_effect with
-     | MoveOutlinerCaretEffect _ ->
+     | MoveOutlinerCaretEffect (move_id, move_uuid, _) ->
+       let same_block =
+         match updated.outliner_editing with
+         | Some editing -> editing.editing_uuid = move_uuid
+         | None -> false
+       in
        let completion_was_open =
-         current.outliner_autocomplete <> None
-         && (match updated.outliner_editing with
-             | Some editing -> editing.editing_uuid = uuid
+         same_block && current.outliner_autocomplete <> None
+       in
+       let completion_was_pending =
+         same_block
+         && (match current.outliner_autocomplete_move with
+             | Some marked ->
+               List.exists (function
+                 | MoveOutlinerCaretEffect (effect_id, effect_uuid, _) ->
+                   effect_id = marked && effect_uuid = move_uuid
+                 | _ -> false)
+                 (current.pending_effects @ current.in_flight_effects)
              | None -> false)
        in
-       { moved with outliner_autocomplete_move = (if completion_was_open then Some id else None) }
+       { moved with
+         outliner_autocomplete_move =
+           (if completion_was_open || completion_was_pending then Some move_id else None) }
      | _ -> moved)
   | ToggleOutlinerCollapsed uuid ->
     let id = current.next_effect_id in
