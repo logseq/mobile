@@ -663,7 +663,136 @@ let rapid_editing_and_reparenting_settles_after_the_last_save () =
       check_eq (List.find (fun (block : Cache_model.block) -> block.uuid = editing)
         (R.blocks_for_page runtime page)).parent_id (Some page)))
 
+let closing_autocomplete_survives_followup_move_before_resolution () = with_editor (fun session saved ->
+  type_text session "Draft #tag";
+  check (autocomplete_open ());
+  send (Model.MoveOutlinerCaret ("editing", 0));
+  let first = take_ready () in
+  check_eq (kind first) "move-outliner-caret";
+  let held = call session ["type", `String "caretMoved"; "caretUTF16Offset", `Int 0] in
+  ignore (Native_bridge.apply_response held);
+  check ~msg:"the applied snapshot closes suggestions before resolution" (not (autocomplete_open ()));
+  send (Model.MoveOutlinerCaret ("editing", 1));
+  check_eq ~msg:"the follow-up move coalesces without arming a speculative save"
+    (pending_kinds ()) ["move-outliner-caret"];
+  check_eq (save_ids ()) [];
+  ignore (Native_bridge.resolve_effect (effect_id first) true held);
+  check_eq ~msg:"the superseded move does not arm before the follow-up resolves"
+    (save_ids ()) [];
+  check_eq (pending_kinds ()) ["move-outliner-caret"];
+  let second = take_ready () in
+  check_eq (kind second) "move-outliner-caret";
+  respond_caret session second 1;
+  check_eq ~msg:"the final follow-up move arms exactly one save"
+    (List.length (save_ids ())) 1;
+  check_eq (pending_kinds ()) ["save-outliner-editing"];
+  check_eq ~msg:"the caret-closed draft waits for the save debounce"
+    (kind (Native_bridge.take_effect ())) "wait";
+  save_and_sync session saved "Draft #tag";
+  check_eq (pending_kinds ()) [];
+  check_eq !saved.Cache_model.title "Draft #tag";
+  move_caret session 0;
+  check_eq ~msg:"ordinary caret motion after the completed save schedules no new write"
+    (List.filter ((<>) "sync-pending") (pending_kinds ())) [];
+  check_eq (save_ids ()) [])
+
+let closing_autocomplete_survives_coalesced_pending_move_after_snapshot () = with_editor (fun session saved ->
+  type_text session "Draft #";
+  check (autocomplete_open ());
+  let first = dispatch_caret session 0 in
+  send (Model.MoveOutlinerCaret ("editing", 1));
+  check_eq (pending_kinds ()) ["move-outliner-caret"];
+  let held = call session ["type", `String "caretMoved"; "caretUTF16Offset", `Int 0] in
+  ignore (Native_bridge.apply_response held);
+  check ~msg:"the applied response closes suggestions" (not (autocomplete_open ()));
+  ignore (Native_bridge.resolve_effect (effect_id first) true held);
+  check_eq ~msg:"the in-flight move does not arm while a marked move is pending"
+    (save_ids ()) [];
+  check_eq (pending_kinds ()) ["move-outliner-caret"];
+  send (Model.MoveOutlinerCaret ("editing", 2));
+  check_eq ~msg:"the superseding move remains coalesced in pending"
+    (pending_kinds ()) ["move-outliner-caret"];
+  check_eq (save_ids ()) [];
+  send (Model.MoveOutlinerCaret ("editing", 3));
+  check_eq ~msg:"repeated coalescing keeps one pending caret move"
+    (pending_kinds ()) ["move-outliner-caret"];
+  check_eq (save_ids ()) [];
+  let last = take_ready () in
+  check_eq (kind last) "move-outliner-caret";
+  respond_caret session last 3;
+  check_eq ~msg:"the last coalesced move arms exactly one save"
+    (List.length (save_ids ())) 1;
+  check_eq (pending_kinds ()) ["save-outliner-editing"];
+  save_and_sync session saved "Draft #";
+  check_eq (pending_kinds ()) [])
+
+let transferred_caret_closure_is_cancelled_by_newer_typing () = with_editor (fun session saved ->
+  type_text session "Draft #";
+  let first = dispatch_caret session 0 in
+  let held = call session ["type", `String "caretMoved"; "caretUTF16Offset", `Int 0] in
+  ignore (Native_bridge.apply_response held);
+  send (Model.MoveOutlinerCaret ("editing", 1));
+  check_eq (pending_kinds ()) ["move-outliner-caret"];
+  send (Model.ChangeOutlinerText ("editing", "Newer draft", 11));
+  check_eq ~msg:"newer typing cancels the transferred caret closure"
+    (pending_kinds ()) ["change-outliner-text"];
+  ignore (Native_bridge.resolve_effect (effect_id first) true held);
+  check_eq ~msg:"the late older move cannot arm a stale save" (save_ids ()) [];
+  let input = take_ready () in
+  check_eq (kind input) "change-outliner-text";
+  apply_effect session input ["type", `String "textChanged"; "title", `String "Newer draft";
+    "caretUTF16Offset", `Int 11];
+  check_eq ~msg:"newer typing arms only its own save" (List.length (save_ids ())) 1;
+  save_and_sync session saved "Newer draft";
+  check_eq (pending_kinds ()) [])
+
+let failed_followup_move_arms_no_transferred_save () = with_editor (fun session saved ->
+  type_text session "Draft #";
+  let first = dispatch_caret session 0 in
+  let held = call session ["type", `String "caretMoved"; "caretUTF16Offset", `Int 0] in
+  ignore (Native_bridge.apply_response held);
+  send (Model.MoveOutlinerCaret ("editing", 1));
+  let second = take_ready () in
+  ignore (Native_bridge.resolve_effect (effect_id first) true held);
+  let response = call session ["type", `String "caretMoved"; "caretUTF16Offset", `Int 1] in
+  ignore (Native_bridge.apply_response response);
+  ignore (Native_bridge.resolve_effect (effect_id second) false "move rejected");
+  check_eq ~msg:"a failed follow-up move arms no save" (save_ids ()) [];
+  drain_without_save "failed follow-up caret move";
+  check_eq ~msg:"the failed follow-up leaves no pending save" (save_ids ()) [];
+  check_eq !saved.Cache_model.title "Before";
+  move_caret session 2;
+  check_eq ~msg:"ordinary motion after a failed follow-up arms no save" (save_ids ()) [];
+  check_eq (pending_kinds ()) [])
+
+let transferred_caret_closure_does_not_save_across_block_switch () =
+  with_two_blocks (fun session saves _blocks ->
+    type_text session "Draft #tag";
+    let first = dispatch_caret session 0 in
+    let held = call session ["type", `String "caretMoved"; "caretUTF16Offset", `Int 0] in
+    ignore (Native_bridge.apply_response held);
+    send (Model.MoveOutlinerCaret ("editing", 1));
+    send (Model.BeginOutlinerEdit "another");
+    ignore (Native_bridge.resolve_effect (effect_id first) true held);
+    let move = take_ready () in
+    check_eq (kind move) "move-outliner-caret";
+    respond_caret session move 1;
+    check_eq ~msg:"the cancelled same-block closure arms no save" (save_ids ()) [];
+    let tap = take_ready () in
+    check_eq (kind tap) "tap-outliner-block";
+    resolve_tap_another session tap;
+    check_eq ~msg:"the block switch still changes editing" (editing_uuid ()) (Some "another");
+    check_switch_saves "follow-up caret close across block switch" !saves;
+    let staged_at_switch = !saves in
+    drain_without_save "follow-up caret close after block switch";
+    check_eq !saves staged_at_switch)
+
 let cases = [
+  case "closing autocomplete survives follow-up move before resolution" closing_autocomplete_survives_followup_move_before_resolution;
+  case "closing autocomplete survives coalesced pending move after snapshot" closing_autocomplete_survives_coalesced_pending_move_after_snapshot;
+  case "transferred caret closure is cancelled by newer typing" transferred_caret_closure_is_cancelled_by_newer_typing;
+  case "failed followup move arms no transferred save" failed_followup_move_arms_no_transferred_save;
+  case "transferred caret closure does not save across block switch" transferred_caret_closure_does_not_save_across_block_switch;
   case "backspace without a merge target still saves the draft" backspace_without_a_merge_target_still_saves_the_draft;
   case "failed structural input releases the native handoff" failed_structural_input_releases_the_native_handoff;
   case "deleting text saves the latest content" deleting_text_replaces_the_save_with_the_latest_content;
